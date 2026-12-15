@@ -1,6 +1,6 @@
 # 当前交付
 
-更新于 2026-12-15。当前工作为 **P0 写作可靠性实施与验收**，见[实施记录](docs/product/P0_WRITING_RELIABILITY.md)。审查基线为 GitHub main `912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6`（[Windows Quality](https://github.com/King70404/AI-Writer-project/actions/runs/44916683688) 通过）。已有 D2/D3、方法验证和 C/D 集成能力见下文。
+更新于 2026-12-15。当前工作为 **P0 写作可靠性本地验收通过**，代码 `ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04`，下一阶段为 P1 人物驱动与长篇记忆，见[实施记录](docs/product/P0_WRITING_RELIABILITY.md)。审查基线为 GitHub main `912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6`（[Windows Quality](https://github.com/King70404/AI-Writer-project/actions/runs/44916683688) 通过）。已有 D2/D3、方法验证和 C/D 集成能力见下文。
 
 [作者流程与阶段目标](docs/product/LONGFORM_CREATION_PLAN.md) · [30 项任务](docs/product/LONGFORM_CREATION_TASKS.md) · [复现与验收](docs/product/LONGFORM_CREATION_ACCEPTANCE.md)
 
@@ -49,9 +49,9 @@ E/F08 [PR #49](https://github.com/King70404/AI-Writer-project/pull/49)：规则�
 
 ## 下一步
 
-实施分支为 `codex/p0-writing-reliability`。按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
+实施分支为 `codex/p0-writing-reliability`。已按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
 
-既有待验项仍包括获准的旧库副本、启动器双击、Edge/Chrome 系统缩放与微软雅黑、真实模型费用和效果。整章用量与升级状态刷新纳入 P0-06。此前 A/B/E 合并和补验见[收尾记录](docs/AB_E_MERGE_COMPLETION_20261118.md)。
+既有待验项仍包括获准的旧库副本、启动器双击、Edge/Chrome 系统缩放与微软雅黑、真实模型费用和效果。整章用量与升级状态刷新已接入 P0-06。此前 A/B/E 合并和补验见[收尾记录](docs/AB_E_MERGE_COMPLETION_20261118.md)。
 
 ## 边界
 
