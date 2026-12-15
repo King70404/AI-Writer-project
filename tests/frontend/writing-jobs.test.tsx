@@ -368,7 +368,9 @@ describe("跨章写作任务", () => {
     expect(within(section).getByText(/场景 0\/2/u)).toBeInTheDocument();
     expect(within(section).getByText("下一场景：渡口盘问")).toBeInTheDocument();
     expect(
-      within(section).getByText("采用本章候选后才能标记场景完成。"),
+      within(section).getByText(
+        "采用本章候选后才能按采用记录完成；也可以手动确认完成，会单独标明。",
+      ),
     ).toBeInTheDocument();
     expect(
       within(section).getByRole("button", { name: "标记完成：渡口盘问" }),
@@ -485,6 +487,160 @@ describe("跨章写作任务", () => {
     expect(
       await screen.findByText("章节规划已变化，请刷新任务后重新核对场景。"),
     ).toBeInTheDocument();
+  });
+  it("P1-03 按采用记录与手动确认两种完成方式分别显示，并带上场景版本", async () => {
+    const planned = progress(0, chapterId, {
+      plan_revision_id: "plan-1",
+      plan_version: 1,
+      current_plan_revision_id: "plan-1",
+      current_plan_version: 1,
+      has_adopted: true,
+      scenes: [
+        {
+          scene_id: "quay",
+          title: "渡口盘问",
+          status: "pending",
+          scene_version: "v-quay",
+          evidence: [],
+        },
+        {
+          scene_id: "deck",
+          title: "甲板夜谈",
+          status: "pending",
+          scene_version: "v-deck",
+          evidence: [{ kind: "run", id: "run-1" }],
+        },
+        {
+          scene_id: "hold",
+          title: "货舱",
+          status: "done",
+          done_basis: "adoption",
+        },
+        {
+          scene_id: "mast",
+          title: "桅杆",
+          status: "done",
+          done_basis: "manual",
+        },
+        {
+          scene_id: "bow",
+          title: "船头",
+          status: "done",
+          done_basis: "unknown",
+        },
+      ],
+      next_scene_id: "quay",
+      done_count: 3,
+      total: 5,
+    });
+    const markScene = vi
+      .fn()
+      .mockResolvedValue(job([chapterId], { scene_progress: [planned] }));
+    setup([job([chapterId], { scene_progress: [planned] })], { markScene });
+    fireEvent.click(screen.getByRole("button", { name: "安排写作任务" }));
+    const section = await screen.findByRole("region", {
+      name: "当前章节场景进度",
+    });
+    expect(within(section).getByText(/货舱 · 已完成/u)).toHaveTextContent(
+      "依据：本场采用记录",
+    );
+    expect(within(section).getByText(/桅杆 · 已完成/u)).toHaveTextContent(
+      "依据：作者手动确认",
+    );
+    expect(within(section).getByText(/船头 · 已完成/u)).toHaveTextContent(
+      "依据未记录（旧记录），需重新核对",
+    );
+    // 本章已有采用，但“渡口盘问”没有为本场准备的采用记录：只能手动确认。
+    expect(
+      within(section).getByRole("button", { name: "标记完成：渡口盘问" }),
+    ).toBeDisabled();
+    expect(
+      within(section).getByRole("button", { name: "手动确认完成：渡口盘问" }),
+    ).toBeEnabled();
+    expect(
+      within(section).getByRole("button", { name: "标记完成：甲板夜谈" }),
+    ).toBeEnabled();
+    fireEvent.click(
+      within(section).getByRole("button", { name: "手动确认完成：渡口盘问" }),
+    );
+    expect(
+      await screen.findByText("场景进度已更新；正文和章节状态没有改变。"),
+    ).toBeInTheDocument();
+    expect(markScene).toHaveBeenLastCalledWith(
+      "job-1",
+      {
+        step_index: 0,
+        plan_revision_id: "plan-1",
+        action: "done",
+        scene_id: "quay",
+        basis: "manual",
+        scene_version: "v-quay",
+      },
+      1,
+    );
+    fireEvent.click(
+      within(section).getByRole("button", { name: "标记完成：甲板夜谈" }),
+    );
+    await vi.waitFor(() =>
+      expect(markScene).toHaveBeenLastCalledWith(
+        "job-1",
+        {
+          step_index: 0,
+          plan_revision_id: "plan-1",
+          action: "done",
+          scene_id: "deck",
+          basis: "adoption",
+          scene_version: "v-deck",
+        },
+        1,
+      ),
+    );
+  });
+  it.each([
+    [
+      "WRITING_JOB_SCENE_EVIDENCE_REQUIRED",
+      "该场景还没有为它准备并经你采用的候选；可先写作采用，或改为手动确认完成。",
+    ],
+    [
+      "WRITING_JOB_SCENE_VERSION_CHANGED",
+      "该场景的目标或推进点已修改，请刷新任务后重新核对。",
+    ],
+  ])("P1-03 场景完成被拒（409 %s）时显示原因", async (code, text) => {
+    const planned = progress(0, chapterId, {
+      plan_revision_id: "plan-1",
+      plan_version: 1,
+      current_plan_revision_id: "plan-1",
+      current_plan_version: 1,
+      has_adopted: true,
+      scenes: [
+        {
+          scene_id: "quay",
+          title: "渡口盘问",
+          status: "pending",
+          scene_version: "v-quay",
+          evidence: [{ kind: "draft", id: "draft-1" }],
+        },
+      ],
+      next_scene_id: "quay",
+      total: 1,
+    });
+    const failure = new ApiError({
+      status: 409,
+      code,
+      message: "失败",
+      details: {},
+      retryable: false,
+      suggestedAction: null,
+      requestId: null,
+    });
+    setup([job([chapterId], { scene_progress: [planned] })], {
+      markScene: vi.fn().mockRejectedValue(failure),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "安排写作任务" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "标记完成：渡口盘问" }),
+    );
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
   it("没有场景规划时提示先在章节规划中添加", async () => {
     setup([job([chapterId])]);

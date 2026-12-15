@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from aiwebnovel.ai_writing.web import require_json
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.imports.web import import_session
-from aiwebnovel.writing_jobs.scenes import SETTLED, step_adopted, step_progress
+from aiwebnovel.writing_jobs.scenes import SETTLED, scene_evidence, step_progress
 
 if TYPE_CHECKING:
     from aiwebnovel.writing_jobs.persistence import WritingJobRecord
@@ -41,6 +41,12 @@ class MarkScene(BaseModel):
     scene_id: str | None = Field(
         default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    # P1-03: a "done" mark names its basis. "adoption" needs an author adoption from a
+    # request prepared for this scene version; "manual" is the author's explicit word.
+    # Omitted on "done" means "adoption" so an old client never records a manual mark.
+    basis: Literal["adoption", "manual"] | None = None
+    # The scene version the author saw; a mismatch is a conflict, not a silent remap.
+    scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class ChangeJob(BaseModel):
@@ -65,7 +71,11 @@ def session_dep(request: Request, response: Response) -> Generator[Session, None
                 "writing_job_runs",
                 "writing_job_scene_marks",
             )
-        ):
+        ) or "basis" not in {
+            column["name"] for column in inspector.get_columns("writing_job_scene_marks")
+        }:
+            # Revision 0029 records the basis of scene completion; older schemas wait for
+            # the explicit, backed-up upgrade instead of writing marks without it.
             raise fail("WRITING_JOB_UNAVAILABLE", 503)
         session.info["writing_job_project_store"] = request.app.state.writing_job_project_store
         yield session
@@ -345,6 +355,10 @@ def router(api_prefix: str) -> APIRouter:
         progress = step_progress(session, job, body.step_index)
         if body.plan_revision_id != progress["current_plan_revision_id"]:
             raise fail("WRITING_JOB_SCENE_PLAN_CHANGED")
+        if body.basis is not None and body.action != "done":
+            raise fail("WRITING_JOB_INVALID", 422)
+        evidence: tuple[str, str] | None = None
+        version: str | None = None
         if body.action == "recheck":
             if body.scene_id is not None or not progress["needs_recheck"]:
                 raise fail("WRITING_JOB_CONFLICT")
@@ -356,6 +370,11 @@ def router(api_prefix: str) -> APIRouter:
             status = {scene["scene_id"]: scene["status"] for scene in scenes}
             if body.scene_id is None or body.scene_id not in status:
                 raise fail("WRITING_JOB_INVALID", 422)
+            version = next(
+                scene["scene_version"] for scene in scenes if scene["scene_id"] == body.scene_id
+            )
+            if body.scene_version is not None and body.scene_version != version:
+                raise fail("WRITING_JOB_SCENE_VERSION_CHANGED")
             current = status[body.scene_id]
             if body.action == "pending":
                 allowed = current in SETTLED
@@ -363,10 +382,21 @@ def router(api_prefix: str) -> APIRouter:
                 allowed = current == "pending" and progress["target_scene_id"] != body.scene_id
             else:
                 allowed = current == "pending"
-            # Only an author adoption already recorded for this chapter step can back a
-            # "done" mark; nothing here inspects or judges the generated text.
-            if body.action == "done" and allowed:
-                allowed = step_adopted(session, job.id, body.step_index)
+            # P1-03: only an author adoption from a request prepared for this very scene
+            # version backs an "adoption" mark, so adopting any one passage never implies
+            # that every scene was written. A "manual" mark is recorded as the author's own
+            # confirmation and shown apart. Nothing here inspects or judges the text.
+            if body.action == "done" and allowed and body.basis != "manual":
+                found = (
+                    scene_evidence(
+                        session, job.chapter_ids[body.step_index], body.scene_id, version
+                    )
+                    if isinstance(version, str)
+                    else []
+                )
+                if not found:
+                    raise fail("WRITING_JOB_SCENE_EVIDENCE_REQUIRED")
+                evidence = found[-1]
             if not allowed:
                 raise fail("WRITING_JOB_CONFLICT")
         session.add(
@@ -379,6 +409,10 @@ def router(api_prefix: str) -> APIRouter:
                 scene_id=body.scene_id,
                 action=body.action,
                 created_at=datetime.now(UTC),
+                basis=(body.basis or "adoption") if body.action == "done" else None,
+                evidence_kind=evidence[0] if evidence else None,
+                evidence_id=evidence[1] if evidence else None,
+                scene_version=version if isinstance(version, str) else None,
             )
         )
         job.version += 1

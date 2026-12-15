@@ -62,6 +62,11 @@ class CreateRunRequest(EmptyRequest):
     max_output_characters: int = Field(default=1500, ge=1, le=3000)
     rewrite_mode: RewriteMode | None = None
     protected_text: str = Field(default="", max_length=3000)
+    # P1-03: optional "本步目标" scene and the version the author reviewed.
+    scene_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class AdoptRequest(EmptyRequest):
