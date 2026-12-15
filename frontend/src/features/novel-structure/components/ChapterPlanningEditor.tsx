@@ -12,7 +12,7 @@ import {
   type RuleRevision,
   type WritingPreparationClient,
 } from "../api/writing-preparation";
-import { normalizeSceneGoal } from "../api/scene-goal-form";
+import { normalizeSceneGoal, sceneGoalsProblem } from "../api/scene-goal-form";
 import { SceneGoalFields } from "./SceneGoalFields";
 
 export type AddRuleResult = "added" | "already_selected" | "limit" | "busy";
@@ -192,6 +192,11 @@ export function ChapterPlanningEditor({
       setError(
         "请填写 1–3 项不重复的章节重点，目标字数须为 200–20000 的整数。",
       );
+      return;
+    }
+    const goalProblem = sceneGoalsProblem(draft.scenes);
+    if (goalProblem) {
+      setError(goalProblem);
       return;
     }
     saving.current = true;

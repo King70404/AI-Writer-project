@@ -1,6 +1,10 @@
 import type { CharacterListItemResponse } from "../../character/api/contracts";
 import type { PlanScene, SceneGoal } from "../api/writing-preparation";
-import { EMPTY_SCENE_GOAL } from "../api/scene-goal-form";
+import {
+  EMPTY_SCENE_GOAL,
+  forbiddenRevealProblem,
+  MAX_FORBIDDEN_REVEALS,
+} from "../api/scene-goal-form";
 
 const TEXT_FIELDS: readonly {
   readonly key: Exclude<
@@ -43,6 +47,10 @@ export function SceneGoalFields({
       </div>
     );
   }
+  const revealProblem = forbiddenRevealProblem(goal.forbidden_reveals);
+  const revealCount = goal.forbidden_reveals.filter((item) =>
+    item.trim(),
+  ).length;
   const unknownPov =
     goal.pov_character_id !== null &&
     !characters.some((item) => item.character_id === goal.pov_character_id);
@@ -94,11 +102,22 @@ export function SceneGoalFields({
           onChange={(event) =>
             onChange({
               ...goal,
-              forbidden_reveals: event.target.value.split("\n").slice(0, 10),
+              forbidden_reveals: event.target.value
+                .split("\n")
+                .slice(0, MAX_FORBIDDEN_REVEALS),
             })
           }
         />
       </label>
+      {revealProblem ? (
+        <p role="alert">
+          {label}：{revealProblem}
+        </p>
+      ) : revealCount >= MAX_FORBIDDEN_REVEALS ? (
+        <p>
+          {label}：禁露事项已达 {MAX_FORBIDDEN_REVEALS} 项上限。
+        </p>
+      ) : null}
       <button type="button" onClick={() => onChange(null)}>
         清除{label}的本场目标
       </button>
