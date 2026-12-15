@@ -21,6 +21,7 @@ from aiwebnovel.ai_writing.errors import (
     AIProviderTimeout,
     AIProviderUnavailable,
     AIRequiredMethodsOverflow,
+    AISceneGoalChanged,
     InvalidAIInput,
 )
 from aiwebnovel.core.errors import AppError
@@ -148,6 +149,7 @@ def map_error(error: DomainError) -> AppError:
         ),
         InvalidAIInput: (422, "INVALID_AI_INPUT", InvalidAIInput.message),
         AIContextChanged: (409, "AI_CONTEXT_CHANGED", AIContextChanged.message),
+        AISceneGoalChanged: (409, "AI_SCENE_GOAL_CHANGED", AISceneGoalChanged.message),
         InvalidDomainIdentifier: (422, "INVALID_CHAPTER_ID", "The Chapter identifier is invalid."),
         ChapterNotFound: (404, "CHAPTER_NOT_FOUND", "The Chapter was not found."),
         UsageLedgerUnavailable: (

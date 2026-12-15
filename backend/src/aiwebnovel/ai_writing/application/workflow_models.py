@@ -7,6 +7,7 @@ from aiwebnovel.ai_writing.application.models import (
     ContextManifest,
     GeneratedText,
     GenerationMessage,
+    SceneTarget,
 )
 from aiwebnovel.domain.errors import DomainError
 
@@ -127,6 +128,8 @@ class WorkflowRun:
     model_snapshot: ModelSnapshot | None = None
     rewrite_mode: RewriteMode | None = None
     protected_text: str = ""
+    # P1-03: the scene goal this run was prepared for; None for runs without one.
+    scene_target: SceneTarget | None = None
 
 
 class WorkflowProvider(Protocol):

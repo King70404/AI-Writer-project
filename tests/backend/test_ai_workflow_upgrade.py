@@ -52,7 +52,7 @@ from .test_novel_structure_migration import _run_alembic
 
 pytestmark = pytest.mark.integration
 _OLD = "0006_add_chapter_manuscript_content"
-_NEW = "0027_flexible_rewrites"
+_NEW = "0029_add_scene_goal_progress_basis"
 _AUTHOR_TABLES = (
     BUSINESS_TABLE_NAMES
     - METHOD_VALIDATION_TABLE_NAMES
