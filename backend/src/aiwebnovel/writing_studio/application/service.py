@@ -89,6 +89,7 @@ def validate_rules(rules: tuple[WritingRule, ...]) -> tuple[WritingRule, ...]:
             tuple(_text(tag, 40) for tag in rule.scene_tags),
             _text(rule.excludes, 200) if rule.excludes else "",
             rule.priority,
+            rule.method_id,
         )
         for rule in rules
     )

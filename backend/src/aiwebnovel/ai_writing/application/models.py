@@ -147,6 +147,13 @@ class ContextSource:
 
 
 @dataclass(frozen=True, slots=True)
+class MethodSource(ContextSource):
+    """A group of whole methods, used only while constructing a frozen context."""
+
+    required: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ContextManifest:
     included_sources: tuple[str, ...]
     omitted_sources: tuple[str, ...]

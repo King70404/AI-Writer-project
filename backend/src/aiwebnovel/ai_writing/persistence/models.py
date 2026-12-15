@@ -48,7 +48,7 @@ class AIWorkflowCandidateRecord(Base):
         UniqueConstraint("run_id", "sequence", name="uq_ai_candidates_run_sequence"),
         UniqueConstraint("chapter_id", "idempotency_key", name="uq_ai_candidates_adoption_key"),
         CheckConstraint("sequence > 0", name="ck_ai_candidates_sequence"),
-        CheckConstraint("character_count BETWEEN 200 AND 300", name="ck_ai_candidates_size"),
+        CheckConstraint("character_count BETWEEN 1 AND 3000", name="ck_ai_candidates_size"),
         CheckConstraint(
             "status IN ('pending','adopted','discarded')", name="ck_ai_candidates_status"
         ),

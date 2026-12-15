@@ -282,16 +282,59 @@ test("E2E-INT-031 Plan split proposal adopted, foreshadow card adopted then undo
       ).toHaveCount(1);
     await expect(editor).toHaveValue(initial);
 
+    const oldPage = await page.context().newPage();
+    await oldPage.goto(page.url());
+    await oldPage.getByText("章节候选稿（整章多段，可选）").click();
+    const oldDraft = oldPage.getByRole("region", { name: "章节候选稿" });
+    await expect(
+      oldDraft.locator("ins").filter({ hasText: segments[0] }),
+    ).toHaveCount(1);
+
     await draft
       .getByRole("button", { name: "编辑第 1 段", exact: true })
       .click();
     await draft
       .getByRole("textbox", { name: "编辑第 1 段" })
       .fill(editedSegment);
+    const savedEdit = page.waitForResponse(
+      (r) => r.url().endsWith("/segments/0") && r.request().method() === "POST",
+    );
     await draft.getByRole("button", { name: "保存第 1 段修改" }).click();
+    const draftPath = new URL((await savedEdit).url()).pathname.replace(
+      /\/segments\/0$/u,
+      "",
+    );
+    browserAudit.allowExpectedConsoleHttpFailure(draftPath + "/adopt", 409);
     await expect(
       draft.getByText(/第 1 段的修改已保存（正文未改变/u),
     ).toBeVisible();
+    const refusal = oldPage.waitForResponse(
+      (r) => r.url().endsWith("/adopt") && r.request().method() === "POST",
+    );
+    await oldDraft
+      .getByRole("button", { name: "采用全部未采用段落", exact: true })
+      .click();
+    expect((await refusal).status()).toBe(409);
+    await expect(oldDraft.getByText(/候选稿已变化/u)).toBeVisible();
+    await expect(
+      oldDraft.locator("ins").filter({ hasText: editedSegment }),
+    ).toHaveCount(1);
+    await expect(oldPage.getByLabel("章节正文")).toHaveValue(initial);
+    await oldPage.close();
+    // 另一窗口申请了新会话。旧凭据只能被拒绝，不能静默重发作者的写操作。
+    browserAudit.allowExpectedConsoleHttpFailure(
+      draftPath + "/segments/1",
+      403,
+    );
+    const expired = page.waitForResponse(
+      (r) => r.url().endsWith("/segments/1") && r.request().method() === "POST",
+    );
+    await draft
+      .getByRole("button", { name: "丢弃第 2 段", exact: true })
+      .click();
+    expect((await expired).status()).toBe(403);
+    await expect(draft.getByText(/浏览器会话已变化/u)).toBeVisible();
+    await expect(editor).toHaveValue(initial);
     await draft
       .getByRole("button", { name: "丢弃第 2 段", exact: true })
       .click();
@@ -314,6 +357,30 @@ test("E2E-INT-031 Plan split proposal adopted, foreshadow card adopted then undo
     expect(serverText).toContain(segments[2]);
     expect(serverText).not.toContain(segments[0]);
     expect(serverText).not.toContain(segments[1]);
+    expect(chatKinds).toHaveLength(5);
+
+    // 恢复后再次采用全部，必须生成新回执，第一批正文保持原样。
+    await draft
+      .getByRole("button", { name: "恢复第 2 段", exact: true })
+      .click();
+    await draft
+      .getByRole("button", { name: "已核对衔接", exact: true })
+      .click();
+    await expect(
+      draft.getByRole("button", { name: "已核对衔接", exact: true }),
+    ).toHaveCount(0);
+    await draft
+      .getByRole("button", { name: "采用全部未采用段落", exact: true })
+      .click();
+    const secondBatch = serverText + "\n\n" + segments[1];
+    await expect(editor).toHaveValue(secondBatch);
+    expect(
+      (
+        (await (
+          await page.request.get(`/api/v1/chapters/${second}/content`)
+        ).json()) as { content: string }
+      ).content,
+    ).toBe(secondBatch);
     expect(chatKinds).toHaveLength(5);
 
     // C-4：模型配置添加用途为“嵌入”的本机模型 → 语义索引选用 → 预估 → 确认建立 → 已是最新。

@@ -7,8 +7,9 @@ from aiwebnovel.ai_writing.application.models import (
     ChapterWritingContext,
     ContextManifest,
     ContextSource,
+    MethodSource,
 )
-from aiwebnovel.ai_writing.errors import AIContextChanged
+from aiwebnovel.ai_writing.errors import AIContextChanged, AIRequiredMethodsOverflow
 from aiwebnovel.character.application.queries import ListCharactersForProjectQuery
 from aiwebnovel.character.application.services import CharacterQueryService
 from aiwebnovel.novel_structure.application.queries import (
@@ -139,6 +140,24 @@ class ChapterWritingContextBuilder:
             # Author-selected plans and immutable rule versions take priority over
             # broad background. Preserve their provenance and omission diagnostics.
             for source in self._extra_source_reader(chapter_id):
+                # Never slice a serialized method when the outer budget is tighter.
+                # Normal plans reserve method space before the larger linked assets.
+                if isinstance(source, MethodSource) and source.text:
+                    available = (
+                        CONTEXT_CHARACTER_BUDGET - result.count - len(f"\n[{source.source}]\n")
+                    )
+                    if len(source.text) > min(12_000, available):
+                        if source.required:
+                            raise AIRequiredMethodsOverflow
+                        result.add(source.source, None, 0, references=source.references)
+                        result.sources[-1] = replace(
+                            result.sources[-1],
+                            reason=source.reason,
+                            omitted_reason="上下文预算不足，整组省略本版写作方法。",
+                            truncated=True,
+                        )
+                        result.truncated = True
+                        continue
                 result.add(
                     source.source,
                     None if source.omitted_reason is not None else source.text,

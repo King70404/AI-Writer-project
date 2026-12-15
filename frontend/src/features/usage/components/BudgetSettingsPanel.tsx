@@ -63,24 +63,33 @@ export function BudgetSettingsPanel({
   );
 }
 
-function useLoad<T>(load: () => Promise<T>) {
+function useLoad<T>(load: () => Promise<T>, refreshUsage = false) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState("");
   const loader = useRef(load);
   useEffect(() => {
-    let alive = true;
-    loader
-      .current()
-      .then((result) => {
-        if (alive) setValue(result);
-      })
-      .catch((failure: unknown) => {
-        if (alive) setError(message(failure));
-      });
-    return () => {
-      alive = false;
+    let next = 0;
+    const reload = () => {
+      const request = ++next;
+      loader
+        .current()
+        .then((result) => {
+          if (request !== next) return;
+          setValue(result);
+          setError("");
+        })
+        .catch((failure: unknown) => {
+          if (request === next) setError(message(failure));
+        });
     };
-  }, []);
+    reload();
+    if (refreshUsage)
+      window.addEventListener("aiwebnovel:usage-changed", reload);
+    return () => {
+      next++;
+      window.removeEventListener("aiwebnovel:usage-changed", reload);
+    };
+  }, [refreshUsage]);
   return { value, setValue, error, setError };
 }
 
@@ -217,7 +226,7 @@ function BudgetForm({
   readonly projectId: string;
   readonly client: BudgetClient;
 }) {
-  const state = useLoad<BudgetView>(() => client.budget(projectId));
+  const state = useLoad<BudgetView>(() => client.budget(projectId), true);
   const [edits, setEdits] = useState<{
     mode?: BudgetMode;
     currency?: string;

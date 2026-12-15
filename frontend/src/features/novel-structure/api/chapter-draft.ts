@@ -12,8 +12,20 @@ import { parseEstimate, type SendEstimate } from "../../usage/api/budget";
  * 丢弃单段（不再发送、不能采用）或恢复已丢弃段；这些操作不调用模型、不写正文、不退还额度。
  */
 export type DraftStatus = "ready" | "running" | "failed" | "exhausted";
-export type SegmentStatus = "pending" | "adopted" | "discarded";
-export type SegmentAction = "edit" | "discard" | "restore";
+export type SegmentStatus = "pending" | "adopted" | "discarded" | "merged";
+export type SegmentAction =
+  | "edit"
+  | "discard"
+  | "restore"
+  | "move_up"
+  | "move_down"
+  | "split"
+  | "merge_next"
+  | "reviewed"
+  | "rewrite"
+  | "cancel_rewrite"
+  | "use_suggestion"
+  | "dismiss_suggestion";
 /** 作者编辑单段时的上限（与服务端一致）。 */
 export const MAX_SEGMENT_EDIT_CHARACTERS = 3000;
 
@@ -28,6 +40,9 @@ export interface DraftSegment {
   /** 作者编辑后的文本；`text` 始终是模型原文。 */
   readonly edited_text: string | null;
   readonly edited_characters: number | null;
+  readonly needs_review: boolean;
+  readonly split_from: number | null;
+  readonly suggestion: string | null;
 }
 /** 作者当前认可的文本：有编辑时用编辑后的文本。 */
 export function segmentText(segment: DraftSegment): string {
@@ -39,7 +54,18 @@ export interface DraftFailure {
   readonly evidence: string | null;
   readonly evidence_truncated: boolean;
 }
+export interface DraftConfirmation {
+  readonly idempotency_key: string;
+  readonly project_id: string;
+  readonly chapter_id: string;
+  readonly draft_id: string;
+  readonly expected_revision_id: string;
+  readonly expected_version: number;
+  readonly segment_indexes: readonly number[];
+  readonly segment_hashes: readonly string[];
+}
 export interface DraftReceipt {
+  readonly confirmation: DraftConfirmation | null;
   readonly idempotency_key: string;
   readonly segment_indexes: readonly number[];
   readonly revision_id: string;
@@ -47,6 +73,17 @@ export interface DraftReceipt {
 export interface ChapterDraft {
   readonly id: string;
   readonly chapter_id: string;
+  readonly project_id: string;
+  readonly segment_hashes: readonly string[];
+  readonly segment_order: readonly number[];
+  readonly source_warning: string | null;
+  readonly rewrite_index: number | null;
+  readonly rewrite_instruction: string;
+  readonly requests: readonly {
+    attempt: number;
+    preview: string;
+    reply: string | null;
+  }[];
   readonly version: number;
   readonly status: DraftStatus;
   readonly model_name: string;
@@ -63,6 +100,7 @@ export interface ChapterDraft {
   readonly current_revision_id: string;
   readonly included_sources: readonly string[];
   readonly omitted_sources: readonly string[];
+  readonly method_notes?: readonly string[];
   readonly segments: readonly DraftSegment[];
   readonly failures: readonly DraftFailure[];
   readonly receipts: readonly DraftReceipt[];
@@ -114,6 +152,11 @@ function id(value: unknown): string {
   if (!/^[A-Za-z0-9_-]{1,100}$/u.test(result)) invalid();
   return result;
 }
+function hash(value: unknown): string {
+  const result = str(value);
+  if (!/^[a-f0-9]{64}$/u.test(result)) invalid();
+  return result;
+}
 function int(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     invalid();
@@ -138,7 +181,12 @@ function oneOf<T extends string>(options: readonly T[]) {
   };
 }
 const status = oneOf<DraftStatus>(["ready", "running", "failed", "exhausted"]);
-const segmentStatus = oneOf<SegmentStatus>(["pending", "adopted", "discarded"]);
+const segmentStatus = oneOf<SegmentStatus>([
+  "pending",
+  "adopted",
+  "discarded",
+  "merged",
+]);
 const kind = oneOf<"local" | "cloud">(["local", "cloud"]);
 
 export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
@@ -157,13 +205,51 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
       adopted_revision_id: nullable(segment.adopted_revision_id, id),
       edited_text: nullable(segment.edited_text, str),
       edited_characters: nullable(segment.edited_characters, int),
+      needs_review: bool(segment.needs_review),
+      split_from: nullable(segment.split_from, int),
+      suggestion: nullable(segment.suggestion, str),
     };
   });
   // Segment indexes are positions; anything else could adopt the wrong text.
   if (segments.some((segment, index) => segment.index !== index)) invalid();
+  const hashes = list(item.segment_hashes, hash);
+  const order = list(item.segment_order, int);
+  if (
+    hashes.length !== segments.length ||
+    order.length !== segments.length ||
+    new Set(order).size !== order.length ||
+    order.some((i) => i >= segments.length)
+  )
+    invalid();
+  const context = str(item.request_context);
+  const pendingRewrite = nullable(item.rewrite_index, int);
+  if (pendingRewrite !== null && segments[pendingRewrite]?.status !== "pending")
+    invalid();
   return {
     id: id(item.id),
     chapter_id: id(item.chapter_id),
+    project_id: id(item.project_id),
+    segment_hashes: hashes,
+    segment_order: order,
+    source_warning: nullable(item.source_warning ?? null, str),
+    rewrite_index: pendingRewrite,
+    rewrite_instruction: str(item.rewrite_instruction),
+    requests: list(item.requests, (raw) => {
+      const request = obj(raw);
+      return {
+        attempt: int(request.attempt),
+        reply: nullable(request.reply, str),
+        preview: list(request.messages, (entry) => {
+          const message = obj(entry);
+          return (
+            "[" +
+            str(message.role) +
+            "]\n" +
+            (message.content === null ? context : str(message.content))
+          );
+        }).join("\n\n"),
+      };
+    }),
     version: int(item.version),
     status: status(item.status),
     model_name: str(model.name),
@@ -180,6 +266,9 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
     current_revision_id: id(item.current_revision_id),
     included_sources: list(item.included_sources, str),
     omitted_sources: list(item.omitted_sources, str),
+    ...(item.method_notes === undefined
+      ? {}
+      : { method_notes: list(item.method_notes, str) }),
     segments,
     failures: list(item.failures, (raw): DraftFailure => {
       const failure = obj(raw);
@@ -196,6 +285,19 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
         idempotency_key: str(receipt.idempotency_key),
         segment_indexes: list(receipt.segment_indexes, int),
         revision_id: id(receipt.revision_id),
+        confirmation: nullable(receipt.confirmation, (raw) => {
+          const c = obj(raw);
+          return {
+            idempotency_key: id(c.idempotency_key),
+            project_id: id(c.project_id),
+            chapter_id: id(c.chapter_id),
+            draft_id: id(c.draft_id),
+            expected_revision_id: id(c.expected_revision_id),
+            expected_version: int(c.expected_version),
+            segment_indexes: list(c.segment_indexes, int),
+            segment_hashes: list(c.segment_hashes, hash),
+          };
+        }),
       };
     }),
     last_error: nullable(item.last_error, str),
@@ -205,21 +307,24 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
 }
 
 const MESSAGES: Record<string, string> = {
+  CSRF_TOKEN_INVALID:
+    "浏览器会话已变化，本次请求已拒绝。请核对最新候选稿，再次确认操作。",
   AI_WORKFLOW_SCHEMA_REQUIRED:
     "需要先“备份并启用 AI 协作”（数据库升级）后才能使用章节候选稿；写作不受影响。",
   AI_SERVICE_UNAVAILABLE: "章节候选稿暂不可用；写作不受影响。",
   CHAPTER_DRAFT_STALE:
-    "正文在候选稿基线之后被修改过。为避免覆盖手改内容，本次没有写入也没有发送；候选稿已保留供比较，可重新准备。",
-  CHAPTER_DRAFT_CONFLICT:
-    "候选稿状态已变化（可能已在其他窗口发送或已用完额度），请刷新后再操作。",
+    "正文、前文或引用事实发生变化，或旧稿来源无法核实。候选稿已保留供比较，请重新准备。",
+  CHAPTER_DRAFT_CONFLICT: "候选稿已变化，请对照最新内容，重新选择或编辑。",
   CHAPTER_DRAFT_QUOTA_EXHAUSTED: "本候选稿的请求次数或字数额度已用完。",
   CHAPTER_DRAFT_INVALID:
-    "请求无效（额度超出上限、所选段落不存在、已采用或已丢弃、编辑内容为空），或本章候选稿记录已达上限。",
+    "请核对段落顺序、拆分位置和长度。每段最多 3000 字，拆分后两段都要有内容。",
   CHAPTER_DRAFT_NOT_FOUND: "该候选稿已不存在，请刷新。",
   CHAPTER_DRAFT_CONSENT_REQUIRED:
     "这是云端模型：请先勾选同意发送本章上下文与候选稿。",
   AI_WORKFLOW_CONFLICT:
     "跨章任务额度已用完或任务状态不允许发送；没有发出请求。",
+  AI_REQUIRED_METHODS_OVERFLOW:
+    "必用方法无法完整放入上下文，尚未发送。请在章节规划中减少必用项，保存后重新准备。",
   AI_CONTEXT_CHANGED: "准备期间正文发生变化，请保存后重新准备。",
   AI_BUDGET_REFUSED:
     "按你设定的严格预算，本次没有发送，也没有记录用量。可调整预算后重新预估。",
@@ -229,7 +334,8 @@ const MESSAGES: Record<string, string> = {
 export function chapterDraftError(error: unknown): ChapterDraftError {
   if (error instanceof ChapterDraftError) return error;
   if (error instanceof ApiError) {
-    if (error.status === 401) securitySession.clear();
+    if (error.status === 401 || error.code === "CSRF_TOKEN_INVALID")
+      securitySession.clear();
     return new ChapterDraftError(
       MESSAGES[error.code] ??
         (error.status >= 500
@@ -239,7 +345,7 @@ export function chapterDraftError(error: unknown): ChapterDraftError {
     );
   }
   return new ChapterDraftError(
-    "连接中断，候选稿操作未完成；正文未改变，可刷新查看结果。",
+    "连接中断，操作结果尚未确认。请核对候选稿和正文后再操作。",
   );
 }
 
@@ -256,6 +362,27 @@ async function csrf(): Promise<{ headers: Record<string, string> }> {
 }
 function base(chapterId: string): string {
   return `chapters/${id(chapterId)}/ai/drafts`;
+}
+
+export function confirmSegments(
+  draft: ChapterDraft,
+  key: string,
+  selected: readonly number[],
+): DraftConfirmation {
+  const indexes = draft.segment_order.filter(
+    (i) => selected.includes(i) && draft.segments[i].status === "pending",
+  );
+  if (!indexes.length || indexes.length !== selected.length) invalid();
+  return {
+    idempotency_key: key,
+    project_id: draft.project_id,
+    chapter_id: draft.chapter_id,
+    draft_id: draft.id,
+    expected_revision_id: draft.current_revision_id,
+    expected_version: draft.version,
+    segment_indexes: indexes,
+    segment_hashes: indexes.map((i) => draft.segment_hashes[i]),
+  };
 }
 
 export const chapterDraftClient = {
@@ -318,21 +445,11 @@ export const chapterDraftClient = {
         await csrf(),
       ),
     ),
-  adopt: (
-    chapterId: string,
-    draftId: string,
-    idempotencyKey: string,
-    segmentIndexes: readonly number[] | null,
-  ) =>
+  adopt: (chapterId: string, confirmation: DraftConfirmation) =>
     request(async () =>
       postJson(
-        `${base(chapterId)}/${id(draftId)}/adopt`,
-        segmentIndexes === null
-          ? { idempotency_key: idempotencyKey }
-          : {
-              idempotency_key: idempotencyKey,
-              segment_indexes: [...segmentIndexes],
-            },
+        `${base(chapterId)}/${id(confirmation.draft_id)}/adopt`,
+        confirmation,
         (value) => parseDraft(value, chapterId),
         await csrf(),
       ),
@@ -344,13 +461,12 @@ export const chapterDraftClient = {
     index: number,
     action: SegmentAction,
     text?: string,
+    splitAt?: number,
   ) =>
     request(async () =>
       postJson(
         `${base(chapterId)}/${id(draft.id)}/segments/${int(index)}`,
-        action === "edit"
-          ? { expected_version: draft.version, action, text }
-          : { expected_version: draft.version, action },
+        { expected_version: draft.version, action, text, split_at: splitAt },
         (value) => parseDraft(value, chapterId),
         await csrf(),
       ),

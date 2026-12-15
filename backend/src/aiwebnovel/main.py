@@ -455,6 +455,7 @@ def create_app(
                             application.state.story_bible_query_service,
                             application.state.character_query_service,
                             application.state.ai_workflow_service,
+                            application.state.chapter_planning_service,
                         )
 
                     # Capture this lifespan's engine: the request cannot choose a path,
@@ -528,6 +529,7 @@ def create_app(
                             application.state.story_bible_query_service,
                             application.state.character_query_service,
                             application.state.ai_workflow_service,
+                            application.state.chapter_planning_service,
                         )
                         application.state.ai_workflow_schema_required = False
 

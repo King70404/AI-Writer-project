@@ -403,19 +403,26 @@ class StoryMemoryService:
                 )
         if self._generation_sources is not None:
             for target in chapters:
-                if any(
-                    fact_id not in by_id
-                    or by_id[fact_id].revision_id != fact_revision
-                    or by_id[fact_id].stale
-                    or by_id[fact_id].status != "confirmed"
-                    or order.get(by_id[fact_id].chapter_id, len(order)) >= order[target.chapter_id]
-                    for source in self._generation_sources(target.chapter_id)
-                    for fact_id, fact_revision in source.references
-                ):
+                affected = []
+                for source in self._generation_sources(target.chapter_id):
+                    for fact_id, fact_revision in source.references:
+                        origin = by_id.get(fact_id)
+                        if (
+                            origin is None
+                            or origin.revision_id != fact_revision
+                            or origin.stale
+                            or origin.status != "confirmed"
+                            or order.get(origin.chapter_id, len(order)) >= order[target.chapter_id]
+                        ):
+                            label = "整章候选稿" if source.reason == "整章候选稿" else "逐段任务"
+                            title = origin.title if origin else "已失效事实"
+                            affected.append(f"{label}引用的《{title}》")
+                if affected:
+                    labels = "、".join(dict.fromkeys(affected))
                     impacts[target.chapter_id] = Impact(
                         chapter_id=target.chapter_id,
                         title=target.title,
-                        reason="已保存 AI 任务所用前文事实已变化，请核对候选及已采用正文",
+                        reason=f"{labels}已变化，请核对候选及已采用正文",
                     )
         return Workspace(
             project_id=chapter.project_id,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { REASON_LABELS, type SendEstimate } from "../../usage/api/budget";
 import type { ModelProfile } from "../api/ai-workflow";
+import { ModelUsagePanel } from "../../usage/components/ModelUsagePanel";
 import {
   methodClient,
   type Annotation,
@@ -31,6 +32,23 @@ const judgments: Record<Annotation["judgment"], string> = {
   not_embodied: "没体现",
   not_applicable: "不适用",
 };
+
+function pairUpper(amount: string) {
+  const [whole, decimal = ""] = amount.split(".");
+  const micros = BigInt(whole + decimal.padEnd(6, "0")) * 2n;
+  return (
+    String(micros / 1000000n) +
+    "." +
+    String(micros % 1000000n)
+      .padStart(6, "0")
+      .replace(/0+$/u, "")
+      .padEnd(2, "0")
+  );
+}
+
+function refreshUsage() {
+  window.dispatchEvent(new Event("aiwebnovel:usage-changed"));
+}
 
 export function MethodValidation({
   projectId,
@@ -68,6 +86,7 @@ export function MethodValidation({
   const [estimateKey, setEstimateKey] = useState(0);
   const [ack, setAck] = useState(false);
   const [cloudConsent, setCloudConsent] = useState(false);
+  const [exitId, setExitId] = useState("");
   const [aRatings, setARatings] = useState<Ratings>(emptyRatings);
   const [bRatings, setBRatings] = useState<Ratings>(emptyRatings);
   const [aReason, setAReason] = useState("");
@@ -143,6 +162,7 @@ export function MethodValidation({
     if (
       !trial ||
       !opened ||
+      trial.unblinded ||
       (trial.a.status !== "ready" && trial.b.status !== "ready")
     )
       return;
@@ -199,6 +219,7 @@ export function MethodValidation({
         profile_id: profile.id,
       });
       setTrial(result);
+      setExitId("");
       setEstimate(null);
       setAck(false);
       setCloudConsent(false);
@@ -233,9 +254,12 @@ export function MethodValidation({
       } catch (failure) {
         await reloadTrial();
         throw failure;
+      } finally {
+        setCloudConsent(false);
+        setAck(false);
+        setRefresh((value) => value + 1);
+        refreshUsage();
       }
-      setCloudConsent(false);
-      setRefresh((value) => value + 1);
     });
   const validRatings = (ratings: Ratings) =>
     dimensions.every(([key]) => ratings[key] !== "");
@@ -261,7 +285,19 @@ export function MethodValidation({
         ),
       );
       setRefresh((value) => value + 1);
+      refreshUsage();
       setNotice("评分已保存，这是你的本次偏好，不会采用候选。");
+    });
+  const exitBlind = () =>
+    void action(async () => {
+      if (!trial || exitId !== trial.id) return;
+      setTrial(await client.unblind(projectId, trial.id, trial.version));
+      setExitId("");
+      setEstimate(null);
+      setCloudConsent(false);
+      setRefresh((value) => value + 1);
+      refreshUsage();
+      setNotice("已退出盲评。本次对照已结束，不计入盲评结果。");
     });
   const saveAnnotation = () =>
     void action(async () => {
@@ -343,6 +379,9 @@ export function MethodValidation({
   );
   const canSend =
     !busy &&
+    !trial?.unblinded &&
+    trial?.a.status !== "running" &&
+    trial?.b.status !== "running" &&
     estimate !== null &&
     estimate.decision !== "refused" &&
     (estimate.decision !== "warning" || ack) &&
@@ -512,8 +551,11 @@ export function MethodValidation({
             <label>
               历史对照
               <select
+                disabled={busy}
                 value={trial?.id ?? ""}
                 onChange={(event) => {
+                  setExitId("");
+                  setNotice("");
                   setTrial(
                     trials.find((item) => item.id === event.target.value) ??
                       null,
@@ -531,7 +573,13 @@ export function MethodValidation({
                 {trials.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.id.slice(0, 8)} ·{" "}
-                    {item.complete ? "可评分" : "未完成"}
+                    {item.unblinded
+                      ? "已退出盲评"
+                      : item.a_score
+                        ? "已评分"
+                        : item.complete
+                          ? "可评分"
+                          : "未完成"}
                   </option>
                 ))}
               </select>
@@ -545,9 +593,23 @@ export function MethodValidation({
                   正文或规划已变化；本次比较仍使用创建时冻结的版本。
                 </p>
               ) : null}
+              <p style={{ overflowWrap: "anywhere" }}>
+                冻结的服务与模型 ·{" "}
+                {trial.model_kind === "cloud" ? "云端" : "本机"} ·{" "}
+                {trial.model_name} · {trial.model ?? "未记录模型标识"} ·{" "}
+                {trial.base_url ?? "未记录服务地址"}
+              </p>
+              {trial.a_uses_rule === undefined ? (
+                <p>
+                  发送按钮的 A、B
+                  只标记两次独立请求。两份返回后再按随机顺序展示正文，阅读顺序与发送顺序无关。
+                </p>
+              ) : null}
               <details>
                 <summary>核对冻结的场景、规划和正文</summary>
-                <p>方法：{trial.method}</p>
+                <p style={{ overflowWrap: "anywhere" }}>
+                  方法：{trial.method_preview ?? trial.method}
+                </p>
                 <pre
                   style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
                 >
@@ -576,6 +638,7 @@ export function MethodValidation({
                 </p>
               ) : null}
               {estimate &&
+              !trial.unblinded &&
               (trial.a.status === "ready" || trial.b.status === "ready") ? (
                 <div>
                   <p>
@@ -585,6 +648,18 @@ export function MethodValidation({
                       ? "未计价"
                       : `${estimate.estimated_cost_upper} ${estimate.currency}`}
                     。两组使用相同较高上限以保留盲评。
+                    {trial.a.status === "ready" &&
+                    trial.b.status === "ready" ? (
+                      <span>
+                        按当前价格，两次合计上限{" "}
+                        {estimate.estimated_cost_upper === null
+                          ? "未知"
+                          : pairUpper(estimate.estimated_cost_upper) +
+                            " " +
+                            estimate.currency}
+                        ，每次发送前单独核对预算。
+                      </span>
+                    ) : null}
                   </p>
                   {estimate.decision === "refused" ? (
                     <p role="alert">
@@ -623,7 +698,7 @@ export function MethodValidation({
                 return (
                   <section key={slot} aria-label={`候选 ${slot}`}>
                     <h5>候选 {slot}</h5>
-                    {candidate.status === "ready" ? (
+                    {candidate.status === "ready" && !trial.unblinded ? (
                       <button
                         type="button"
                         disabled={!canSend}
@@ -635,6 +710,13 @@ export function MethodValidation({
                     {candidate.status === "running" ? <p>发送中…</p> : null}
                     {candidate.status === "failed" ? (
                       <p>这份候选未完成，不会自动重试。</p>
+                    ) : null}
+                    {candidate.status === "completed" &&
+                    !candidate.text &&
+                    !trial.unblinded ? (
+                      <pre style={{ whiteSpace: "pre-wrap" }}>
+                        本次请求已返回。两份到齐后展示随机排列的正文。
+                      </pre>
                     ) : null}
                     {candidate.text ? (
                       <pre
@@ -649,6 +731,40 @@ export function MethodValidation({
                   </section>
                 );
               })}
+              {trial.a_uses_rule === undefined ? (
+                <details>
+                  <summary>提前查看分组和逐笔费用</summary>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={exitId === trial.id}
+                      onChange={(event) =>
+                        setExitId(event.target.checked ? trial.id : "")
+                      }
+                    />
+                    我已了解退出后不能继续发送或参加本次盲评
+                  </label>
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      exitId !== trial.id ||
+                      trial.a.status === "running" ||
+                      trial.b.status === "running"
+                    }
+                    onClick={exitBlind}
+                  >
+                    确认退出盲评并揭晓
+                  </button>
+                </details>
+              ) : null}
+              <ModelUsagePanel
+                key={trial.id}
+                projectId={projectId}
+                chapterId={chapterId}
+                taskId={trial.id}
+                title="本次试写用量与费用"
+              />
               {trial.complete && trial.a_uses_rule === undefined ? (
                 <>
                   {renderScores(
@@ -680,8 +796,17 @@ export function MethodValidation({
                 <div>
                   <p>
                     本次方法用于候选 {trial.a_uses_rule ? "A" : "B"}
-                    ；评分是作者偏好，不代表文学质量保证。
+                    {trial.unblinded
+                      ? "。已退出盲评，记录不作为盲评结果。"
+                      : "。评分代表本次作者偏好。"}
                   </p>
+                  {trial.first_slot && trial.send_a_uses_rule !== undefined ? (
+                    <p>
+                      首先请求 {trial.first_slot}，使用方法的请求为{" "}
+                      {trial.send_a_uses_rule ? "A" : "B"}
+                      。请在本次试写用量中核对明细。
+                    </p>
+                  ) : null}
                   {(
                     [
                       ["A", trial.a_score],

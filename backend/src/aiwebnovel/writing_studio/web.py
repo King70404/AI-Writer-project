@@ -55,6 +55,9 @@ class RuleRequest(StrictRequest):
     scene_tags: list[str] = Field(default_factory=list, max_length=8)
     excludes: str = Field(default="", max_length=200)
     priority: int = Field(default=3, ge=1, le=5)
+    method_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
 
 
 class CreateRulesRequest(StrictRequest):

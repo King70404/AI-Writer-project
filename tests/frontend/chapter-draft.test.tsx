@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { securitySession } from "../../frontend/src/api/security-session";
 import {
   chapterDraftClient,
+  confirmSegments,
+  type DraftConfirmation,
   parseDraft,
   type ChapterDraftClient,
 } from "../../frontend/src/features/novel-structure/api/chapter-draft";
@@ -37,6 +39,9 @@ function segment(index: number, text: string, status = "pending") {
     characters: text.length,
     model: "fake",
     status,
+    needs_review: false,
+    split_from: null,
+    suggestion: null,
     adopted_revision_id: status === "adopted" ? "chv_after" : null,
     edited_text: null as string | null,
     edited_characters: null as number | null,
@@ -47,6 +52,14 @@ function raw(overrides: Record<string, unknown> = {}) {
   return {
     id: "draft-1",
     project_id: "prj_x",
+    segment_hashes: ((overrides.segments as unknown[]) ?? []).map(() =>
+      "a".repeat(64),
+    ),
+    segment_order: ((overrides.segments as unknown[]) ?? []).map((_, i) => i),
+    requests: [],
+    rewrite_index: null,
+    rewrite_instruction: "",
+    request_context: "",
     chapter_id: chapterId,
     version: 1,
     status: "ready",
@@ -140,8 +153,14 @@ describe("chapter draft API", () => {
     await chapterDraftClient.estimate(chapterId, ready.id);
     fetcher.mockImplementation(() => Promise.resolve(json(raw())));
     await chapterDraftClient.send(chapterId, ready, 3, false);
-    await chapterDraftClient.adopt(chapterId, ready.id, "key-12345678", [0]);
-    await chapterDraftClient.adopt(chapterId, ready.id, "key-87654321", null);
+    await chapterDraftClient.adopt(
+      chapterId,
+      confirmSegments(generated, "key-12345678", [0]),
+    );
+    await chapterDraftClient.adopt(
+      chapterId,
+      confirmSegments(generated, "key-87654321", [0, 1]),
+    );
     const calls = fetcher.mock.calls.map(([url, options]) => [
       options?.method,
       url,
@@ -172,15 +191,12 @@ describe("chapter draft API", () => {
       [
         "POST",
         `${root}/draft-1/adopt`,
-        JSON.stringify({
-          idempotency_key: "key-12345678",
-          segment_indexes: [0],
-        }),
+        JSON.stringify(confirmSegments(generated, "key-12345678", [0])),
       ],
       [
         "POST",
         `${root}/draft-1/adopt`,
-        JSON.stringify({ idempotency_key: "key-87654321" }),
+        JSON.stringify(confirmSegments(generated, "key-87654321", [0, 1])),
       ],
     ]);
     const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
@@ -213,10 +229,16 @@ describe("chapter draft API", () => {
       ),
     );
     await expect(
-      chapterDraftClient.adopt(chapterId, ready.id, "key-12345678", [0]),
+      chapterDraftClient.adopt(
+        chapterId,
+        confirmSegments(generated, "key-12345678", [0]),
+      ),
     ).rejects.toMatchObject({ code: "CHAPTER_DRAFT_STALE" });
     await expect(
-      chapterDraftClient.adopt(chapterId, ready.id, "key-12345678", [0]),
+      chapterDraftClient.adopt(
+        chapterId,
+        confirmSegments(generated, "key-12345678", [0]),
+      ),
     ).rejects.toThrow(/候选稿已保留/u);
     expect(OPERATION_LABELS.chapter_draft).toBe("章节候选稿");
   });
@@ -295,7 +317,6 @@ describe("chapter draft panel", () => {
   it("adopts one selected segment or the whole draft with stable receipts", async () => {
     const adopted = parseDraft(
       raw({
-        ...raw(),
         version: 5,
         current_revision_id: "chv_after",
         segments: [segment(0, SEG_A, "adopted"), segment(1, SEG_B)],
@@ -304,7 +325,19 @@ describe("chapter draft panel", () => {
     );
     const client = fakeClient({
       list: vi.fn().mockResolvedValue([{ id: "draft-1" }]),
-      adopt: vi.fn().mockResolvedValue(adopted),
+      adopt: vi.fn().mockImplementation((_: string, c: DraftConfirmation) =>
+        Promise.resolve({
+          ...adopted,
+          receipts: [
+            {
+              confirmation: c,
+              idempotency_key: c.idempotency_key,
+              segment_indexes: c.segment_indexes,
+              revision_id: "chv_after",
+            },
+          ],
+        }),
+      ),
     });
     const accept = renderPanel(client);
     await screen.findByText(SEG_A);
@@ -312,13 +345,9 @@ describe("chapter draft panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "采用所选段落" }));
     await screen.findByText("已采用，正文已更新。");
     expect(accept).toHaveBeenCalledTimes(1);
-    const [, draftId, key, indexes] = client.adopt.mock.calls[0] as [
-      string,
-      string,
-      string,
-      readonly number[] | null,
-    ];
-    expect([draftId, indexes]).toEqual(["draft-1", [0]]);
+    const confirmation = client.adopt.mock.calls[0][1] as DraftConfirmation;
+    const key = confirmation.idempotency_key;
+    expect(confirmation).toEqual(confirmSegments(generated, key, [0]));
     expect(key).toMatch(/^[A-Za-z0-9_-]{8,}$/u);
   });
 
@@ -348,7 +377,9 @@ describe("chapter draft panel", () => {
     await screen.findByText(SEG_A);
     fireEvent.click(screen.getByRole("button", { name: "采用全部未采用段落" }));
     await screen.findByRole("alert");
-    expect(client.adopt.mock.calls[0][3]).toBeNull();
+    expect(
+      (client.adopt.mock.calls[0][1] as DraftConfirmation).segment_indexes,
+    ).toEqual([0, 1]);
     expect(screen.getByText(SEG_A)).toBeInTheDocument();
   });
 

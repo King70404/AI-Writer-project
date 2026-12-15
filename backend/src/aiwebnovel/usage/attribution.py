@@ -31,6 +31,7 @@ class UsageAttribution:
     task_id: str
     project_id: str | None = None
     chapter_id: str | None = None
+    input_upper: int = 0
 
 
 _CURRENT: ContextVar[UsageAttribution | None] = ContextVar("usage_attribution", default=None)
@@ -43,8 +44,9 @@ def usage_attribution(
     *,
     project_id: str | None = None,
     chapter_id: str | None = None,
+    input_upper: int = 0,
 ) -> Iterator[UsageAttribution]:
-    attribution = UsageAttribution(operation, task_id, project_id, chapter_id)
+    attribution = UsageAttribution(operation, task_id, project_id, chapter_id, input_upper)
     token = _CURRENT.set(attribution)
     try:
         yield attribution

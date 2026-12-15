@@ -40,6 +40,14 @@ class PlannedScene(PlanningModel):
     beats: list[PlannedBeat] = Field(max_length=12)
 
 
+class SelectedMethod(PlanningModel):
+    """An immutable revision identifies the method's values even after later edits."""
+
+    rule_version_id: Identifier
+    method_id: Identifier
+    required: bool = False
+
+
 class ChapterPlanDocument(PlanningModel):
     memory_focuses: list[Focus] = Field(min_length=1, max_length=3)
     target_characters: int = Field(ge=200, le=20_000)
@@ -49,6 +57,16 @@ class ChapterPlanDocument(PlanningModel):
     scenes: list[PlannedScene] = Field(max_length=12)
     include_story_bible: bool
     writing_rule_revision_ids: list[Identifier] = Field(max_length=8)
+    # Revisions without individual choices retain the historical "whole set" behavior.
+    writing_method_selections: list[SelectedMethod] = Field(default_factory=list, max_length=64)
+
+    def prompt_document(self) -> str:
+        """Selection metadata stays local and never leaks into either side of a trial."""
+        fields = set(ChapterPlanDocument.model_fields) - {
+            "writing_rule_revision_ids",
+            "writing_method_selections",
+        }
+        return self.model_dump_json(include=fields)
 
     @model_validator(mode="after")
     def consistent_document(self) -> Self:
@@ -65,7 +83,16 @@ class ChapterPlanDocument(PlanningModel):
         for text in self._texts():
             if any((ord(c) < 32 and c not in "\n\r\t") or 0xD800 <= ord(c) <= 0xDFFF for c in text):
                 raise ValueError("Planning text contains unsupported control characters.")
-        serialized = self.model_dump_json(include=set(ChapterPlanDocument.model_fields))
+        selected = set()
+        for method in self.writing_method_selections:
+            key = (method.rule_version_id, method.method_id)
+            if method.rule_version_id not in self.writing_rule_revision_ids or key in selected:
+                raise ValueError("Method choices must be unique and belong to selected versions.")
+            selected.add(key)
+        # Preserve the original 12k limit, including for old plans at the exact boundary.
+        serialized = self.model_dump_json(
+            include=set(ChapterPlanDocument.model_fields) - {"writing_method_selections"}
+        )
         if len(serialized) > 12_000:
             raise ValueError("The chapter plan must fit within 12000 characters.")
         return self

@@ -646,3 +646,46 @@ def test_storage_instance_write_failure_is_reported_without_paths(tmp_path: Path
         StorageInstanceService(tmp_path / "root").get()
     assert "private" not in str(error.value)
     assert list((tmp_path / "root/config").iterdir()) == []  # the temporary file is removed
+
+
+def test_next_step_uses_adopted_edit_only(workflow):
+    w = workflow
+    run = generate(w, create_run(w, max_steps=2, max_output_characters=600))
+    key = pending(run)["candidate_id"]
+    changed = pending(edit(w, key, EDITED))
+    adopted = adopt(w, key, "edit-next-step", 2, changed["latest_edit"]["edit_id"])
+    generate(w, adopted)
+    prompt = "".join(m.content for m in w.calls[-1][1])
+    assert EDITED in prompt and TEXT not in prompt
+
+
+def test_candidate_migration_preserves_edit_and_adoption_references(workflow, tmp_path):
+    from tests.backend.test_novel_structure_migration import _run_alembic
+
+    w = workflow
+    key = pending(generate(w, create_run(w)))["candidate_id"]
+    changed = pending(edit(w, key, EDITED))
+    adopt(w, key, "migration-key", 2, changed["latest_edit"]["edit_id"])
+    path = tmp_path / "copy" / "candidate.db"
+    path.parent.mkdir()
+    with closing(sqlite3.connect(w.db)) as source, closing(sqlite3.connect(path)) as target:
+        source.backup(target)
+
+    def records():
+        with closing(sqlite3.connect(path)) as db:
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            return [
+                db.execute(f"SELECT * FROM {table}").fetchall()
+                for table in (
+                    "ai_workflow_candidates",
+                    "ai_candidate_edits",
+                    "ai_candidate_edit_adoptions",
+                )
+            ]
+
+    expected = records()
+    assert all(expected)
+    for op, version in [("downgrade", "0026_add_timeline_proposals"), ("upgrade", "head")]:
+        result = _run_alembic(path, op, version)
+        assert result.returncode == 0, result.stderr
+        assert records() == expected

@@ -402,3 +402,60 @@ def test_workflow_migration_roundtrip_preserves_author_content(workflow):
             }
             assert after == before
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_short_locked_rewrite_preserves_surroundings(workflow):
+    w = workflow
+    run = create_run(
+        w,
+        operation="rewrite",
+        selected_text="😀雨",
+        selection_start=1,
+        selection_end=4,
+        max_steps=1,
+        max_output_characters=3,
+        protected_text="😀",
+        rewrite_mode="directed",
+        instruction="把雨改成雪",
+    )
+    w.service._provider = lambda *_: GeneratedText("😀雪", "workflow-test")
+    candidate = generate(w, run)["candidates"][0]
+    response = w.client.post(
+        w.base + f"/ai/candidates/{candidate['candidate_id']}/adopt",
+        headers={**w.headers, "If-Match": '"2"'},
+        json={"idempotency_key": "short-locked"},
+    )
+    assert response.status_code == 200, response.text
+    assert w.client.get(w.base + "/content").json()["content"] == "雨😀雪。"
+
+
+@pytest.mark.parametrize("size,mode", [(1, "compress"), (1000, "polish"), (1400, "expand")])
+def test_rewrite_variable_length_preserves_surroundings(workflow, size, mode):
+    w = workflow
+    selected = "雨" * 500 + "\n\n" + "落" * 500
+    saved = w.client.put(
+        w.base + "/content",
+        headers={**w.headers, "If-Match": '"2"'},
+        json={"content": "前😀" + selected + "后。"},
+    )
+    assert saved.status_code == 200
+    run = create_run(
+        w,
+        operation="rewrite",
+        selected_text=selected,
+        selection_start=3,
+        selection_end=3 + len(selected),
+        max_steps=1,
+        max_output_characters=size,
+        rewrite_mode=mode,
+    )
+    replacement = "雪" * size
+    w.service._provider = lambda *_: GeneratedText(replacement, "workflow-test")
+    candidate = generate(w, run)["candidates"][0]
+    result = w.client.post(
+        w.base + f"/ai/candidates/{candidate['candidate_id']}/adopt",
+        headers={**w.headers, "If-Match": saved.headers["etag"]},
+        json={"idempotency_key": "rewrite-range"},
+    )
+    assert result.status_code == 200, result.text
+    assert w.client.get(w.base + "/content").json()["content"] == "前😀" + replacement + "后。"

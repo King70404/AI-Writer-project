@@ -36,10 +36,26 @@ MAX_DRAFTS_PER_CHAPTER = 50
 EVIDENCE_LIMIT = 2000
 MAX_INSTRUCTION_CHARACTERS = 4000
 MAX_SEGMENT_EDIT_CHARACTERS = 3000
+# Author splits leave enough unused ids for every outstanding generation.
+MAX_DRAFT_PIECES = 100
+MAX_EDITED_DRAFT_LENGTH = MAX_SEGMENT_EDIT_CHARACTERS * MAX_SEGMENTS
 
 DraftStatus = Literal["ready", "running", "failed", "exhausted"]
-SegmentStatus = Literal["pending", "adopted", "discarded"]
-SegmentAction = Literal["edit", "discard", "restore"]
+SegmentStatus = Literal["pending", "adopted", "discarded", "merged"]
+SegmentAction = Literal[
+    "edit",
+    "discard",
+    "restore",
+    "move_up",
+    "move_down",
+    "merge_next",
+    "split",
+    "reviewed",
+    "rewrite",
+    "cancel_rewrite",
+    "use_suggestion",
+    "dismiss_suggestion",
+]
 
 
 class ChapterDraftConflict(DomainError):
@@ -86,6 +102,11 @@ class DraftSegment(Strict):
     edited_characters: int | None = None
     edited_at: str | None = None
     discarded_at: str | None = None
+    needs_review: bool = False
+    split_from: int | None = None
+    merged_into: int | None = None
+    suggestion: str | None = None
+    suggestion_attempt: int | None = None
 
 
 def segment_text(segment: DraftSegment) -> str:
@@ -106,24 +127,56 @@ class DraftFailure(Strict):
     at: str
 
 
+class AdoptChapterDraft(Strict):
+    """The exact preview. 'All' is expanded on the client before leaving the browser."""
+
+    idempotency_key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    project_id: str = Field(min_length=1, max_length=100)
+    chapter_id: str = Field(min_length=1, max_length=100)
+    draft_id: str = Field(min_length=1, max_length=100)
+    expected_version: int = Field(ge=1)
+    expected_revision_id: str = Field(min_length=1, max_length=100)
+    segment_indexes: list[int] = Field(min_length=1, max_length=MAX_DRAFT_PIECES)
+    segment_hashes: list[str] = Field(min_length=1, max_length=MAX_DRAFT_PIECES)
+
+
 class DraftReceipt(Strict):
     idempotency_key: str
     segment_indexes: list[int]
     revision_id: str
     version: int
     adopted_at: str
+    # Old receipts remain readable but never authorize a new operation.
+    confirmation: AdoptChapterDraft | None = None
+
+
+class DraftMessage(Strict):
+    role: Literal["system", "user"]
+    # None refers to the immutable original context shared by all requests.
+    content: str | None
+
+
+class DraftRequest(Strict):
+    attempt: int
+    revision_id: str
+    rewrite_index: int | None
+    messages: list[DraftMessage]
+    reply: str | None = None
 
 
 class FrozenContext(Strict):
+    dependencies: list[list[str]] | None = None
     text: str
     sha256: str
     included_sources: list[str]
     omitted_sources: list[str]
+    method_notes: list[str] = Field(default_factory=list)
     truncated: bool
     character_count: int
 
 
 class ChapterDraft(Strict):
+    source_warning: str | None = None
     id: str
     project_id: str
     chapter_id: str
@@ -142,6 +195,11 @@ class ChapterDraft(Strict):
     current_version: int
     context: FrozenContext
     segments: list[DraftSegment] = []
+    # Never renumber segments. Earlier receipts continue pointing at the same text.
+    segment_order: list[int] = []
+    requests: list[DraftRequest] = []
+    rewrite_index: int | None = None
+    rewrite_instruction: str = ""
     failures: list[DraftFailure] = []
     receipts: list[DraftReceipt] = []
     last_error: str | None = None
@@ -151,6 +209,7 @@ class ChapterDraft(Strict):
 
 
 class ChapterDraftView(Strict):
+    source_warning: str | None = None
     id: str
     project_id: str
     chapter_id: str
@@ -170,8 +229,14 @@ class ChapterDraftView(Strict):
     current_version: int
     included_sources: list[str]
     omitted_sources: list[str]
+    method_notes: list[str] = Field(default_factory=list)
     context_truncated: bool
     segments: list[DraftSegment]
+    segment_order: list[int]
+    segment_hashes: list[str]
+    rewrite_index: int | None
+    rewrite_instruction: str
+    requests: list[DraftRequest]
     failures: list[DraftFailure]
     receipts: list[DraftReceipt]
     last_error: str | None
@@ -180,6 +245,7 @@ class ChapterDraftView(Strict):
     updated_at: str
     # The exact messages the next segment request would transmit, for the author's preview.
     next_request_preview: str
+    request_context: str
 
 
 class ChapterDraftSummary(Strict):
@@ -218,18 +284,13 @@ class SendChapterDraft(Strict):
     segments: int = Field(default=1, ge=1, le=MAX_SEGMENTS)
 
 
-class AdoptChapterDraft(Strict):
-    idempotency_key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
-    # Ascending pending segment indexes; omitted means the whole remaining draft.
-    segment_indexes: list[int] | None = Field(default=None, min_length=1, max_length=MAX_SEGMENTS)
-
-
 class ChangeDraftSegment(Strict):
     """Edit, discard or restore one segment; never calls a model or writes chapter text."""
 
     expected_version: int = Field(ge=1)
     action: SegmentAction
-    # Required for ``edit`` only; the original text again removes the edit.
+    split_at: int | None = Field(default=None, ge=1, lt=MAX_SEGMENT_EDIT_CHARACTERS)
+    # Edit text or optional rewrite directions. Splits use Unicode code point offsets.
     text: str | None = Field(default=None, min_length=1, max_length=MAX_SEGMENT_EDIT_CHARACTERS)
 
 
@@ -242,9 +303,12 @@ def remaining(draft: ChapterDraft) -> tuple[int, int]:
 
 
 def step_upper(draft: ChapterDraft) -> int:
+    if draft.rewrite_index is not None:
+        return min(MAX_SEGMENT_EDIT_CHARACTERS, remaining(draft)[1])
     return min(SEGMENT_MAX_CHARACTERS, remaining(draft)[1])
 
 
 def has_quota(draft: ChapterDraft) -> bool:
     requests, _ = remaining(draft)
-    return requests > 0 and step_upper(draft) >= SEGMENT_MIN_CHARACTERS
+    minimum = SEGMENT_MIN_CHARACTERS if draft.rewrite_index is None else 1
+    return requests > 0 and step_upper(draft) >= minimum

@@ -1,6 +1,7 @@
 """Author-controlled method trials using frozen sources and the metered provider."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from secrets import randbelow
 from typing import Literal, Protocol
 from uuid import uuid4
@@ -12,7 +13,7 @@ from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
 from aiwebnovel.usage.attribution import usage_attribution
-from aiwebnovel.usage.budget import BudgetRefused, SendEstimate
+from aiwebnovel.usage.budget import BudgetRefused, SendEstimate, input_tokens_upper
 from aiwebnovel.usage.budget_service import UsageBudgetService
 from aiwebnovel.writing_studio.application.methods import (
     Annotation,
@@ -30,6 +31,7 @@ from aiwebnovel.writing_studio.application.methods import (
     release_unsent,
     score,
     template_rule,
+    unblind,
     validate_baseline,
 )
 from aiwebnovel.writing_studio.application.models import (
@@ -39,6 +41,7 @@ from aiwebnovel.writing_studio.application.models import (
     WritingNotFound,
     WritingRuleVersion,
 )
+from aiwebnovel.writing_studio.application.rule_selection import method_text, render_method
 from aiwebnovel.writing_studio.application.service import WritingStudioService
 
 
@@ -67,7 +70,8 @@ class MethodStore(Protocol):
 def _slot(trial: Trial, slot: Literal["A", "B"]) -> Arm:
     if slot not in ("A", "B"):
         raise WritingInputInvalid
-    return "with" if (slot == "A") == trial.a_is_with else "without"
+    mapping = trial.a_is_with if trial.send_a_is_with is None else trial.send_a_is_with
+    return "with" if (slot == "A") == mapping else "without"
 
 
 def _view(trial: Trial, version: int) -> dict[str, object]:
@@ -83,6 +87,9 @@ def _view(trial: Trial, version: int) -> dict[str, object]:
         "plan": trial.baseline.plan,
         "manuscript": trial.baseline.manuscript,
         "method": trial.baseline.rule.instruction,
+        "method_preview": method_text([render_method(trial.baseline.rule)]),
+        "model": None if trial.model_snapshot is None else trial.model_snapshot.model,
+        "base_url": None if trial.model_snapshot is None else trial.model_snapshot.base_url,
         "model_name": None if trial.model_snapshot is None else trial.model_snapshot.name,
         "model_kind": None if trial.model_snapshot is None else trial.model_snapshot.kind,
     }
@@ -143,12 +150,24 @@ class MethodService:
                 rule_version_id,
                 scene.model_dump_json(),
                 manuscript.content,
-                plan.model_dump_json(),
+                plan.prompt_document(),
                 versions[0].rules[rule_index],
                 rule_index,
             )
         )
-        trial = Trial(str(uuid4()), baseline, bool(randbelow(2)), self._models(profile_id))
+        # Assign the method to a private pair, then independently permute the
+        # request slots and the reading slots. Persist both derived mappings.
+        first_uses_rule = bool(randbelow(2))
+        send_a_first = bool(randbelow(2))
+        show_a_first = bool(randbelow(2))
+        trial = Trial(
+            str(uuid4()),
+            baseline,
+            show_a_first == first_uses_rule,
+            self._models(profile_id),
+            send_a_is_with=send_a_first == first_uses_rule,
+            common_reservation=True,
+        )
         self._store.create(trial)
         return _view(trial, 1)
 
@@ -196,8 +215,12 @@ class MethodService:
             raise WritingConsentRequired
         model_snapshot = trial.model_snapshot
         arm = _slot(trial, slot)
+        prior_slot = trial.first_slot
         trial, version = self._store.mutate(
-            project_id, trial_id, version, lambda current: claim(current, arm)
+            project_id,
+            trial_id,
+            version,
+            lambda current: replace(claim(current, arm), first_slot=current.first_slot or slot),
         )
         try:
             with usage_attribution(
@@ -205,6 +228,7 @@ class MethodService:
                 trial.id,
                 project_id=project_id,
                 chapter_id=trial.baseline.chapter_id,
+                input_upper=input_tokens_upper(messages(trial.baseline, "with")),
             ):
                 generated = self._provider(
                     model_snapshot.id,
@@ -221,7 +245,10 @@ class MethodService:
             return _view(trial, version)
         except BudgetRefused:
             self._store.mutate(
-                project_id, trial_id, version, lambda current: release_unsent(current, arm)
+                project_id,
+                trial_id,
+                version,
+                lambda current: replace(release_unsent(current, arm), first_slot=prior_slot),
             )
             raise
         except Exception as error:
@@ -237,6 +264,14 @@ class MethodService:
             if isinstance(error, DomainError):
                 raise
             raise AIProviderUnavailable from None
+
+    def unblind(
+        self, project_id: str, trial_id: str, *, expected_version: int, confirmed: bool
+    ) -> dict[str, object]:
+        if not confirmed:
+            raise WritingInputInvalid
+        trial, version = self._store.mutate(project_id, trial_id, expected_version, unblind)
+        return _view(trial, version)
 
     def rate(
         self, project_id: str, trial_id: str, *, expected_version: int, a: Score, b: Score

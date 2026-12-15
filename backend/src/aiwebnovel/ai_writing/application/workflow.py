@@ -21,6 +21,8 @@ from aiwebnovel.ai_writing.application.workflow_models import (
     ContextPack,
     ModelSnapshot,
     Operation,
+    RewriteMode,
+    RewriteOutputInvalid,
     WorkflowOutputInvalid,
     WorkflowProvider,
     WorkflowRepository,
@@ -40,6 +42,13 @@ if TYPE_CHECKING:
 
 Estimator = Callable[..., SendEstimate]
 
+
+REWRITE_GOALS: dict[RewriteMode, str] = {
+    "polish": "尽量保持选区长度，只润色选中内容。",
+    "expand": "扩写选区，补足必要的具体细节，不推进到选区之外。",
+    "compress": "压缩选区，保留关键行动和信息。",
+    "directed": "按作者要求定向修订，避免改动无关表达。",
+}
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
@@ -75,16 +84,29 @@ class AIWorkflowService:
         selection_end: int | None = None,
         max_steps: int = 5,
         max_output_characters: int = 1500,
+        rewrite_mode: RewriteMode | None = None,
+        protected_text: str = "",
     ) -> WorkflowRun:
         chapter_id = str(ChapterId.parse(chapter_id))
         instruction = validate_text(instruction, limit=4000, allow_empty=True)
         selected_text = validate_text(selected_text, limit=50_000, allow_empty=True)
+        protected_text = validate_text(protected_text, limit=3000, allow_empty=True)
         if (
             operation not in ("continue", "rewrite")
             or type(max_steps) is not int
             or not 1 <= max_steps <= 10
             or type(max_output_characters) is not int
-            or not 200 <= max_output_characters <= 3000
+            or not (1 if operation == "rewrite" else 200) <= max_output_characters <= 3000
+            or (operation == "continue" and (rewrite_mode is not None or protected_text))
+            or (rewrite_mode is not None and rewrite_mode not in REWRITE_GOALS)
+            or (
+                protected_text
+                and (
+                    not protected_text.strip()
+                    or selected_text.count(protected_text) != 1
+                    or sum(not ch.isspace() for ch in protected_text) > max_output_characters
+                )
+            )
             or (profile_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", profile_id))
             or (operation == "continue" and selected_text)
             or (operation == "rewrite" and (not selected_text.strip() or max_steps != 1))
@@ -125,6 +147,8 @@ class AIWorkflowService:
                 instruction=instruction,
                 profile_id=profile_id,
                 selected_text=selected_text,
+                rewrite_mode=rewrite_mode,
+                protected_text=protected_text,
                 max_steps=max_steps,
                 selection_start=selection_start,
                 selection_end=selection_end,
@@ -164,24 +188,35 @@ class AIWorkflowService:
                 "运用作者确认的写作规则中可迁移的方法，结合本小说人物与情节原创表达。"
                 "不要搬用范文的句子、名称、独有意象或情节。不要用重复解释填充字数。"
             )
+        if run.operation == "rewrite":
+            prompt += REWRITE_GOALS[run.rewrite_mode or "directed"]
+            prompt += (
+                f"保持选区外文字不变。只输出改写结果，1至{limit}个非空白Unicode字符，无需凑字。"
+            )
+            if run.protected_text:
+                prompt += "必须原样保留选区中指定的保护片段一次。"
+        else:
+            prompt += f"本段必须为200至{limit}个非空白Unicode字符。"
         messages: tuple[GenerationMessage, ...] = (
-            GenerationMessage(
-                "system", prompt + DATA_BOUNDARY + f"本段必须为200至{limit}个非空白Unicode字符。"
-            ),
+            GenerationMessage("system", prompt + DATA_BOUNDARY),
             GenerationMessage("user", "小说上下文:\n" + run.context.text),
             GenerationMessage("user", "额外创作要求:\n" + run.instruction),
             GenerationMessage(
                 "user",
                 "本轮已有候选:\n"
-                + "\n\n".join(c.text for c in run.candidates if c.status != "discarded"),
+                + "\n\n".join(c.effective_text for c in run.candidates if c.status == "adopted"),
             ),
         )
         if run.operation == "rewrite":
             messages += (GenerationMessage("user", "待改写text:\n" + run.selected_text),)
+            if run.protected_text:
+                messages += (GenerationMessage("user", "原样保留的片段:\n" + run.protected_text),)
         return messages
 
     @staticmethod
     def _step_limit(run: WorkflowRun) -> int:
+        if run.operation == "rewrite":
+            return run.max_output_characters
         return min(300, run.max_output_characters - run.generated_characters)
 
     def estimate(self, chapter_id: str, run_id: str) -> SendEstimate:
@@ -195,7 +230,12 @@ class AIWorkflowService:
             project_id=None,
             task_id=run.run_id,
             profile_id=run.profile_id or "default-local",
-            messages=self._messages(run, max(200, self._step_limit(run))),
+            messages=self._messages(
+                run,
+                self._step_limit(run)
+                if run.operation == "rewrite"
+                else max(200, self._step_limit(run)),
+            ),
         )
 
     def send_text(self, messages: tuple[GenerationMessage, ...]) -> GeneratedText:
@@ -206,14 +246,19 @@ class AIWorkflowService:
         chapter_id = str(ChapterId.parse(chapter_id))
         run = self._repository.claim(chapter_id, run_id)
         limit = self._step_limit(run)
-        messages = self._messages(run, limit)
         try:
+            messages = self._messages(run, limit)
             with usage_attribution("generation", run.run_id, chapter_id=chapter_id):
                 generated = self._provider(run.profile_id, messages, limit, run.model_snapshot)
             if type(generated) is not GeneratedText:
                 raise AIProviderInvalidResponse
             count = sum(not character.isspace() for character in generated.text)
-            if not 200 <= count <= limit:
+            if run.operation == "rewrite":
+                if not 1 <= count <= limit or (
+                    run.protected_text and generated.text.count(run.protected_text) != 1
+                ):
+                    raise RewriteOutputInvalid
+            elif not 200 <= count <= limit:
                 raise WorkflowOutputInvalid
             return self._repository.finish(chapter_id, run_id, generated, count)
         except BudgetRefused:

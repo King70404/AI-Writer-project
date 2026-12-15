@@ -95,7 +95,15 @@ export interface UsageAttempt {
     | "unknown"
     | "unpriced";
 }
+export interface BlindCost {
+  readonly attempts: number;
+  readonly currency: string | null;
+  readonly settled: string | null;
+  readonly upper: string | null;
+  readonly pending: number;
+}
 export interface UsagePage {
+  readonly blind_costs?: readonly BlindCost[];
   readonly project_id: string;
   readonly chapter_id: string | null;
   readonly task_id: string | null;
@@ -284,7 +292,27 @@ export function parseUsagePage(value: unknown, project: string): UsagePage {
         totals: parseTotals(entry.totals),
       };
     }),
-    items: list(item.items, parseUsageAttempt),
+    items: list(item.items, (value) => {
+      const raw = obj(value);
+      if (raw.blind !== true) return parseUsageAttempt(value);
+      if (raw.operation !== "method_trial") invalid();
+      oneOf(raw.status, STATUSES);
+      return null;
+    }).filter((row): row is UsageAttempt => row !== null),
+    ...(item.blind_costs === undefined
+      ? {}
+      : {
+          blind_costs: list(item.blind_costs, (raw) => {
+            const cost = obj(raw);
+            return {
+              attempts: count(cost.attempts),
+              currency: nullable(cost.currency, str),
+              settled: nullable(cost.settled, str),
+              upper: nullable(cost.upper, str),
+              pending: count(cost.pending),
+            };
+          }),
+        }),
     total: count(item.total),
     next_offset: nullable(item.next_offset, count),
   };

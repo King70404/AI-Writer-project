@@ -10,6 +10,8 @@ import {
 import {
   aiWorkflowClient,
   workflowFailureMessage,
+  rewriteModes,
+  type RewriteMode,
   type AIWorkflowClient,
   type WorkflowRun,
 } from "../api/ai-workflow";
@@ -103,6 +105,23 @@ export function AIWorkflowAssistant({
   const [profileId, setProfileId] = useState("");
   const [instruction, setInstruction] = useState("");
   const [steps, setSteps] = useState("5");
+  const [rewriteMode, setRewriteMode] = useState<RewriteMode>("directed");
+  const [rewriteLimit, setRewriteLimit] = useState("");
+  const [protectedText, setProtectedText] = useState("");
+  const selectedLength = [...(selection?.text ?? "").replace(/\s/gu, "")]
+    .length;
+  const suggestedLimit = Math.min(
+    3000,
+    Math.max(
+      rewriteMode === "compress" ? 1 : 300,
+      Math.ceil(
+        selectedLength *
+          { polish: 1.15, expand: 2, compress: 0.8, directed: 1.25 }[
+            rewriteMode
+          ],
+      ),
+    ),
+  );
   const [confirmedRunId, setConfirmedRunId] = useState<string | null>(null);
   const [formError, setFormError] = useState("");
   const [preparationMounted, setPreparationMounted] = useState(false);
@@ -262,7 +281,7 @@ export function AIWorkflowAssistant({
       setFormError("章节规划尚未保存，请保存规划后再准备 AI 任务。");
       return;
     }
-    const limit = Number(steps);
+    const limit = operation === "rewrite" ? 1 : Number(steps);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10) {
       setFormError("本轮段数须为 1–10。");
       return;
@@ -275,6 +294,13 @@ export function AIWorkflowAssistant({
       instruction,
       limit,
       selection,
+      operation === "rewrite"
+        ? {
+            rewrite_mode: rewriteMode,
+            protected_text: protectedText,
+            limit: rewriteLimit.trim() ? Number(rewriteLimit) : suggestedLimit,
+          }
+        : undefined,
     );
   };
   const consented =
@@ -338,8 +364,8 @@ export function AIWorkflowAssistant({
       ) : null}
       {ai.upgradeMessage ? <p role="status">{ai.upgradeMessage}</p> : null}
       <p>
-        每次生成 200–300
-        字，先保留为候选，由你确认后写入正文。任务和候选会保存在本机，可关闭后继续。
+        续写每次生成 200–300
+        字，选区改写按需定长。候选由你确认后写入正文。任务和候选会保存在本机，可关闭后继续。
       </p>
       {(ai.error && !taskError) || formError ? (
         <p role="alert">{formError || ai.error}</p>
@@ -588,6 +614,43 @@ export function AIWorkflowAssistant({
         >
           准备续写
         </button>
+        <details>
+          <summary>
+            选区精修设置
+            {selectedLength ? " · 已选 " + selectedLength + " 字" : ""}
+          </summary>
+          <label htmlFor="ai-rewrite-mode">改写方式</label>
+          <select
+            id="ai-rewrite-mode"
+            value={rewriteMode}
+            onChange={(e) => setRewriteMode(e.target.value as RewriteMode)}
+          >
+            {Object.entries(rewriteModes).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="ai-rewrite-limit">最多输出字数（1–3000）</label>
+          <input
+            id="ai-rewrite-limit"
+            inputMode="numeric"
+            value={rewriteLimit}
+            placeholder={String(suggestedLimit)}
+            onChange={(e) => setRewriteLimit(e.target.value)}
+          />
+          <label htmlFor="ai-rewrite-protect">原样保留的片段（可选）</label>
+          <textarea
+            id="ai-rewrite-protect"
+            value={protectedText}
+            rows={2}
+            maxLength={3000}
+            onChange={(e) => setProtectedText(e.target.value)}
+          />
+          <p>
+            保护片段须在选区中只出现一次。选区外文字保持原样。较长选区可分段处理。
+          </p>
+        </details>
         <button
           type="button"
           disabled={
@@ -673,6 +736,13 @@ export function AIWorkflowAssistant({
               <p>额外要求：{run.instruction || "无"}</p>
               {run.operation === "rewrite" ? (
                 <>
+                  <p>
+                    {rewriteModes[run.rewrite_mode ?? "directed"]} · 最多{" "}
+                    {run.max_output_characters} 字。选区外文字不变。
+                  </p>
+                  {run.protected_text ? (
+                    <p>保留原文「{run.protected_text}」</p>
+                  ) : null}
                   <p>本次待改写选区（任务准备时保存的原文）：</p>
                   <textarea
                     aria-label="本次发送的改写选区"
@@ -695,7 +765,14 @@ export function AIWorkflowAssistant({
                     rows={5}
                     value={run.candidates
                       .filter((candidate) => candidate.status !== "discarded")
-                      .map((candidate) => candidate.text)
+                      .map((candidate) =>
+                        candidate.latest_edit &&
+                        (candidate.status === "pending" ||
+                          candidate.adopted_edit_id ===
+                            candidate.latest_edit.edit_id)
+                          ? candidate.latest_edit.text
+                          : candidate.text,
+                      )
                       .join("\n\n")}
                   />
                 </>

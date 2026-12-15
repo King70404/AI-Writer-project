@@ -17,7 +17,7 @@
 
 ## 下一轮的完整成果
 
-本轮只做设计。按[长篇创作规划](product/LONGFORM_CREATION_PLAN.md)、[开发任务](product/LONGFORM_CREATION_TASKS.md)和[验收设计](product/LONGFORM_CREATION_ACCEPTANCE.md)接手。以下均为待实施目标。
+P0 已进入[实施与验证](product/P0_WRITING_RELIABILITY.md)。按[长篇创作规划](product/LONGFORM_CREATION_PLAN.md)、[开发任务](product/LONGFORM_CREATION_TASKS.md)和[验收设计](product/LONGFORM_CREATION_ACCEPTANCE.md)接手。以下均为待实施目标。
 
 | 顺序 | 交付结果 |
 | --- | --- |

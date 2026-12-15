@@ -60,7 +60,21 @@ def test_both_arms_freeze_the_same_source_and_only_rule_message_changes(baseline
     without = messages(baseline, "without")
     with_rule = messages(baseline, "with")
     assert with_rule[:-1] == without
-    assert with_rule[-1].content == "本次方法变量:保持动作连续"
+    import json
+
+    assert with_rule[-1].content.startswith("本次方法变量:")
+    data = json.loads(with_rule[-1].content.removeprefix("本次方法变量:"))
+    assert data["rules"] == [
+        {
+            "name": "行动",
+            "instruction": "保持动作连续",
+            "applies_to": "追逐",
+            "scene_tags": ["追逐"],
+            "excludes": "叙述总结",
+            "priority": 4,
+        }
+    ]
+    assert "遇到不适用条件时跳过" in data["usage"]
     assert baseline.manuscript in without[1].content and baseline.plan in without[1].content
 
 
@@ -214,6 +228,10 @@ def test_real_http_trial_is_blind_metered_and_never_adopts(workflow, monkeypatch
         assert "a_uses_rule" not in trial
     assert len(calls) == 2
     assert {row["operation"] for row in usage(w)["items"]} == {"method_trial"}
+    masked = usage(w)["items"]
+    assert len(masked) == 2 and all(
+        item["blind"] and set(item) == {"blind", "operation", "status"} for item in masked
+    )
     left, right = calls[0][1], calls[1][1]
     without, with_rule = sorted((left, right), key=len)
     assert with_rule[:-1] == without
@@ -233,6 +251,11 @@ def test_real_http_trial_is_blind_metered_and_never_adopts(workflow, monkeypatch
     )
     assert rated.status_code == 200, rated.text
     assert isinstance(rated.json()["a_uses_rule"], bool)
+    actual = usage(w)["items"]
+    assert len(actual) == 2
+    assert sorted(item["input_characters"] for item in actual) == sorted(
+        sum(len(m.content) for m in messages) for messages in (left, right)
+    )
     changed = w.client.post(
         f"/api/v1/projects/{w.project}/writing/rules/{revision['rule_id']}/versions",
         headers=w.headers,
@@ -486,3 +509,50 @@ def test_overlapping_arm_send_is_refused_before_transport_and_preserves_first_re
     assert second.status_code == 200 and second.json()["complete"] is True
     assert len(calls) == 2 and len(usage(w)["items"]) == 2
     assert w.client.get(w.base + "/content").json()["content"] == content.content
+
+
+@pytest.mark.parametrize("change", ["source", "unblind"])
+def test_trial_send_requires_current_sources_and_explicit_reveal(workflow, monkeypatch, change):
+    w = workflow
+    revision = rules(w)
+    plan = save(w)
+    content = w.app.state.novel_structure_query_service.get_chapter_content(
+        GetChapterContentQuery(w.chapter)
+    )
+    url = f"/api/v1/projects/{w.project}/writing/method-trials"
+    prepared = w.client.post(
+        url,
+        headers=w.headers,
+        json={
+            "chapter_id": w.chapter,
+            "manuscript_revision_id": content.current_revision_id,
+            "plan_revision_id": plan["revision_id"],
+            "rule_version_id": revision["id"],
+            "rule_index": 0,
+            "scene_id": "quay",
+            "profile_id": "default-local",
+        },
+    )
+    assert prepared.status_code == 201, prepared.text
+    trial_id = prepared.json()["id"]
+    endpoint = f"{url}/{trial_id}"
+    calls = transport(monkeypatch, GeneratedText("试写", "fake"))
+    if change == "source":
+        save(w, expected_version=1, chapter_goal="换了场景")
+    sent = w.client.post(
+        endpoint + "/send",
+        headers=w.headers,
+        json={"slot": "A", "expected_version": 1, "cloud_consent": False},
+    )
+    if change == "source":
+        assert sent.status_code == 409 and not calls and not usage(w)["items"]
+        return
+    assert sent.status_code == 200 and usage(w)["items"][0]["blind"]
+    body = {"expected_version": sent.json()["version"], "confirmed": False}
+    assert w.client.post(endpoint + "/unblind", headers=w.headers, json=body).status_code == 422
+    assert usage(w)["items"][0]["blind"]
+    revealed = w.client.post(
+        endpoint + "/unblind", headers=w.headers, json={**body, "confirmed": True}
+    )
+    assert revealed.status_code == 200 and revealed.json()["unblinded"]
+    assert usage(w)["items"][0]["input_characters"] > 0 and len(calls) == 1

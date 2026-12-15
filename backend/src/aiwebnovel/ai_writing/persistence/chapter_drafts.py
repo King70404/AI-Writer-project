@@ -8,8 +8,17 @@ from typing import Any
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, Integer, String, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from aiwebnovel.ai_writing.chapter_draft_editor import (
+    change,
+    layout,
+    mark_dependencies,
+    pending_ids,
+    segment_hash,
+)
+from aiwebnovel.ai_writing.chapter_draft_messages import freeze
 from aiwebnovel.ai_writing.chapter_draft_models import (
     MAX_DRAFTS_PER_CHAPTER,
+    AdoptChapterDraft,
     ChapterDraft,
     ChapterDraftConflict,
     ChapterDraftInvalid,
@@ -26,6 +35,7 @@ from aiwebnovel.ai_writing.chapter_draft_models import (
     step_upper,
 )
 from aiwebnovel.db.base import Base
+from aiwebnovel.db.source_versions import sources_current
 from aiwebnovel.db.types import PrefixedUlidType
 from aiwebnovel.novel_structure.entities import ChapterAggregate
 from aiwebnovel.novel_structure.identifiers import ChapterId
@@ -62,9 +72,21 @@ def _changed(draft: ChapterDraft, **changes: object) -> ChapterDraft:
     return ChapterDraft.model_validate({**draft.model_dump(), **changes, "updated_at": _now()})
 
 
-def _check_head(chapter: ChapterAggregate, draft: ChapterDraft) -> None:
+def _source_warning(session: Session, chapter_id: ChapterId, draft: ChapterDraft) -> str | None:
+    refs = draft.context.dependencies or []
+    if not {"story_memory", "previous_chapter"}.intersection(
+        draft.context.included_sources
+    ).issubset({ref[0] for ref in refs}):
+        return "旧稿未记录完整来源，无法核实。请保留对照并重新准备。"
+    if not sources_current(session, chapter_id, refs):
+        return "前文章节或已确认事实发生变化，所有基于该上下文的段落都需核对。请重新准备。"
+    return None
+
+
+def _check_head(session: Session, chapter: ChapterAggregate, draft: ChapterDraft) -> None:
     if (
-        str(chapter.head.revision_id) != draft.current_revision_id
+        _source_warning(session, chapter.chapter.id, draft)
+        or str(chapter.head.revision_id) != draft.current_revision_id
         or int(chapter.chapter.concurrency_version) != draft.current_version
     ):
         raise ChapterDraftStale
@@ -113,7 +135,9 @@ class SqlAlchemyChapterDraftStore:
     def get(self, chapter_id: str, draft_id: str) -> tuple[ChapterDraft, int]:
         with self._transaction() as session:
             record = self._record(session, chapter_id, draft_id)
-            return ChapterDraft.model_validate(record.payload), record.version
+            draft = ChapterDraft.model_validate(record.payload)
+            warning = _source_warning(session, record.chapter_id, draft)
+            return draft.model_copy(update={"source_warning": warning}), record.version
 
     def list_recent(self, chapter_id: str, limit: int) -> tuple[tuple[ChapterDraft, int], ...]:
         with self._transaction() as session:
@@ -136,7 +160,7 @@ class SqlAlchemyChapterDraftStore:
     def create(self, draft: ChapterDraft) -> tuple[ChapterDraft, int]:
         with self._transaction(write=True) as session:
             chapter = load_workflow_chapter(session, draft.chapter_id)
-            _check_head(chapter, draft)
+            _check_head(session, chapter, draft)
             count = session.scalar(
                 select(func.count())
                 .select_from(ChapterDraftRecord)
@@ -184,17 +208,25 @@ class SqlAlchemyChapterDraftStore:
             if expected_version is not None and record.version != expected_version:
                 raise ChapterDraftConflict
             draft = ChapterDraft.model_validate(record.payload)
-            if draft.status not in ("ready", "failed"):
+            if draft.status not in ("ready", "failed") or any(
+                s.suggestion is not None for s in draft.segments
+            ):
                 raise ChapterDraftConflict
             if not has_quota(draft):
                 raise ChapterDraftQuotaExhausted
             # The draft continues a known revision; a hand edit stops the old dependency.
-            _check_head(load_workflow_chapter(session, chapter_id), draft)
+            _check_head(session, load_workflow_chapter(session, chapter_id), draft)
             claim_job(session, draft.id, step_upper(draft))
             previous = draft.status
             claimed, version = self._write(
                 record,
-                _changed(draft, status="running", attempts=draft.attempts + 1, last_error=None),
+                _changed(
+                    draft,
+                    status="running",
+                    attempts=draft.attempts + 1,
+                    last_error=None,
+                    requests=[*draft.requests, freeze(draft, draft.attempts + 1)],
+                ),
             )
             return claimed, version, previous
 
@@ -207,9 +239,29 @@ class SqlAlchemyChapterDraftStore:
             if draft.status != "running":
                 raise ChapterDraftConflict
             settle(session, draft.id, segment.characters)
+            items = draft.segments.copy()
+            order = layout(draft)
+            if draft.rewrite_index is None:
+                items.append(segment)
+                order.append(segment.index)
+            else:
+                index = draft.rewrite_index
+                items[index] = items[index].model_copy(
+                    update={
+                        "suggestion": segment.text,
+                        "suggestion_attempt": segment.attempt,
+                    }
+                )
             updated = _changed(
                 draft,
-                segments=[*draft.segments, segment],
+                segments=items,
+                segment_order=order,
+                requests=[
+                    *draft.requests[:-1],
+                    draft.requests[-1].model_copy(update={"reply": segment.text}),
+                ],
+                rewrite_index=None,
+                rewrite_instruction="",
                 generated_characters=draft.generated_characters + segment.characters,
             )
             updated = _changed(updated, status="ready" if has_quota(updated) else "exhausted")
@@ -242,7 +294,11 @@ class SqlAlchemyChapterDraftStore:
             draft = ChapterDraft.model_validate(record.payload)
             settle(session, draft.id, None, unsent=True)
             updated = _changed(
-                draft, status=previous, attempts=draft.attempts - 1, last_error=error
+                draft,
+                status=previous,
+                attempts=draft.attempts - 1,
+                requests=draft.requests[:-1],
+                last_error=error,
             )
             return self._write(record, updated)[0]
 
@@ -277,34 +333,42 @@ class SqlAlchemyChapterDraftStore:
         self,
         chapter_id: str,
         draft_id: str,
-        segment_indexes: list[int] | None,
-        idempotency_key: str,
+        confirmation: AdoptChapterDraft,
     ) -> tuple[ChapterDraft, int]:
         with self._transaction(write=True) as session:
             record = self._record(session, chapter_id, draft_id)
             draft = ChapterDraft.model_validate(record.payload)
-            # The receipt is checked first, so a network retry never appends twice.
+            idempotency_key = confirmation.idempotency_key
+            # Check the entire operation before replaying its original receipt, even
+            # after later edits. Never reinterpret the original "all" on retry.
             receipt = next(
                 (item for item in draft.receipts if item.idempotency_key == idempotency_key),
                 None,
             )
             if receipt is not None:
-                if segment_indexes is not None and segment_indexes != receipt.segment_indexes:
+                if confirmation != receipt.confirmation:
                     raise ChapterDraftConflict
                 return draft, record.version
-            if draft.status == "running":
-                raise ChapterDraftConflict
-            pending = [item.index for item in draft.segments if item.status == "pending"]
-            chosen = pending if segment_indexes is None else segment_indexes
             if (
-                not chosen
-                or chosen != sorted(set(chosen))
-                or any(index not in pending for index in chosen)
+                draft.status == "running"
+                or draft.rewrite_index is not None
+                or confirmation.project_id != draft.project_id
+                or confirmation.chapter_id != chapter_id
+                or confirmation.draft_id != draft_id
+                or confirmation.expected_version != record.version
+                or confirmation.expected_revision_id != draft.current_revision_id
             ):
+                raise ChapterDraftConflict
+            chosen = confirmation.segment_indexes
+            if not chosen or chosen != [i for i in pending_ids(draft) if i in chosen]:
                 raise ChapterDraftInvalid
+            if confirmation.segment_hashes != [
+                segment_hash(draft.segments[i]) for i in chosen
+            ] or any(s.suggestion is not None for s in draft.segments):
+                raise ChapterDraftConflict
             chapter = load_workflow_chapter(session, chapter_id)
             # A hand edit since the draft's revision refuses adoption; the draft is kept.
-            _check_head(chapter, draft)
+            _check_head(session, chapter, draft)
             # The author's edit is adopted instead of the model's original text.
             texts = [segment_text(draft.segments[index]) for index in chosen]
             content = str(chapter.current_revision.content)
@@ -329,12 +393,13 @@ class SqlAlchemyChapterDraftStore:
                         revision_id=revision_id,
                         version=version,
                         adopted_at=_now(),
+                        confirmation=confirmation,
                     ).model_dump(),
                 ],
                 current_revision_id=revision_id,
                 current_version=version,
             )
-            return self._write(record, updated)
+            return self._write(record, mark_dependencies(draft, updated))
 
     # ------------------------------------------------------------------ author changes
 
@@ -346,6 +411,7 @@ class SqlAlchemyChapterDraftStore:
         expected_version: int,
         action: SegmentAction,
         text: str | None,
+        split_at: int | None,
     ) -> tuple[ChapterDraft, int]:
         """Edit, discard or restore one segment; quota already used is never returned."""
         with self._transaction(write=True) as session:
@@ -355,31 +421,5 @@ class SqlAlchemyChapterDraftStore:
             draft = ChapterDraft.model_validate(record.payload)
             if draft.status == "running":
                 raise ChapterDraftConflict
-            if not 0 <= index < len(draft.segments):
-                raise ChapterDraftInvalid
-            segment = draft.segments[index]
-            required = "discarded" if action == "restore" else "pending"
-            if segment.status != required:
-                raise ChapterDraftInvalid
-            now = _now()
-            if action == "discard":
-                changed = segment.model_copy(update={"status": "discarded", "discarded_at": now})
-            elif action == "restore":
-                changed = segment.model_copy(update={"status": "pending", "discarded_at": None})
-            elif text is None or text == segment.text:
-                # Editing back to the model's original text removes the edit.
-                changed = segment.model_copy(
-                    update={"edited_text": None, "edited_characters": None, "edited_at": None}
-                )
-            else:
-                changed = segment.model_copy(
-                    update={
-                        "edited_text": text,
-                        "edited_characters": sum(not c.isspace() for c in text),
-                        "edited_at": now,
-                    }
-                )
-            segments = [changed if item.index == index else item for item in draft.segments]
-            return self._write(
-                record, _changed(draft, segments=[item.model_dump() for item in segments])
-            )
+            edited = change(draft, index, action, text, split_at, _now())
+            return self._write(record, _changed(edited))

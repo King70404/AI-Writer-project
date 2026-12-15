@@ -17,6 +17,12 @@ export interface Trial {
   readonly manuscript: string;
   readonly method: string;
   readonly model_name: string;
+  readonly model?: string;
+  readonly base_url?: string;
+  readonly method_preview?: string;
+  readonly unblinded?: boolean;
+  readonly send_a_uses_rule?: boolean;
+  readonly first_slot?: "A" | "B" | null;
   readonly model_kind: "local" | "cloud";
   readonly a: {
     readonly status: SlotStatus;
@@ -101,6 +107,14 @@ function trial(value: unknown): Trial {
   const item = record(value);
   if (
     typeof item.complete !== "boolean" ||
+    (item.unblinded !== undefined && typeof item.unblinded !== "boolean") ||
+    (item.unblinded === true && typeof item.a_uses_rule !== "boolean") ||
+    (item.first_slot !== undefined &&
+      item.first_slot !== null &&
+      item.first_slot !== "A" &&
+      item.first_slot !== "B") ||
+    (item.send_a_uses_rule !== undefined &&
+      typeof item.send_a_uses_rule !== "boolean") ||
     (item.a_uses_rule !== undefined && typeof item.a_uses_rule !== "boolean") ||
     !["local", "cloud"].includes(String(item.model_kind))
   )
@@ -118,6 +132,12 @@ function trial(value: unknown): Trial {
     manuscript: text(item.manuscript),
     method: text(item.method),
     model_name: text(item.model_name),
+    ...(item.model === undefined ? {} : { model: text(item.model) }),
+    ...(item.base_url === undefined ? {} : { base_url: text(item.base_url) }),
+    ...(item.method_preview === undefined
+      ? {}
+      : { method_preview: text(item.method_preview) }),
+    unblinded: item.unblinded === true,
     model_kind: item.model_kind as "local" | "cloud",
     a: candidate(item.a),
     b: candidate(item.b),
@@ -126,8 +146,15 @@ function trial(value: unknown): Trial {
       ? {}
       : {
           a_uses_rule: item.a_uses_rule,
-          a_score: score(item.a_score),
-          b_score: score(item.b_score),
+          ...(item.unblinded === true
+            ? {}
+            : { a_score: score(item.a_score), b_score: score(item.b_score) }),
+          ...(item.first_slot === undefined
+            ? {}
+            : { first_slot: item.first_slot }),
+          ...(item.send_a_uses_rule === undefined
+            ? {}
+            : { send_a_uses_rule: item.send_a_uses_rule }),
         }),
   };
 }
@@ -246,6 +273,12 @@ export const methodClient = {
     send(
       `${root(project)}/method-trials/${identifier(id)}/send`,
       { slot, expected_version: version, cloud_consent: cloudConsent },
+      trial,
+    ),
+  unblind: (project: string, id: string, version: number) =>
+    send(
+      `${root(project)}/method-trials/${identifier(id)}/unblind`,
+      { expected_version: version, confirmed: true },
       trial,
     ),
   rate: (project: string, id: string, version: number, a: Score, b: Score) =>

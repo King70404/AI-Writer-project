@@ -64,10 +64,17 @@ def compose_ai_writing(
     story_bibles: StoryBibleQueryService,
     characters: CharacterQueryService,
     workflow: AIWorkflowService | None = None,
+    planning: ChapterPlanningService | None = None,
 ) -> AIWritingService:
     del settings  # The model endpoint comes from the gateway profile, not raw settings.
     return AIWritingService(
-        ChapterWritingContextBuilder(structure, projects, story_bibles, characters),
+        ChapterWritingContextBuilder(
+            structure,
+            projects,
+            story_bibles,
+            characters,
+            planning.context_sources if planning is not None else None,
+        ),
         UnmeteredSendRefused() if workflow is None else MeteredWorkflowProvider(workflow),
     )
 
@@ -101,6 +108,7 @@ def compose_ai_workflow(
     database_path = database_file_path(engine.url)
     if database_path is None or not database_path.is_file():
         return None
+    inspector = inspect(engine)
     if not {
         "ai_workflow_runs",
         "ai_workflow_candidates",
@@ -122,7 +130,13 @@ def compose_ai_workflow(
         "semantic_index_entries",
         "semantic_index_settings",
         "timeline_proposals",
-    } <= set(inspect(engine).get_table_names()):
+    } <= set(inspector.get_table_names()):
+        raise AIWorkflowSchemaRequired
+    # Revision 0026 has all the same tables but cannot persist short or long rewrites.
+    if not any(
+        item["name"] == "ck_ai_candidates_size" and "BETWEEN 1 AND 3000" in item["sqltext"]
+        for item in inspector.get_check_constraints("ai_workflow_candidates")
+    ):
         raise AIWorkflowSchemaRequired
     from aiwebnovel.ai_writing.persistence.repository import SqlAlchemyWorkflowRepository
 
@@ -191,11 +205,31 @@ def compose_ai_workflow(
         )
 
         def generation_sources(chapter_id: str) -> tuple[ContextSource, ...]:
-            return tuple(
-                source
-                for run in service.list(chapter_id)
-                for source in run.context.manifest.sources
-                if source.source == "story_memory" and source.omitted_reason is None
+            from sqlalchemy import select
+
+            from aiwebnovel.ai_writing.persistence.chapter_drafts import ChapterDraftRecord
+            from aiwebnovel.novel_structure.identifiers import ChapterId
+
+            with session_factory() as session:
+                contexts = session.scalars(
+                    select(ChapterDraftRecord.payload["context"]).where(
+                        ChapterDraftRecord.chapter_id == ChapterId.parse(chapter_id)
+                    )
+                )
+                draft_refs = tuple(
+                    (key, rev)
+                    for ctx in contexts
+                    for kind, key, rev in ctx.get("dependencies") or ()
+                    if kind == "story_memory"
+                )
+            return (
+                ContextSource("story_memory", draft_refs, "", "整章候选稿", None, False),
+                *(
+                    source
+                    for run in service.list(chapter_id)
+                    for source in run.context.manifest.sources
+                    if source.source == "story_memory" and source.omitted_reason is None
+                ),
             )
 
         memory = compose_story_memory(

@@ -58,6 +58,11 @@ class ChapterPlanningRepository:
         )
 
     @staticmethod
+    def current_revision_id(session: Session, chapter_id: str) -> str | None:
+        current = ChapterPlanningRepository._current(session, chapter_id)
+        return current.id if current else None
+
+    @staticmethod
     def _snapshot(record: ChapterPlanRevisionRecord) -> ChapterPlan:
         return ChapterPlan(
             **record.payload,
