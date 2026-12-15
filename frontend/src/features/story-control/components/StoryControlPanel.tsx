@@ -823,7 +823,7 @@ function StateForm({
       <Field label="开始事件">
         <select
           required
-          value={draft.start_event_id}
+          value={draft.start_event_id ?? ""}
           onChange={(change) =>
             setDraft({ ...draft, start_event_id: change.target.value })
           }
@@ -1293,7 +1293,11 @@ export function StoryControlPanel({
               <li key={view.state.id}>
                 {characterName(view.state.character_id)} ·{" "}
                 {ATTRIBUTE_LABELS[view.state.attribute]}「{view.state.label}」：
-                {view.state.value}（{start?.title ?? "事件"} →{" "}
+                {view.state.value}（
+                {view.state.start_event_id === null
+                  ? "开始时点未知"
+                  : (start?.title ?? "事件")}{" "}
+                →{" "}
                 {view.state.end_event_id ? (end?.title ?? "事件") : "仍然有效"}
                 ）{view.invalid_fact_ids.length ? " · 关联事实已失效" : ""}
               </li>
