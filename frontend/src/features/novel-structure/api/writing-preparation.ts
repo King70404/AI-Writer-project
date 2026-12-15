@@ -69,12 +69,22 @@ export interface PlanBeat {
   readonly action: string;
   readonly change: string;
 }
+/** P1-03：本场目标；各项可只填关键项，旧规划没有此字段时为 undefined（未知）。 */
+export interface SceneGoal {
+  readonly pov_character_id: string | null;
+  readonly opening_situation: string;
+  readonly action_purpose: string;
+  readonly open_questions: string;
+  readonly end_condition: string;
+  readonly forbidden_reveals: readonly string[];
+}
 export interface PlanScene {
   readonly id: string;
   readonly title: string;
   readonly setting: string;
   readonly character_ids: readonly string[];
   readonly beats: readonly PlanBeat[];
+  readonly goal?: SceneGoal | null;
 }
 export interface SelectedMethod {
   readonly rule_version_id: string;
@@ -98,6 +108,30 @@ export interface ChapterPlan extends ChapterPlanInput {
   readonly version: number;
   readonly revision_id: string;
   readonly updated_at: string;
+  /** 每个场景（含推进点与目标）的内容版本；准备本步目标请求时必须带上。 */
+  readonly scene_versions?: Readonly<Record<string, string>>;
+}
+
+function sceneGoal(value: unknown): SceneGoal | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (
+    !object(value) ||
+    (value.pov_character_id !== null && !id(value.pov_character_id)) ||
+    !text(value.opening_situation) ||
+    !text(value.action_purpose) ||
+    !text(value.open_questions) ||
+    !text(value.end_condition) ||
+    !strings(value.forbidden_reveals)
+  )
+    invalid();
+  return {
+    pov_character_id: value.pov_character_id,
+    opening_situation: value.opening_situation,
+    action_purpose: value.action_purpose,
+    open_questions: value.open_questions,
+    end_condition: value.end_condition,
+    forbidden_reveals: value.forbidden_reveals,
+  };
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -354,6 +388,9 @@ export function parseChapterPlan(
     include_story_bible: value.include_story_bible,
     writing_rule_revision_ids: revisionIds,
     ...(choices === undefined ? {} : { writing_method_selections: choices }),
+    ...(value.scene_versions === undefined
+      ? {}
+      : { scene_versions: sceneVersions(value.scene_versions) }),
     scenes: array(value.scenes, (scene): PlanScene => {
       if (
         !object(scene) ||
@@ -363,11 +400,13 @@ export function parseChapterPlan(
         !strings(scene.character_ids)
       )
         invalid();
+      const goal = sceneGoal(scene.goal);
       return {
         id: scene.id,
         title: scene.title,
         setting: scene.setting,
         character_ids: scene.character_ids,
+        ...(goal === undefined ? {} : { goal }),
         beats: array(scene.beats, (beat): PlanBeat => {
           if (
             !object(beat) ||
@@ -381,6 +420,18 @@ export function parseChapterPlan(
       };
     }),
   };
+}
+
+function sceneVersions(value: unknown): Record<string, string> {
+  // 旧服务端没有该字段时不读取；界面不会自行计算版本，只是不能选择场景。
+  if (!object(value)) invalid();
+  const result: Record<string, string> = {};
+  for (const [key, version] of Object.entries(value)) {
+    if (!id(key) || !text(version) || !/^[0-9a-f]{64}$/u.test(version))
+      invalid();
+    result[key] = version;
+  }
+  return result;
 }
 
 export function analysisFailureMessage(code: string): string {

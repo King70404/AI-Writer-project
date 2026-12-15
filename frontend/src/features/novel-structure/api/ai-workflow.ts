@@ -1,3 +1,4 @@
+import { parseSceneTarget, type SceneTarget } from "./scene-goal";
 import { getJson, postJson, putJson } from "../../../api/client";
 import { ApiError } from "../../../api/errors";
 import { securitySession } from "../../../api/security-session";
@@ -102,6 +103,8 @@ export interface WorkflowRun extends RewriteSettings {
   };
   readonly candidates: readonly WorkflowCandidate[];
   readonly last_error: string | null;
+  /** P1-03：本任务冻结的本步目标；旧任务为 null。 */
+  readonly scene_target?: SceneTarget | null;
 }
 export interface RunInput extends RewriteSettings {
   readonly operation: AIOperation;
@@ -112,6 +115,8 @@ export interface RunInput extends RewriteSettings {
   readonly selection_end: number | null;
   readonly max_steps: number;
   readonly max_output_characters: number;
+  readonly scene_id?: string;
+  readonly scene_version?: string;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -373,6 +378,9 @@ export function parseWorkflowRun(
       ),
     ),
     last_error: value.last_error,
+    ...(value.scene_target === undefined
+      ? {}
+      : { scene_target: parseSceneTarget(value.scene_target, invalid) }),
   };
 }
 const WORKFLOW_ERRORS: Record<string, string> = {
@@ -410,6 +418,8 @@ const WORKFLOW_ERRORS: Record<string, string> = {
   AI_REQUIRED_METHODS_OVERFLOW:
     "必用方法无法完整放入上下文，尚未发送。请在章节规划中减少必用项，保存后重新准备。",
   AI_CONTEXT_CHANGED: "正文或上下文已变化，请为最新正文重新准备任务。",
+  AI_SCENE_GOAL_CHANGED:
+    "本步目标场景已修改或删除。请重新读取规划，核对新目标后再准备。",
   AI_BUDGET_REFUSED:
     "按保守预估，本次发送可能超出你设定的严格预算，已拒绝发送，未调用模型、未计费。可调整预算或价格后再确认发送。",
   AI_RECALL_PINS_INVALID:

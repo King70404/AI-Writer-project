@@ -368,7 +368,9 @@ describe("跨章写作任务", () => {
     expect(within(section).getByText(/场景 0\/2/u)).toBeInTheDocument();
     expect(within(section).getByText("下一场景：渡口盘问")).toBeInTheDocument();
     expect(
-      within(section).getByText("采用本章候选后才能标记场景完成。"),
+      within(section).getByText(
+        "采用本章候选后才能按采用记录完成；也可以手动确认完成，会单独标明。",
+      ),
     ).toBeInTheDocument();
     expect(
       within(section).getByRole("button", { name: "标记完成：渡口盘问" }),

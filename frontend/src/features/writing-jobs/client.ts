@@ -8,10 +8,23 @@ export interface WritingStep {
   readonly status: StepStatus;
 }
 export type SceneStatus = "pending" | "done" | "skipped";
+/** P1-03：“已完成”的依据。unknown 是旧版本记录，未保存依据，需要重新核对。 */
+export type DoneBasis = "adoption" | "manual" | "unknown";
+export interface SceneEvidence {
+  readonly kind: "run" | "draft";
+  readonly id: string;
+}
 export interface PlannedSceneProgress {
   readonly scene_id: string;
   readonly title: string;
   readonly status: SceneStatus;
+  /** 该场景在所依据规划版本中的内容版本；旧服务端没有时为 null。 */
+  readonly scene_version?: string | null;
+  readonly has_goal?: boolean;
+  readonly done_basis?: DoneBasis | null;
+  readonly done_evidence?: SceneEvidence | null;
+  /** 本场景当前版本已有的作者采用记录（来自为本场准备的逐段任务或整章候选稿）。 */
+  readonly evidence?: readonly SceneEvidence[];
 }
 /** Author-recorded progress; marks always refer to the plan revision they were made on. */
 export interface StepSceneProgress {
@@ -39,6 +52,9 @@ export interface SceneMark {
   readonly plan_revision_id: string;
   readonly action: SceneAction;
   readonly scene_id?: string;
+  /** 仅用于 done：按本场采用记录或作者手动确认。 */
+  readonly basis?: "adoption" | "manual";
+  readonly scene_version?: string;
 }
 /** 本任务各步骤绑定的章节候选稿（只有计数，不含段落正文）。 */
 export interface JobDraftSummary {
@@ -124,6 +140,22 @@ function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("场景进度无法读取。");
   return value;
 }
+function parseBasis(value: unknown): DoneBasis | null {
+  if (value === null) return null;
+  if (value !== "adoption" && value !== "manual" && value !== "unknown")
+    throw new Error("场景进度无法读取。");
+  return value;
+}
+function parseEvidence(value: unknown): SceneEvidence {
+  const item = object(value);
+  if (item.kind !== "run" && item.kind !== "draft")
+    throw new Error("场景进度无法读取。");
+  return { kind: item.kind, id: str(item.id) };
+}
+function parseEvidenceList(value: unknown): SceneEvidence[] {
+  if (!Array.isArray(value)) throw new Error("场景进度无法读取。");
+  return value.map(parseEvidence);
+}
 function parseProgress(value: unknown, index: number): StepSceneProgress {
   const progress = object(value);
   if (!Array.isArray(progress.scenes)) throw new Error("场景进度无法读取。");
@@ -139,6 +171,28 @@ function parseProgress(value: unknown, index: number): StepSceneProgress {
       scene_id: str(scene.scene_id),
       title: str(scene.title),
       status: scene.status,
+      ...(scene.scene_version === undefined
+        ? {}
+        : { scene_version: optionalStr(scene.scene_version) }),
+      ...(scene.has_goal === undefined
+        ? {}
+        : { has_goal: flag(scene.has_goal) }),
+      ...(scene.done_basis === undefined
+        ? {}
+        : { done_basis: parseBasis(scene.done_basis) }),
+      ...(scene.done_evidence === undefined
+        ? {}
+        : {
+            done_evidence:
+              scene.done_evidence === null
+                ? null
+                : parseEvidence(scene.done_evidence),
+          }),
+      ...(scene.evidence === undefined
+        ? {}
+        : {
+            evidence: parseEvidenceList(scene.evidence),
+          }),
     };
   });
   const stepIndex = count(progress.step_index);
@@ -279,3 +333,13 @@ export const writingJobsClient: WritingJobsClient = {
       expected_version: expectedVersion,
     }),
 };
+
+/** 本场景是否已有可作为完成依据的采用记录；旧服务端未提供时沿用“本章已有采用”。 */
+export function sceneHasEvidence(
+  progress: StepSceneProgress,
+  scene: PlannedSceneProgress,
+): boolean {
+  return scene.evidence === undefined
+    ? progress.has_adopted
+    : scene.evidence.length > 0;
+}
