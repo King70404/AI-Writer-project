@@ -25,10 +25,16 @@ def compose_story_control(
     budgets: UsageBudgetService | None = None,
 ) -> StoryControlService:
     from aiwebnovel.story_control.persistence import SqlAlchemyStoryControlRepository
+    from aiwebnovel.story_control.record_index import RecordIndexService
+    from aiwebnovel.story_control.record_index_persistence import SqlAlchemyRecordIndexStore
 
-    service = StoryControlService(
-        SqlAlchemyStoryControlRepository(sessions, projects), structure, characters, memory
-    )
+    repository = SqlAlchemyStoryControlRepository(sessions, projects)
+    service = StoryControlService(repository, structure, characters, memory)
+    # P1-08: the derived record index follows every fact and plan write in its transaction.
+    index_store = SqlAlchemyRecordIndexStore(sessions, projects)
+    repository.after_write = index_store.after_write
+    memory.observe_writes(index_store.after_write)  # type: ignore[arg-type]
+    service.record_index = RecordIndexService(index_store, service._layout)
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.knowledge_persistence import SqlAlchemyKnowledgeRepository
 

@@ -149,6 +149,10 @@ STORY_CONTROL_OPERATIONS = {
     ("POST", "/api/v1/projects/{project_id}/story-knowledge/stances"),
     ("PUT", "/api/v1/projects/{project_id}/story-knowledge/stances/{stance_id}"),
     ("GET", "/api/v1/projects/{project_id}/story-knowledge/stances/{stance_id}/revisions"),
+    ("GET", "/api/v1/projects/{project_id}/story-records"),
+    ("GET", "/api/v1/projects/{project_id}/story-records/sources"),
+    ("GET", "/api/v1/projects/{project_id}/story-index"),
+    ("POST", "/api/v1/projects/{project_id}/story-index/{action}"),
 }
 
 IMPORT_OPERATIONS = {

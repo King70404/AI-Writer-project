@@ -17,8 +17,6 @@ from typing import Protocol
 from uuid import uuid4
 
 from aiwebnovel.story_control.knowledge_models import (
-    MAX_PROPOSITIONS,
-    MAX_STANCES,
     Alignment,
     EvidenceView,
     KnowledgeAtQuery,
@@ -103,7 +101,6 @@ class KnowledgeService:
         expected_version: int,
         document: dict[str, object],
         validate: Callable[[tuple[KnowledgeItem, ...], T | None, T], None],
-        limit: int,
     ) -> T:
         def previous_of(items: Iterable[KnowledgeItem]) -> T | None:
             current = next((item for item in _of(items, kind) if item.id == entity_id), None)
@@ -128,10 +125,8 @@ class KnowledgeService:
         )
 
         def checked(items: tuple[KnowledgeItem, ...]) -> None:
-            current = previous_of(items)
-            if current is None and len(_of(items, kind)) >= limit:
-                raise KnowledgeInvalid
-            validate(items, current, item)
+            # P1-08: no whole-book total of propositions or stances.
+            validate(items, previous_of(items), item)
 
         checked(self._items(project_id))
         saved = self._repository.save(item, expected_version, checked)
@@ -173,7 +168,6 @@ class KnowledgeService:
             expected_version,
             data.model_dump(),
             self._validate_proposition,
-            MAX_PROPOSITIONS,
         )
 
     def _validate_stance(
@@ -239,7 +233,6 @@ class KnowledgeService:
             expected_version,
             data.model_dump(),
             self._validate_stance,
-            MAX_STANCES,
         )
 
     # ------------------------------------------------------------------ reads

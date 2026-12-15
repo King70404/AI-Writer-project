@@ -124,7 +124,14 @@ class SqlAlchemyPlanProposalStore:
                 session.scalar(
                     select(func.count())
                     .select_from(PlanProposalRecord)
-                    .where(PlanProposalRecord.project_id == project)
+                    .where(
+                        PlanProposalRecord.project_id == project,
+                        # P1-08: only unfinished proposals count toward the per-project
+                        # limit; completed and failed records no longer block a long book.
+                        func.json_extract(PlanProposalRecord.payload, "$.status").in_(
+                            ("ready", "running")
+                        ),
+                    )
                 )
                 or 0
             )

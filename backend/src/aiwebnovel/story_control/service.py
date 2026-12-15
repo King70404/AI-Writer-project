@@ -29,10 +29,6 @@ from aiwebnovel.novel_structure.application.queries import (
 )
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
 from aiwebnovel.story_control.models import (
-    MAX_EVENTS,
-    MAX_GOALS,
-    MAX_STATES,
-    MAX_THREADS,
     RECALL_CHARACTER_LIMIT,
     RECALL_ITEM_LIMIT,
     AnchorView,
@@ -80,6 +76,7 @@ if TYPE_CHECKING:
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
+    from aiwebnovel.story_control.record_index import RecordIndexService
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
 GUIDE_CHARACTER_LIMIT = 4_000
@@ -178,6 +175,8 @@ class StoryControlService:
         self.timeline_service: TimelineExtractionService | None = None
         # P1-01 knowledge records; composed with the story control repository.
         self.knowledge_service: KnowledgeService | None = None
+        # P1-08 paged record queries and derived index; composed with the repositories.
+        self.record_index: RecordIndexService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -234,7 +233,6 @@ class StoryControlService:
         expected_version: int,
         document: dict[str, object],
         validate: Callable[[Layout, list[T], T | None, T], None],
-        limit: int,
         create_id: str | None = None,
     ) -> T:
         def previous_of(items: Iterable[ControlItem]) -> T | None:
@@ -263,11 +261,10 @@ class StoryControlService:
         )
 
         def checked(items: tuple[ControlItem, ...]) -> None:
+            # P1-08: no whole-book total; each request stays bounded by its own document
+            # limits (relations, links, anchors and text lengths per record).
             current = previous_of(items)
-            same_kind = self._of(items, kind)
-            if current is None and len(same_kind) >= limit:
-                raise StoryControlInvalid
-            validate(self._layout(project_id), same_kind, current, item)
+            validate(self._layout(project_id), self._of(items, kind), current, item)
 
         checked(self._items(project_id))
         saved = self._repository.save(item, expected_version, checked)
@@ -314,7 +311,6 @@ class StoryControlService:
             data.expected_version,
             data.model_dump(exclude={"expected_version"}),
             self._validate_goal,
-            MAX_GOALS,
         )
 
     def create_goal_with_id(self, project_id: str, goal_id: str, data: SaveGoal) -> Goal:
@@ -332,7 +328,6 @@ class StoryControlService:
             0,
             data.model_dump(exclude={"expected_version"}),
             self._validate_goal,
-            MAX_GOALS,
             create_id=goal_id,
         )
 
@@ -467,7 +462,6 @@ class StoryControlService:
             data.expected_version,
             data.model_dump(exclude={"expected_version"}),
             self._validate_thread,
-            MAX_THREADS,
         )
 
     def create_thread_with_id(self, project_id: str, thread_id: str, data: SaveThread) -> Thread:
@@ -485,7 +479,6 @@ class StoryControlService:
             0,
             data.model_dump(exclude={"expected_version"}),
             self._validate_thread,
-            MAX_THREADS,
             create_id=thread_id,
         )
 
@@ -608,7 +601,6 @@ class StoryControlService:
             data.expected_version,
             data.model_dump(exclude={"expected_version"}),
             self._validate_event,
-            MAX_EVENTS,
         )
 
     def create_event_with_id(self, project_id: str, event_id: str, data: SaveEvent) -> Event:
@@ -626,7 +618,6 @@ class StoryControlService:
             0,
             data.model_dump(exclude={"expected_version"}),
             self._validate_event,
-            MAX_EVENTS,
             create_id=event_id,
         )
 
@@ -663,7 +654,6 @@ class StoryControlService:
             data.expected_version,
             data.model_dump(exclude={"expected_version"}),
             self._validate_state,
-            MAX_STATES,
         )
 
     def create_state_with_id(self, project_id: str, state_id: str, data: SaveState) -> State:
@@ -677,7 +667,6 @@ class StoryControlService:
             0,
             data.model_dump(exclude={"expected_version"}),
             self._validate_state,
-            MAX_STATES,
             create_id=state_id,
         )
 

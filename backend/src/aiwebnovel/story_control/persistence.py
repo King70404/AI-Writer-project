@@ -78,6 +78,8 @@ class SqlAlchemyStoryControlRepository:
     def __init__(self, sessions: Callable[[], Session], projects: ProjectQueryService) -> None:
         self._sessions = sessions
         self._projects = projects
+        # P1-08: maintains the derived record index inside the same write transaction.
+        self.after_write: Callable[[Session, str], None] | None = None
 
     def _require_project(self, project_id: str) -> ProjectId:
         identifier = ProjectId.parse(project_id)
@@ -158,6 +160,8 @@ class SqlAlchemyStoryControlRepository:
                     created_at=datetime.now(UTC),
                 )
             )
+            if self.after_write is not None:
+                self.after_write(session, item.project_id)
             session.commit()
         return item
 
@@ -210,4 +214,6 @@ class SqlAlchemyStoryControlRepository:
                     created_at=datetime.now(UTC),
                 )
             )
+            if self.after_write is not None:
+                self.after_write(session, project_id)
             session.commit()
