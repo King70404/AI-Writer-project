@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot
+from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,60}$")]
@@ -131,6 +132,9 @@ class ReviewResult(Document):
 class PrepareReview(Document):
     source_revision: Identifier
     profile_id: Identifier
+    # P1-03: optional "本步目标" scene and the version the author reviewed.
+    scene_id: Identifier | None = None
+    scene_version: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
 
 
 class SendReview(Document):
@@ -213,6 +217,8 @@ class Review(Document):
     last_error: str | None
     updated_at: str
     stale: bool = False
+    # P1-03: the scene goal used as this review's basis; None when none was selected.
+    scene_target: SceneTargetRecord | None = None
 
 
 class Impact(Document):

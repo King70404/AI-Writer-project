@@ -1,3 +1,8 @@
+import {
+  parseSceneTarget,
+  type SceneGoalSelection,
+  type SceneTarget,
+} from "./scene-goal";
 import { getJson, postJson, putJson } from "../../../api/client";
 import { ApiError } from "../../../api/errors";
 import { securitySession } from "../../../api/security-session";
@@ -83,6 +88,8 @@ export interface MemoryReview {
   readonly attempts: number;
   readonly last_error: string | null;
   readonly stale: boolean;
+  /** P1-03：本次评审依据的本步目标；未选择时为 null。 */
+  readonly scene_target?: SceneTarget | null;
   readonly result: null | {
     readonly summary: string;
     readonly facts: readonly SuggestedFact[];
@@ -285,6 +292,9 @@ export function parseMemoryReview(
     attempts: number(item.attempts),
     last_error: item.last_error === null ? null : str(item.last_error),
     stale: bool(item.stale),
+    ...(item.scene_target === undefined
+      ? {}
+      : { scene_target: parseSceneTarget(item.scene_target, invalid) }),
     result:
       result === null
         ? null
@@ -390,10 +400,15 @@ export const storyMemoryClient = {
     chapter: string,
     revision: string,
     profile: string,
+    sceneGoal?: SceneGoalSelection | null,
   ) =>
     mutate(
       `${path(chapter)}/reviews`,
-      { source_revision: revision, profile_id: profile },
+      {
+        source_revision: revision,
+        profile_id: profile,
+        ...(sceneGoal ?? {}),
+      },
       (value) => parseMemoryReview(value, project, chapter),
     ),
   send: (
