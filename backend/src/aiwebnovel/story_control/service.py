@@ -77,6 +77,7 @@ from aiwebnovel.story_memory.models import Fact, RecallSelectionPolicy
 from aiwebnovel.story_memory.service import StoryMemoryService
 
 if TYPE_CHECKING:
+    from aiwebnovel.story_control.character_situation import CharacterSituationService
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
@@ -178,6 +179,8 @@ class StoryControlService:
         self.timeline_service: TimelineExtractionService | None = None
         # P1-01 knowledge records; composed with the story control repository.
         self.knowledge_service: KnowledgeService | None = None
+        # P1-02 character traits and the "situation at a story event" query.
+        self.situation_service: CharacterSituationService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -637,23 +640,55 @@ class StoryControlService:
         return self._of(self._items(project_id), State)
 
     def _validate_state(
-        self, layout: Layout, _states: list[State], _previous: State | None, state: State
+        self, layout: Layout, _states: list[State], previous: State | None, state: State
     ) -> None:
-        self._require_characters(layout.project_id, (state.character_id,))
-        events = self._of(self._items(layout.project_id), Event)
-        known = {item.id for item in events}
-        if state.start_event_id not in known or (
-            state.end_event_id is not None and state.end_event_id not in known
+        project_id = layout.project_id
+        self._require_characters(
+            project_id,
+            (
+                state.character_id,
+                *(() if state.target_character_id is None else (state.target_character_id,)),
+            ),
+        )
+        events = {item.id: item for item in self._of(self._items(project_id), Event)}
+        anchors = [item for item in (state.start_event_id, state.end_event_id) if item]
+        if any(item not in events for item in anchors):
+            raise StoryControlInvalid
+        unchanged_anchors = previous is not None and (
+            previous.start_event_id,
+            previous.end_event_id,
+        ) == (state.start_event_id, state.end_event_id)
+        # P1-02: a new anchor must be a current event on the main line or the state's branch.
+        if not unchanged_anchors and any(events[item].archived for item in anchors):
+            raise StoryControlInvalid
+        if any(events[item].branch_id not in (None, state.branch_id) for item in anchors):
+            raise StoryControlInvalid
+        if (
+            state.start_event_id is not None
+            and state.end_event_id is not None
+            and StoryOrder(events.values()).at_or_before(state.end_event_id, state.start_event_id)
         ):
             raise StoryControlInvalid
-        if state.end_event_id is not None and StoryOrder(events).at_or_before(
-            state.end_event_id, state.start_event_id
+        # Withdrawing (archiving) a state now records why; the history keeps the old revision.
+        if (
+            state.archived
+            and (previous is None or not previous.archived)
+            and not _has_text(state.withdraw_reason)
         ):
             raise StoryControlInvalid
-        facts, _ = self._memory.project_facts(layout.project_id)
-        confirmed = {item.id for item in facts if item.status == "confirmed" and not item.stale}
-        if any(fact_id not in confirmed for fact_id in state.fact_ids):
-            raise StoryControlInvalid
+        old_facts = set() if previous is None else set(previous.fact_ids)
+        new_facts = [item for item in state.fact_ids if item not in old_facts]
+        if new_facts:
+            facts, _ = self._memory.project_facts(project_id)
+            confirmed = {item.id for item in facts if item.status == "confirmed" and not item.stale}
+            if any(fact_id not in confirmed for fact_id in new_facts):
+                raise StoryControlInvalid
+        old_evidence = set() if previous is None else set(previous.evidence)
+        for evidence in state.evidence:
+            if evidence not in old_evidence:
+                self._require_evidence(
+                    layout, evidence.chapter_id, evidence.chapter_revision_id, evidence.quote
+                )
 
     def save_state(self, project_id: str, state_id: str | None, data: SaveState) -> State:
         return self._save(
@@ -728,7 +763,9 @@ class StoryControlService:
     def _warnings(events: list[Event], states: list[State]) -> list[TimelineWarning]:
         order = StoryOrder(events)
 
-        def before(first: str, second: str) -> bool:
+        def before(first: str | None, second: str | None) -> bool:
+            if first is None or second is None:
+                return False
             return first == second or order.at_or_before(first, second)
 
         def disjoint(a: State, b: State) -> bool:
@@ -740,12 +777,25 @@ class StoryControlService:
         active = [item for item in states if not item.archived]
         for index, first in enumerate(active):
             for second in active[index + 1 :]:
-                if (first.character_id, first.attribute, first.label) != (
+                if (
+                    first.character_id,
+                    first.attribute,
+                    first.label,
+                    first.holding,
+                    first.target_character_id,
+                ) != (
                     second.character_id,
                     second.attribute,
                     second.label,
+                    second.holding,
+                    second.target_character_id,
                 ) or first.value == second.value:
                     continue
+                if first.branch_id is not None and second.branch_id not in (
+                    None,
+                    first.branch_id,
+                ):
+                    continue  # Two alternative lines never overlap each other.
                 if disjoint(first, second):
                     continue
                 known = before(first.start_event_id, second.start_event_id) or before(

@@ -57,6 +57,7 @@ CHAPTER_DRAFT_TABLE_NAMES = frozenset({"chapter_drafts"})
 SEMANTIC_INDEX_TABLE_NAMES = frozenset({"semantic_index_entries", "semantic_index_settings"})
 TIMELINE_PROPOSAL_TABLE_NAMES = frozenset({"timeline_proposals"})
 STORY_KNOWLEDGE_TABLE_NAMES = frozenset({"story_knowledge_revisions"})
+CHARACTER_TRAIT_TABLE_NAMES = frozenset({"character_trait_revisions"})
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -87,6 +88,7 @@ BUSINESS_TABLE_NAMES = (
     | SEMANTIC_INDEX_TABLE_NAMES
     | TIMELINE_PROPOSAL_TABLE_NAMES
     | STORY_KNOWLEDGE_TABLE_NAMES
+    | CHARACTER_TRAIT_TABLE_NAMES
 )
 
 
@@ -132,6 +134,9 @@ def load_model_metadata() -> MetaData:
         StoryBibleRecord,
         StoryBibleRevisionRecord,
     )
+    from aiwebnovel.story_control.character_traits_persistence import (
+        CharacterTraitRevisionRecord,
+    )
     from aiwebnovel.story_control.foreshadow_persistence import ForeshadowProposalRecord
     from aiwebnovel.story_control.knowledge_persistence import StoryKnowledgeRevisionRecord
     from aiwebnovel.story_control.persistence import StoryControlRevisionRecord
@@ -176,6 +181,7 @@ def load_model_metadata() -> MetaData:
         SemanticIndexSettingsRecord,
         TimelineProposalRecord,
         StoryKnowledgeRevisionRecord,
+        CharacterTraitRevisionRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

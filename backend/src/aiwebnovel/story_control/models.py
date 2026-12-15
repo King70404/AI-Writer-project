@@ -33,7 +33,29 @@ LinkStatus = Literal["planned", "reflected", "deferred", "abandoned"]
 ThreadStatus = Literal["planned", "planted", "advancing", "paid_off", "abandoned"]
 ThreadPriority = Literal["high", "normal", "low"]
 AnchorRole = Literal["setup", "advance", "payoff"]
-StateAttribute = Literal["identity", "injury", "possession", "knowledge", "other"]
+# F03 batch extraction proposes only these original attributes; the model prompt is unchanged.
+ExtractedStateAttribute = Literal["identity", "injury", "possession", "knowledge", "other"]
+# P1-02 adds situation kinds to the same author-owned character state intervals, so adopted
+# F03 states and author-entered situation items stay one authority (one record type).
+StateAttribute = Literal[
+    "identity",
+    "injury",
+    "possession",
+    "knowledge",
+    "other",
+    "relation",
+    "status",
+    "promise",
+    "ability_cost",
+    "location",
+    "resource",
+    "choice",
+    "stance",
+]
+# possession only: owns, merely holds, lent out to / borrowed from the counterpart character.
+Holding = Literal["owns", "holds", "lent_out", "borrowed"]
+MEASURED_ATTRIBUTES: frozenset[str] = frozenset({"relation", "resource"})
+MAX_STATE_EVIDENCE = 10
 ControlKind = Literal["goal", "thread", "event", "state", "recall_policy"]
 
 
@@ -217,23 +239,61 @@ class SaveEvent(EventDocument):
     expected_version: int = Field(ge=0)
 
 
+class StateEvidence(ControlModel):
+    chapter_id: Identifier
+    chapter_revision_id: Identifier
+    quote: Quote
+
+    def _texts(self) -> list[str]:
+        return [self.quote]
+
+
 class StateDocument(ControlModel):
     character_id: Identifier
     attribute: StateAttribute
     label: Title
     value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
-    start_event_id: Identifier
+    # P1-02: None means "when it began is unknown"; states saved before P1-02 always have one.
+    start_event_id: Identifier | None = None
     end_event_id: Identifier | None = None
     fact_ids: list[Identifier] = Field(default_factory=list, max_length=12)
+    # Withdrawn (no longer taking effect); a P1-02 withdrawal records why.
     archived: bool = False
+    # P1-02. Every field below is optional; states saved before P1-02 read back without them
+    # ("unknown": no counterpart, no measure, main line, no quoted evidence).
+    # The other character a one-way relation, promise, loan or stance points at.
+    target_character_id: Identifier | None = None
+    # The author's own scale (trust -100..100, coins, charges left); never inferred.
+    measure: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)
+    holding: Holding | None = None
+    branch_id: Identifier | None = None
+    evidence: list[StateEvidence] = Field(default_factory=list, max_length=MAX_STATE_EVIDENCE)
+    note: Note = ""
+    withdraw_reason: Note = ""
 
     def _texts(self) -> list[str]:
-        return [self.label, self.value]
+        return [self.label, self.value, self.note, self.withdraw_reason]
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
-        if self.end_event_id == self.start_event_id or not _unique(self.fact_ids):
+        if (
+            self.start_event_id is not None and self.end_event_id == self.start_event_id
+        ) or not _unique(self.fact_ids):
             raise ValueError("A state interval needs distinct start and end events.")
+        if self.withdraw_reason and not self.archived:
+            raise ValueError("Only a withdrawn state carries a withdrawal reason.")
+        if self.target_character_id is not None and self.target_character_id == self.character_id:
+            raise ValueError("The counterpart must be someone else.")
+        if self.attribute == "relation" and self.target_character_id is None:
+            raise ValueError("A one-way relation names the other character.")
+        if self.holding is not None and self.attribute != "possession":
+            raise ValueError("Only a possession records how it is held.")
+        if self.holding in ("lent_out", "borrowed") and self.target_character_id is None:
+            raise ValueError("A loan names the other character.")
+        if self.measure is not None and self.attribute not in MEASURED_ATTRIBUTES:
+            raise ValueError("Only relations and resources carry a measure.")
+        if len({(item.chapter_id, item.quote) for item in self.evidence}) != len(self.evidence):
+            raise ValueError("Evidence must not repeat.")
         return self
 
 

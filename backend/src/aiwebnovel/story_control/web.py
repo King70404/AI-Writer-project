@@ -11,6 +11,16 @@ from aiwebnovel.api.etags import InvalidIfMatch, format_strong_etag, parse_stron
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
 from aiwebnovel.project.errors import ProjectNotFound
+from aiwebnovel.story_control.character_situation import CharacterSituationService
+from aiwebnovel.story_control.character_situation_models import (
+    CharacterSituation,
+    CharacterTraits,
+    CharacterTraitsVersionConflict,
+    SaveTraits,
+    SituationQuery,
+    TraitsHistory,
+    TraitsView,
+)
 from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
 from aiwebnovel.story_control.foreshadow_models import (
     AdoptForeshadowCards,
@@ -140,6 +150,7 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     KnowledgeInvalid: (422, "STORY_KNOWLEDGE_INVALID"),
     KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
     KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
+    CharacterTraitsVersionConflict: (412, "CHARACTER_TRAITS_VERSION_CONFLICT"),
 }
 
 
@@ -339,7 +350,33 @@ def get_knowledge_query(request: Request) -> KnowledgeAtQuery:
         raise _invalid_query() from None
 
 
+def get_situation_service(request: Request) -> CharacterSituationService:
+    situations = get_story_control_service(request).situation_service
+    if not isinstance(situations, CharacterSituationService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return situations
+
+
+def get_situation_query(request: Request) -> SituationQuery:
+    _only(request, frozenset({"character_id", "at_event_id", "branch_id"}))
+    try:
+        return SituationQuery.model_validate(
+            {
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
+Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
 Json = Annotated[None, Depends(require_json)]
 Proposals = Annotated[PlanProposalService, Depends(get_plan_proposal_service)]
 Extractions = Annotated[ForeshadowExtractionService, Depends(get_foreshadow_service)]
@@ -943,6 +980,73 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         service = get_knowledge_service(request)
         return _invoke(
             response, lambda: service.history(project_id, "stance", stance_id), project=True
+        )
+
+    situation = project + "/character-situation"
+    traits = project + "/character-traits/{character_id}"
+
+    @router.get(situation, response_model=CharacterSituation)
+    def character_situation(
+        project_id: str,
+        response: Response,
+        service: Situations,
+        query: Annotated[SituationQuery, Depends(get_situation_query)],
+    ) -> CharacterSituation:
+        # Read-only and model-free: cut by story time; unordered items come back "unknown".
+        return _invoke(
+            response, lambda: service.character_situation_at(project_id, query), project=True
+        )
+
+    @router.get(traits, response_model=TraitsView)
+    def character_traits(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsView:
+        view = _invoke(response, lambda: service.traits(project_id, character_id), project=True)
+        if view.traits is not None:
+            response.headers["ETag"] = format_strong_etag(view.traits.version)
+        return view
+
+    @router.post(traits, response_model=CharacterTraits, status_code=201)
+    def create_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, 0),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(traits, response_model=CharacterTraits)
+    def update_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(traits + "/revisions", response_model=TraitsHistory)
+    def character_traits_history(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsHistory:
+        return _invoke(
+            response, lambda: service.traits_history(project_id, character_id), project=True
         )
 
     return router

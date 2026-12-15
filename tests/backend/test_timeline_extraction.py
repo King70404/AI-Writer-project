@@ -230,6 +230,9 @@ def test_cards_are_checked_and_only_adopted_cards_write_events_and_states(ranged
     states = _states(w)
     assert states[state_id]["start_event_id"] == event_id
     assert states[state_id]["value"] == "刀伤未愈" and states[state_id]["end_event_id"] is None
+    # P1-02: the adopted state keeps the verified quote as traceable evidence.
+    [kept] = states[state_id]["evidence"]
+    assert (kept["chapter_id"], kept["quote"]) == (chapters[0], "船夫左臂中了一刀")
     assert states[old_state["id"]]["end_event_id"] == event_id
     assert states[old_state["id"]]["version"] == 2
     assert _timeline(w)["warnings"] == []
