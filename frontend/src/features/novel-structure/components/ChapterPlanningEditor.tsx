@@ -90,6 +90,60 @@ export function ChapterPlanningEditor({
       return "added";
     },
   }));
+  const revisions = draft.writing_rule_revision_ids;
+  const choices = draft.writing_method_selections ?? [];
+  const selectVersion = (revisionId: string, selected: boolean) =>
+    update({
+      writing_rule_revision_ids: selected
+        ? [...revisions, revisionId]
+        : revisions.filter((id) => id !== revisionId),
+      writing_method_selections: choices.filter(
+        (choice) => choice.rule_version_id !== revisionId,
+      ),
+    });
+  const methodChoices = (version: RuleRevision) => {
+    const selections = choices.filter(
+      (item) => item.rule_version_id === version.id,
+    );
+    // A pre-existing plan or the whole-version shortcut selects all its methods.
+    if (selections.length || !revisions.includes(version.id)) return selections;
+    return version.rules.flatMap((item) =>
+      item.method_id
+        ? [
+            {
+              rule_version_id: version.id,
+              method_id: item.method_id,
+              required: false,
+            },
+          ]
+        : [],
+    );
+  };
+  const choose = (
+    version: RuleRevision,
+    methodId: string,
+    selected: boolean,
+    required: boolean,
+  ) => {
+    const rest = methodChoices(version).filter(
+      (item) => item.method_id !== methodId,
+    );
+    if (selected)
+      rest.push({ rule_version_id: version.id, method_id: methodId, required });
+    if (!rest.length) {
+      selectVersion(version.id, false);
+      return;
+    }
+    update({
+      writing_rule_revision_ids: revisions.includes(version.id)
+        ? revisions
+        : [...revisions, version.id],
+      writing_method_selections: [
+        ...choices.filter((item) => item.rule_version_id !== version.id),
+        ...rest,
+      ],
+    });
+  };
   const scene = (index: number, next: Partial<PlanScene>) =>
     update({
       scenes: draft.scenes.map((item, position) =>
@@ -154,7 +208,8 @@ export function ChapterPlanningEditor({
           continuity_notes: draft.continuity_notes,
           scenes: draft.scenes,
           include_story_bible: draft.include_story_bible,
-          writing_rule_revision_ids: draft.writing_rule_revision_ids,
+          writing_rule_revision_ids: revisions,
+          ...(choices.length ? { writing_method_selections: choices } : {}),
         },
         plan?.version ?? 0,
       );
@@ -282,35 +337,98 @@ export function ChapterPlanningEditor({
       <fieldset disabled={busy || disabled}>
         <legend>本章使用的写作规则版本</legend>
         <p>
-          每个版本保留原内容。修改规则并确认新版本后，请在这里选择，再保存规划。最多选择
-          8 份。
+          勾选版本会选中整组，也可直接选其中一条。最多 8
+          份版本，按所选版本和原方法顺序发送。 方法共用 8,000
+          字符，优先保留必用项。可选项放不下时会整条省略，必用项放不下时会停止准备。
+          请核对适用范围，必用表示必须送达模型。
         </p>
         {!rules.length ? (
           <p>先在范文分析下确认写作规则，即可用于本章。</p>
         ) : (
-          rules.map((item) => (
-            <label key={item.id}>
-              <input
-                type="checkbox"
-                data-rule-revision-id={item.id}
-                checked={draft.writing_rule_revision_ids.includes(item.id)}
-                disabled={
-                  !draft.writing_rule_revision_ids.includes(item.id) &&
-                  draft.writing_rule_revision_ids.length >= 8
-                }
-                onChange={(event) =>
-                  update({
-                    writing_rule_revision_ids: event.target.checked
-                      ? [...draft.writing_rule_revision_ids, item.id]
-                      : draft.writing_rule_revision_ids.filter(
-                          (id) => id !== item.id,
-                        ),
-                  })
-                }
-              />
-              {item.title} · 版本 {item.version}
-            </label>
-          ))
+          rules.map((version) => {
+            const selected = revisions.includes(version.id);
+            const unavailable = !selected && revisions.length >= 8;
+            const picked = methodChoices(version);
+            const label = version.title + " · 版本 " + version.version;
+            return (
+              <div key={version.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    data-rule-revision-id={version.id}
+                    checked={selected}
+                    disabled={unavailable}
+                    onChange={(event) =>
+                      selectVersion(version.id, event.target.checked)
+                    }
+                  />
+                  {label}
+                </label>
+                {version.rules.every((item) => item.method_id) ? (
+                  <details>
+                    <summary>
+                      {label} · 已选 {picked.length}/{version.rules.length}{" "}
+                      条，必用{" "}
+                      {picked.filter((choice) => choice.required).length} 条
+                    </summary>
+                    {version.rules.map((item, index) => {
+                      const methodId = item.method_id!;
+                      const choice = picked.find(
+                        (entry) => entry.method_id === methodId,
+                      );
+                      const name = "第 " + (index + 1) + " 条 · " + item.name;
+                      return (
+                        <div key={methodId}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              aria-label={label + " · " + name}
+                              disabled={unavailable}
+                              checked={!!choice}
+                              onChange={(event) =>
+                                choose(
+                                  version,
+                                  methodId,
+                                  event.target.checked,
+                                  false,
+                                )
+                              }
+                            />
+                            {name}
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              aria-label={label + " · " + name + " · 必用"}
+                              checked={choice?.required ?? false}
+                              disabled={!choice}
+                              onChange={(event) =>
+                                choose(
+                                  version,
+                                  methodId,
+                                  true,
+                                  event.target.checked,
+                                )
+                              }
+                            />
+                            必用
+                          </label>
+                          <p>{item.instruction}</p>
+                          <p>适用范围 · {item.applies_to}</p>
+                          {item.excludes ? (
+                            <p>不适用 · {item.excludes}</p>
+                          ) : null}
+                          {item.scene_tags?.length ? (
+                            <p>场景 · {item.scene_tags.join("、")}</p>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </details>
+                ) : null}
+              </div>
+            );
+          })
         )}
       </fieldset>
       <fieldset disabled={busy || disabled}>

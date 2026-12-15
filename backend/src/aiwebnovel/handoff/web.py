@@ -113,10 +113,18 @@ def build(session: Session, chapter_id: str, data: Input) -> dict[str, object]:
             .order_by(StoryMemoryRevisionRecord.version.desc())
             .limit(1)
         )
+        from aiwebnovel.db.source_versions import sources_current
+
         origin = load_chapter(session, str(fact.chapter_id))
         if (
             latest is None
             or latest.id != fact.id
+            or (
+                fact.chapter_id != chapter.chapter.id
+                and not sources_current(
+                    session, chapter.chapter.id, [("story_memory", fact.entity_id, fact.id)]
+                )
+            )
             or str(origin.head.revision_id) != fact.payload.get("source_revision")
         ):
             raise fail("HANDOFF_SOURCE_CHANGED")

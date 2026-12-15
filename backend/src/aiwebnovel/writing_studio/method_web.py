@@ -49,6 +49,11 @@ class Rate(StrictRequest):
     b: ScoreRequest
 
 
+class Unblind(StrictRequest):
+    expected_version: int = Field(ge=1)
+    confirmed: bool
+
+
 class AnnotationRequest(StrictRequest):
     chapter_id: str = Field(min_length=1, max_length=60)
     manuscript_revision_id: str = Field(min_length=1, max_length=60)
@@ -137,6 +142,19 @@ def create_method_router(*, api_prefix: str) -> APIRouter:
         _json: Json,
     ) -> dict[str, object]:
         return _invoke(response, lambda: service.send(project_id, trial_id, **payload.model_dump()))
+
+    @router.post("/{trial_id}/unblind")
+    def unblind(
+        project_id: str,
+        trial_id: str,
+        payload: Unblind,
+        response: Response,
+        service: Service,
+        _json: Json,
+    ) -> dict[str, object]:
+        return _invoke(
+            response, lambda: service.unblind(project_id, trial_id, **payload.model_dump())
+        )
 
     @router.post("/{trial_id}/rate")
     def rate(

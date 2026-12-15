@@ -68,7 +68,7 @@ class UsageLedgerService:
                 attribution.task_id,
                 profile.id,
                 input_characters,
-                input_tokens_upper(messages),
+                max(input_tokens_upper(messages), attribution.input_upper),
                 # The gateway sends exactly the profile's configured output limit.
                 profile.max_output_tokens,
             )

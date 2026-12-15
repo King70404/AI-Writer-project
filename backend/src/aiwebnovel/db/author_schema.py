@@ -49,7 +49,8 @@ PLAN_PROPOSAL_REVISION = "0022_add_plan_proposals"
 FORESHADOW_PROPOSAL_REVISION = "0023_add_foreshadow_proposals"
 CHAPTER_DRAFT_REVISION = "0024_add_chapter_drafts"
 SEMANTIC_INDEX_REVISION = "0025_add_semantic_index"
-CURRENT_REVISION = "0026_add_timeline_proposals"
+TIMELINE_REVISION = "0026_add_timeline_proposals"
+CURRENT_REVISION = "0027_flexible_rewrites"
 
 SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -241,6 +242,7 @@ SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
         - SEMANTIC_INDEX_TABLE_NAMES
         - TIMELINE_PROPOSAL_TABLE_NAMES,
         SEMANTIC_INDEX_REVISION: BUSINESS_TABLE_NAMES - TIMELINE_PROPOSAL_TABLE_NAMES,
+        TIMELINE_REVISION: BUSINESS_TABLE_NAMES,
         CURRENT_REVISION: BUSINESS_TABLE_NAMES,
         CONNECTION_CHECK_REVISION: BUSINESS_TABLE_NAMES
         - SEMANTIC_INDEX_TABLE_NAMES
@@ -272,6 +274,7 @@ def expected_columns(revision: str, table: str) -> set[str]:
     columns = set(load_model_metadata().tables[table].columns.keys())
     if revision not in (
         CURRENT_REVISION,
+        TIMELINE_REVISION,
         SEMANTIC_INDEX_REVISION,
         CHAPTER_DRAFT_REVISION,
         FORESHADOW_PROPOSAL_REVISION,

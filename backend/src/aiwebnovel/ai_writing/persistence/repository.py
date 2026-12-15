@@ -18,6 +18,7 @@ from aiwebnovel.ai_writing.application.workflow_models import (
     CandidateStatus,
     ContextPack,
     ModelSnapshot,
+    RewriteOutputInvalid,
     RunStatus,
     WorkflowCandidate,
     WorkflowConflict,
@@ -31,6 +32,7 @@ from aiwebnovel.ai_writing.persistence.models import (
     AIWorkflowCandidateRecord,
     AIWorkflowRunRecord,
 )
+from aiwebnovel.db.source_versions import sources_current
 from aiwebnovel.novel_structure.identifiers import ChapterId
 from aiwebnovel.novel_structure.persistence.workflow_transaction import (
     adopt_workflow_content,
@@ -161,8 +163,20 @@ class SqlAlchemyWorkflowRepository:
     @staticmethod
     def _check_head(session: Session, record: AIWorkflowRunRecord) -> None:
         chapter = load_workflow_chapter(session, str(record.chapter_id))
+        manifest = record.payload["context"]["manifest"]
+        refs = [
+            (item["source"], key, rev)
+            for item in manifest.get("sources", [])
+            if item["source"] in ("story_memory", "previous_chapter")
+            and not item.get("omitted_reason")
+            for key, rev in item["references"]
+        ]
         if (
-            str(chapter.head.revision_id) != record.payload["current_revision_id"]
+            not {"story_memory", "previous_chapter"}.intersection(
+                manifest["included_sources"]
+            ).issubset({kind for kind, _, _ in refs})
+            or not sources_current(session, chapter.chapter.id, refs)
+            or str(chapter.head.revision_id) != record.payload["current_revision_id"]
             or int(chapter.chapter.concurrency_version) != record.payload["current_version"]
         ):
             raise AIContextChanged
@@ -172,7 +186,7 @@ class SqlAlchemyWorkflowRepository:
         return bool(
             record.payload["generated_steps"] < record.payload["max_steps"]
             and record.payload["max_output_characters"] - record.payload["generated_characters"]
-            >= 200
+            >= (1 if record.payload["operation"] == "rewrite" else 200)
         )
 
     def create(self, run: WorkflowRun) -> WorkflowRun:
@@ -226,7 +240,7 @@ class SqlAlchemyWorkflowRepository:
             from aiwebnovel.writing_jobs.transaction import claim as claim_job
 
             upper = min(
-                300,
+                3000 if record.payload["operation"] == "rewrite" else 300,
                 record.payload["max_output_characters"] - record.payload["generated_characters"],
             )
             claim_job(session, run_id, upper)
@@ -368,6 +382,9 @@ class SqlAlchemyWorkflowRepository:
                 ):
                     raise AIContextChanged
                 text = edit.text
+            protected = record.payload.get("protected_text")
+            if protected and text.count(protected) != 1:
+                raise RewriteOutputInvalid
             content = str(chapter.current_revision.content)
             if record.payload["operation"] == "continue":
                 content += ("\n\n" if content else "") + text

@@ -10,6 +10,8 @@ from aiwebnovel.ai_writing.application.workflow import AIWorkflowService
 from aiwebnovel.ai_writing.application.workflow_models import (
     CandidateEdit,
     CandidateEditInvalid,
+    RewriteMode,
+    RewriteOutputInvalid,
     WorkflowConflict,
     WorkflowNotFound,
     WorkflowOutputInvalid,
@@ -57,7 +59,9 @@ class CreateRunRequest(EmptyRequest):
     selection_start: int | None = Field(default=None, ge=0)
     selection_end: int | None = Field(default=None, ge=1)
     max_steps: int = Field(default=5, ge=1, le=10)
-    max_output_characters: int = Field(default=1500, ge=200, le=3000)
+    max_output_characters: int = Field(default=1500, ge=1, le=3000)
+    rewrite_mode: RewriteMode | None = None
+    protected_text: str = Field(default="", max_length=3000)
 
 
 class AdoptRequest(EmptyRequest):
@@ -139,6 +143,10 @@ def _invoke[T](response: Response, call: Callable[[], T]) -> T:
         if isinstance(error, CandidateEditInvalid):
             raise AppError(
                 code="AI_CANDIDATE_EDIT_INVALID", message=error.message, status_code=422
+            ) from None
+        if isinstance(error, RewriteOutputInvalid):
+            raise AppError(
+                code="AI_REWRITE_INVALID", message=error.message, status_code=422
             ) from None
         if isinstance(error, WorkflowOutputInvalid):
             raise AppError(
@@ -333,9 +341,7 @@ def create_ai_workflow_router(*, api_prefix: str) -> APIRouter:
     ) -> ChapterDraftView:
         return _invoke(
             response,
-            lambda: drafts.adopt(
-                chapter_id, draft_id, payload.segment_indexes, payload.idempotency_key
-            ),
+            lambda: drafts.adopt(chapter_id, draft_id, payload),
         )
 
     @router.post("/drafts/{draft_id}/segments/{index}", response_model=ChapterDraftView)
@@ -358,6 +364,7 @@ def create_ai_workflow_router(*, api_prefix: str) -> APIRouter:
                 payload.expected_version,
                 payload.action,
                 payload.text,
+                payload.split_at,
             ),
         )
 

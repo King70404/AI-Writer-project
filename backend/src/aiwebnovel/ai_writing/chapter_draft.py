@@ -16,12 +16,15 @@ from typing import Protocol
 from uuid import uuid4
 
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
-from aiwebnovel.ai_writing.application.models import GeneratedText, GenerationMessage
-from aiwebnovel.ai_writing.application.services import CONTINUE_PROMPT, DATA_BOUNDARY
+from aiwebnovel.ai_writing.application.models import GeneratedText
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
+from aiwebnovel.ai_writing.chapter_draft_editor import layout, segment_hash
+from aiwebnovel.ai_writing.chapter_draft_messages import messages, thaw
 from aiwebnovel.ai_writing.chapter_draft_models import (
     EVIDENCE_LIMIT,
+    MAX_SEGMENT_EDIT_CHARACTERS,
     SEGMENT_MIN_CHARACTERS,
+    AdoptChapterDraft,
     ChapterDraft,
     ChapterDraftConflict,
     ChapterDraftConsentRequired,
@@ -35,7 +38,6 @@ from aiwebnovel.ai_writing.chapter_draft_models import (
     SegmentAction,
     has_quota,
     remaining,
-    segment_text,
     step_upper,
 )
 from aiwebnovel.ai_writing.errors import AIContextChanged, AIProviderUnavailable
@@ -48,13 +50,6 @@ from aiwebnovel.usage.attribution import usage_attribution
 from aiwebnovel.usage.budget import BudgetRefused, SendEstimate
 
 Estimator = Callable[..., SendEstimate]
-
-DRAFT_PROMPT = (
-    "本次任务是章节候选稿:在作者确认的单章范围内，逐段续写当前章节。"
-    "本次候选稿是本任务此前生成、作者尚未全部采用的候选段落，只用于保持衔接，"
-    "不是已发生的正式正文，也不是已确认的事实。只推进紧接本次候选稿之后的下一小段，"
-    "不要重复候选稿已有内容，不要把整章剩余情节压缩在一段内。"
-)
 
 
 class ChapterDraftStore(Protocol):
@@ -82,8 +77,7 @@ class ChapterDraftStore(Protocol):
         self,
         chapter_id: str,
         draft_id: str,
-        segment_indexes: list[int] | None,
-        idempotency_key: str,
+        confirmation: AdoptChapterDraft,
     ) -> tuple[ChapterDraft, int]: ...
 
     def change_segment(
@@ -94,6 +88,7 @@ class ChapterDraftStore(Protocol):
         expected_version: int,
         action: SegmentAction,
         text: str | None,
+        split_at: int | None,
     ) -> tuple[ChapterDraft, int]: ...
 
 
@@ -105,30 +100,6 @@ def _count(text: str) -> int:
     return sum(not character.isspace() for character in text)
 
 
-def messages(draft: ChapterDraft) -> tuple[GenerationMessage, ...]:
-    """The next segment's request; earlier segments appear only as labelled draft context."""
-    limit = max(SEGMENT_MIN_CHARACTERS, step_upper(draft))
-    prompt = CONTINUE_PROMPT + DRAFT_PROMPT
-    if "chapter_plan" in draft.context.included_sources:
-        prompt += "章节规划覆盖整章，目标字数指整章而非本次输出。"
-    # The author's edits replace the original text; discarded segments are never sent again.
-    pending = [segment_text(item) for item in draft.segments if item.status == "pending"]
-    return (
-        GenerationMessage(
-            "system",
-            prompt
-            + DATA_BOUNDARY
-            + f"本段必须为{SEGMENT_MIN_CHARACTERS}至{limit}个非空白Unicode字符。",
-        ),
-        GenerationMessage("user", "小说上下文:\n" + draft.context.text),
-        GenerationMessage("user", "额外创作要求:\n" + draft.instruction),
-        GenerationMessage(
-            "user",
-            "本次候选稿(作者尚未采用,不是正式正文或事实):\n" + "\n\n".join(pending),
-        ),
-    )
-
-
 def _view(draft: ChapterDraft, version: int) -> ChapterDraftView:
     requests, characters = remaining(draft)
     data = draft.model_dump(exclude={"context", "base_version"})
@@ -136,11 +107,18 @@ def _view(draft: ChapterDraft, version: int) -> ChapterDraftView:
         {
             **data,
             "version": version,
+            "segment_order": layout(draft),
+            "segment_hashes": [segment_hash(item) for item in draft.segments],
+            "request_context": "小说上下文:\n" + draft.context.text,
             "remaining_requests": requests,
             "remaining_characters": characters,
-            "can_send": draft.status in ("ready", "failed") and has_quota(draft),
+            "can_send": not draft.source_warning
+            and draft.status in ("ready", "failed")
+            and has_quota(draft)
+            and not any(s.suggestion is not None for s in draft.segments),
             "included_sources": draft.context.included_sources,
             "omitted_sources": draft.context.omitted_sources,
+            "method_notes": draft.context.method_notes,
             "context_truncated": draft.context.truncated,
             "next_request_preview": "\n\n".join(
                 f"[{item.role}]\n{item.content}" for item in messages(draft)
@@ -220,10 +198,22 @@ class ChapterDraftService:
             current_revision_id=before.current_revision_id,
             current_version=before.concurrency_version,
             context=FrozenContext(
+                dependencies=[
+                    [item.source, key, rev]
+                    for item in context.manifest.sources
+                    if item.source in ("previous_chapter", "story_memory")
+                    and item.omitted_reason is None
+                    for key, rev in item.references
+                ],
                 text=context.text,
                 sha256=hashlib.sha256(context.text.encode()).hexdigest(),
                 included_sources=list(manifest["included_sources"]),
                 omitted_sources=list(manifest["omitted_sources"]),
+                method_notes=[
+                    item.omitted_reason or item.reason
+                    for item in context.manifest.sources
+                    if item.source == "writing_rules"
+                ],
                 truncated=bool(manifest["truncated"]),
                 character_count=int(manifest["character_count"]),
             ),
@@ -273,7 +263,7 @@ class ChapterDraftService:
         model = self._model(draft)
         try:
             with usage_attribution("chapter_draft", draft.id, chapter_id=chapter_id):
-                generated = self._provider(model.id, messages(draft), limit, model)
+                generated = self._provider(model.id, thaw(draft, draft.requests[-1]), limit, model)
         except BudgetRefused:
             # Refused locally before sending: the request is returned, nothing was charged.
             self._store.release_unsent(chapter_id, draft_id, previous, "BudgetRefused")
@@ -293,7 +283,8 @@ class ChapterDraftService:
             raise AIProviderUnavailable from None
         text = generated.text if type(generated) is GeneratedText else ""
         count = _count(text)
-        if not SEGMENT_MIN_CHARACTERS <= count <= limit:
+        minimum = 1 if draft.rewrite_index is not None else SEGMENT_MIN_CHARACTERS
+        if not minimum <= count <= limit or len(text) > MAX_SEGMENT_EDIT_CHARACTERS:
             # The wrong-length reply is kept as evidence; the draft stops here.
             return self._store.fail(
                 chapter_id,
@@ -333,8 +324,10 @@ class ChapterDraftService:
             raise ChapterDraftConflict
         if draft.model["kind"] == "cloud" and not cloud_consent:
             raise ChapterDraftConsentRequired
+        if draft.rewrite_index is not None and segments != 1:
+            raise ChapterDraftInvalid
         produced = 0
-        expected: int | None = expected_version
+        expected = expected_version
         while produced < segments:
             try:
                 draft = self._one(chapter_id, draft_id, expected)
@@ -344,7 +337,9 @@ class ChapterDraftService:
                 if produced == 0:
                     raise
                 break
-            expected = None
+            # A claim and a successful finish advance one version each. Never
+            # continue this batch on another page's intervening author changes.
+            expected += 2
             if draft.status != "ready":
                 break  # Failed (evidence kept, no automatic retry) or quota exhausted.
             produced += 1
@@ -356,11 +351,10 @@ class ChapterDraftService:
         self,
         chapter_id: str,
         draft_id: str,
-        segment_indexes: list[int] | None,
-        idempotency_key: str,
+        confirmation: AdoptChapterDraft,
     ) -> ChapterDraftView:
         chapter_id = str(ChapterId.parse(chapter_id))
-        return _view(*self._store.adopt(chapter_id, draft_id, segment_indexes, idempotency_key))
+        return _view(*self._store.adopt(chapter_id, draft_id, confirmation))
 
     # ------------------------------------------------------------------ author changes
 
@@ -372,15 +366,14 @@ class ChapterDraftService:
         expected_version: int,
         action: SegmentAction,
         text: str | None = None,
+        split_at: int | None = None,
     ) -> ChapterDraftView:
         """Edit, discard or restore one pending segment; no model request, no chapter write."""
         chapter_id = str(ChapterId.parse(chapter_id))
-        if (action == "edit") != (text is not None) or (
-            text is not None and not any(not character.isspace() for character in text)
-        ):
-            raise ChapterDraftInvalid
         return _view(
-            *self._store.change_segment(chapter_id, draft_id, index, expected_version, action, text)
+            *self._store.change_segment(
+                chapter_id, draft_id, index, expected_version, action, text, split_at
+            )
         )
 
     def recover_interrupted(self) -> None:

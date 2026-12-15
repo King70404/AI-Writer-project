@@ -240,6 +240,7 @@ export function ReferenceWritingWorkbench({
         ...current.filter((item) => item.id !== saved.id),
       ]);
       setPrevious(saved);
+      setDraftRules(saved.rules);
       setShortcutMessage("");
       setMessage(
         `规则已确认保存为版本 ${saved.version}。可点击“将此规则加入本章规划”，或在章节规划中勾选该版本并保存。`,

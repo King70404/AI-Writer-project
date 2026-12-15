@@ -5,6 +5,7 @@ import {
   chapterDraftClient,
   chapterDraftError,
   MAX_SEGMENT_EDIT_CHARACTERS,
+  confirmSegments,
   segmentText,
   type ChapterDraft,
   type ChapterDraftClient,
@@ -150,6 +151,7 @@ export function ChapterDraftPanel({
       try {
         setDraft(await client.send(chapterId, current, segments, consent));
       } finally {
+        window.dispatchEvent(new Event("aiwebnovel:usage-changed"));
         // 无论成功、失败或被拒，都以服务端记录为准。
         setDraft(await client.get(chapterId, current.id).catch(() => current));
       }
@@ -157,14 +159,39 @@ export function ChapterDraftPanel({
 
   const adopt = (current: ChapterDraft, indexes: readonly number[] | null) =>
     run(async () => {
-      const receipt = `${current.id}:${indexes === null ? "all" : indexes.join(",")}`;
+      const receipt = `${current.id}:${current.version}:${indexes === null ? "all" : indexes.join(",")}`;
       const key = keys.current.get(receipt) ?? crypto.randomUUID();
       keys.current.set(receipt, key);
       let result: ChapterDraft | null = null;
       let failure: Error | null = null;
       const accepted = await acceptExternal(async () => {
         try {
-          result = await client.adopt(chapterId, current.id, key, indexes);
+          const confirmation = confirmSegments(
+            current,
+            key,
+            indexes ??
+              current.segment_order.filter(
+                (i) => current.segments[i].status === "pending",
+              ),
+          );
+          const updated = await client.adopt(chapterId, confirmation);
+          const proof = updated.receipts.find((r) => r.idempotency_key === key);
+          if (
+            !proof ||
+            JSON.stringify(proof.confirmation) !==
+              JSON.stringify(confirmation) ||
+            JSON.stringify(proof.segment_indexes) !==
+              JSON.stringify(confirmation.segment_indexes) ||
+            proof.segment_indexes.some(
+              (i) =>
+                updated.segments[i]?.adopted_revision_id !==
+                  proof.revision_id ||
+                segmentText(updated.segments[i]) !==
+                  segmentText(current.segments[i]),
+            )
+          )
+            throw new Error("无法核实采用回执，请刷新正文核对。");
+          result = updated;
         } catch (caught) {
           failure = chapterDraftError(caught);
         }
@@ -186,6 +213,7 @@ export function ChapterDraftPanel({
     segment: DraftSegment,
     action: SegmentAction,
     text?: string,
+    splitAt?: number,
   ) =>
     run(async () => {
       if (action === "edit") {
@@ -206,6 +234,7 @@ export function ChapterDraftPanel({
             segment.index,
             action,
             text,
+            ...(splitAt === undefined ? [] : [splitAt]),
           ),
         );
       } catch (failure) {
@@ -214,7 +243,7 @@ export function ChapterDraftPanel({
         throw failure;
       }
       setEditing(null);
-      if (action === "discard")
+      if (action !== "edit")
         setSelected((indexes) => indexes.filter((i) => i !== segment.index));
       setNotice(
         action === "edit"
@@ -223,7 +252,9 @@ export function ChapterDraftPanel({
             : `第 ${segment.index + 1} 段的修改已保存（正文未改变，采用时使用修改后的文本）。`
           : action === "discard"
             ? `第 ${segment.index + 1} 段已丢弃：不会再发送给模型，也不能采用；已用额度不退还。`
-            : `第 ${segment.index + 1} 段已恢复为待采用。`,
+            : action === "restore"
+              ? `第 ${segment.index + 1} 段已恢复为待采用。`
+              : "候选稿已更新，请核对段落和发送预览。",
       );
     });
 
@@ -235,11 +266,15 @@ export function ChapterDraftPanel({
     [chapterId, client, draft],
   );
 
-  const pending = draft?.segments.filter((item) => item.status === "pending");
+  const pending = draft?.segment_order
+    .map((i) => draft.segments[i])
+    .filter((item) => item.status === "pending");
   const discarded = draft?.segments.filter(
     (item) => item.status === "discarded",
   );
-  const stale = !!draft && draft.current_revision_id !== savedRevisionId;
+  const stale =
+    !!draft &&
+    (!!draft.source_warning || draft.current_revision_id !== savedRevisionId);
   return (
     <section aria-label="章节候选稿" data-feature-id="ai.chapter-draft">
       <h4>章节候选稿（单章，多段）</h4>
@@ -310,7 +345,17 @@ export function ChapterDraftPanel({
           <details>
             <summary>下一段将发送的内容</summary>
             <p>来源：{draft.included_sources.join("、") || "无"}</p>
+            {draft.method_notes?.map((note, index) => (
+              <p key={index}>{note}</p>
+            ))}
             <pre>{draft.next_request_preview}</pre>
+            {draft.requests.map((request) => (
+              <details key={request.attempt}>
+                <summary>第 {request.attempt} 次实际请求与回复</summary>
+                <pre>{request.preview}</pre>
+                <pre>{request.reply ?? "未收到有效回复"}</pre>
+              </details>
+            ))}
           </details>
           {draft.failures.length ? (
             <ul aria-label="失败记录">
@@ -375,7 +420,8 @@ export function ChapterDraftPanel({
           <h5>整章对照</h5>
           {stale ? (
             <p role="alert">
-              正文在候选稿基线之后已被修改，不能采用；候选稿保留供比较，可重新准备。
+              {draft.source_warning ??
+                "正文在候选稿基线之后已被修改，不能采用；候选稿保留供比较，可重新准备。"}
             </p>
           ) : null}
           <div aria-label="整章候选稿对照">
@@ -447,6 +493,104 @@ export function ChapterDraftPanel({
                 ) : (
                   <>
                     <ins>{segmentText(item)}</ins>
+                    {item.needs_review && (
+                      <p>
+                        前文已调整，请检查本段衔接。
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void change(draft, item, "reviewed")}
+                        >
+                          已核对衔接
+                        </button>
+                      </p>
+                    )}
+                    {item.suggestion && (
+                      <div>
+                        <p>{item.suggestion}</p>
+                        {(
+                          ["use_suggestion", "dismiss_suggestion"] as const
+                        ).map((action) => (
+                          <button
+                            type="button"
+                            key={action}
+                            disabled={busy}
+                            onClick={() => void change(draft, item, action)}
+                          >
+                            {action === "use_suggestion"
+                              ? "使用改写"
+                              : "放弃改写"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {draft.rewrite_index === item.index ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void change(draft, item, "cancel_rewrite")
+                        }
+                      >
+                        取消重写
+                      </button>
+                    ) : (
+                      <details>
+                        <summary>调整段落</summary>
+                        {(["move_up", "move_down", "merge_next"] as const).map(
+                          (action, i) => (
+                            <button
+                              type="button"
+                              key={action}
+                              disabled={busy || draft.rewrite_index !== null}
+                              onClick={() => void change(draft, item, action)}
+                            >
+                              {["上移", "下移", "合并下一段"][i]}
+                            </button>
+                          ),
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            const at = window.prompt("在第几个字符之后拆分？");
+                            if (
+                              at &&
+                              Number.isInteger(Number(at)) &&
+                              Number(at) > 0 &&
+                              Number(at) < Array.from(segmentText(item)).length
+                            )
+                              void change(
+                                draft,
+                                item,
+                                "split",
+                                undefined,
+                                Number(at),
+                              );
+                          }}
+                        >
+                          拆分
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            const instruction = window.prompt(
+                              "本段重写要求（可留空，确认后预览，再单独发送）",
+                            );
+                            if (instruction !== null)
+                              void change(
+                                draft,
+                                item,
+                                "rewrite",
+                                instruction || undefined,
+                              );
+                          }}
+                        >
+                          准备重写本段
+                        </button>
+                      </details>
+                    )}
                     {item.edited_text !== null ? (
                       <details>
                         <summary>查看第 {item.index + 1} 段模型原文</summary>

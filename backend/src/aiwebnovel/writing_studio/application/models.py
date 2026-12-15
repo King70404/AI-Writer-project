@@ -44,6 +44,8 @@ class WritingRule:
     scene_tags: tuple[str, ...] = ()
     excludes: str = ""
     priority: int = 3
+    # Unapproved suggestions have no identity. The repository allocates one on confirmation.
+    method_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

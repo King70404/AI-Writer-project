@@ -52,7 +52,7 @@ from .test_novel_structure_migration import _run_alembic
 
 pytestmark = pytest.mark.integration
 _OLD = "0006_add_chapter_manuscript_content"
-_NEW = "0026_add_timeline_proposals"
+_NEW = "0027_flexible_rewrites"
 _AUTHOR_TABLES = (
     BUSINESS_TABLE_NAMES
     - METHOD_VALIDATION_TABLE_NAMES
@@ -192,8 +192,11 @@ def test_usage_database_upgrade_adds_empty_append_only_edit_and_budget_tables(le
             ).fetchall() == [(f"trg_{table}_no_delete",), (f"trg_{table}_no_update",)]
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='trigger' "
-            "AND tbl_name='ai_workflow_candidates'"
-        ).fetchall() == [("trg_ai_workflow_candidates_original_immutable",)]
+            "AND tbl_name='ai_workflow_candidates' ORDER BY name"
+        ).fetchall() == [
+            ("trg_ai_workflow_candidates_continuation_size",),
+            ("trg_ai_workflow_candidates_original_immutable",),
+        ]
     backups = list(legacy.paths.backups.glob("before-ai-workflow-*.sqlite3"))
     assert len(backups) == 1
     assert _version(backups[0]) == "0011_add_model_usage_ledger"

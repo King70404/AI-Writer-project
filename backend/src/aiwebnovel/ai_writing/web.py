@@ -20,6 +20,7 @@ from aiwebnovel.ai_writing.errors import (
     AIProviderRequestRejected,
     AIProviderTimeout,
     AIProviderUnavailable,
+    AIRequiredMethodsOverflow,
     InvalidAIInput,
 )
 from aiwebnovel.core.errors import AppError
@@ -140,6 +141,11 @@ def map_error(error: DomainError) -> AppError:
             AIProviderInvalidResponse.message,
         ),
         AIProviderTimeout: (504, "AI_PROVIDER_TIMEOUT", AIProviderTimeout.message),
+        AIRequiredMethodsOverflow: (
+            409,
+            "AI_REQUIRED_METHODS_OVERFLOW",
+            AIRequiredMethodsOverflow.message,
+        ),
         InvalidAIInput: (422, "INVALID_AI_INPUT", InvalidAIInput.message),
         AIContextChanged: (409, "AI_CONTEXT_CHANGED", AIContextChanged.message),
         InvalidDomainIdentifier: (422, "INVALID_CHAPTER_ID", "The Chapter identifier is invalid."),

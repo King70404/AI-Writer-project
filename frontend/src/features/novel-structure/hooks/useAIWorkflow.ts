@@ -6,6 +6,7 @@ import {
   type ModelProfile,
   type WorkflowCandidate,
   type WorkflowRun,
+  type RewriteSettings,
 } from "../api/ai-workflow";
 import type { SelectionSnapshot } from "./useAIWriting";
 import type { useChapterWriting } from "./useChapterWriting";
@@ -158,6 +159,7 @@ export function useAIWorkflow(
     instruction: string,
     maxSteps: number,
     selection: SelectionSnapshot | null,
+    rewrite?: RewriteSettings & { limit?: number },
   ) =>
     execute(async () => {
       if (!profileId) throw new AIWritingError("请先添加或选择模型。");
@@ -171,6 +173,34 @@ export function useAIWorkflow(
       )
         throw new AIWritingError("选区已经改变，请重新选择正文。");
       const steps = operation === "rewrite" ? 1 : maxSteps;
+      const length = [...(selection?.text ?? "").replace(/\s/gu, "")].length;
+      const maximum =
+        operation === "rewrite"
+          ? (rewrite?.limit ??
+            Math.min(3000, Math.max(300, Math.ceil(length * 1.25))))
+          : steps * 300;
+      if (operation === "rewrite") {
+        if (
+          !Number.isInteger(maximum) ||
+          maximum < 1 ||
+          maximum > 3000 ||
+          (length > 3000 && rewrite?.rewrite_mode !== "compress") ||
+          (selection?.text.length ?? 0) > 50000
+        )
+          throw new AIWritingError(
+            "改写最多输出 3000 字。请缩小选区分段改写，或选择压缩选区。",
+          );
+        const protect = rewrite?.protected_text;
+        if (
+          protect &&
+          (!protect.trim() ||
+            selection?.text.split(protect).length !== 2 ||
+            [...protect.replace(/\s/gu, "")].length > maximum)
+        )
+          throw new AIWritingError(
+            "保护片段须在选区中恰好出现一次，且不能超过输出上限。",
+          );
+      }
       const result = await client.create(chapterId, {
         operation,
         profile_id: profileId,
@@ -179,7 +209,13 @@ export function useAIWorkflow(
         selection_start: operation === "rewrite" ? selection!.start : null,
         selection_end: operation === "rewrite" ? selection!.end : null,
         max_steps: steps,
-        max_output_characters: steps * 300,
+        max_output_characters: maximum,
+        ...(operation === "rewrite" && rewrite
+          ? {
+              rewrite_mode: rewrite.rewrite_mode,
+              protected_text: rewrite.protected_text,
+            }
+          : {}),
       });
       paused.current = false;
       publish(result);
@@ -295,6 +331,7 @@ export function useAIWorkflow(
         setUpgrading(true);
         try {
           await client.upgrade();
+          window.dispatchEvent(new Event("aiwebnovel:usage-changed"));
           await refresh();
           if (alive.current)
             setUpgradeMessage("AI 协作已启用，可以保存模型配置。");

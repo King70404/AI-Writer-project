@@ -1,6 +1,8 @@
 # 当前交付
 
-更新：2026-11-21（C/D 系列已合并，见下节）；此前 2026-11-18：用户已授权 PR #44 及本轮后续 PR 连续合并，无需逐项确认。第四步六项和第五步 E/F08 均已合并 main。功能合并基线为 `16adc1e39e66a69dfb1b20174c3c1dd51cb04978`；后续提交仅同步状态文档。
+更新于 2026-12-15。当前工作为 **P0 写作可靠性本地验收通过**，代码 `ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04`，下一阶段为 P1 人物驱动与长篇记忆，见[实施记录](docs/product/P0_WRITING_RELIABILITY.md)。审查基线为 GitHub main `912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6`（[Windows Quality](https://github.com/King70404/AI-Writer-project/actions/runs/44916683688) 通过）。已有 D2/D3、方法验证和 C/D 集成能力见下文。
+
+[作者流程与阶段目标](docs/product/LONGFORM_CREATION_PLAN.md) · [30 项任务](docs/product/LONGFORM_CREATION_TASKS.md) · [复现与验收](docs/product/LONGFORM_CREATION_ACCEPTANCE.md)
 
 ## C/D 系列（2026-11-21 合并）
 
@@ -33,13 +35,13 @@
 
 各项独立完整 Windows 门禁与最新 main 同步补验证据见对应 `docs/*WINDOWS_GATE*.md` 和 PR。普通 merge、未绕过保护；此前 GitHub hosted 检查曾因账户付款/额度未启动，后续实际恢复执行并通过，最新云端证据见下节。
 
-## 最终有效验证
+## 方法验证的有效证据
 
 E/F08 [PR #49](https://github.com/King70404/AI-Writer-project/pull/49)：规则场景元数据、作者手工标注、冻结来源 A/B 试写、评分后揭示方法、作者验证后模板跨书复制。两臂串行，复用台账与预算，不自动重发或采用。
 
 代码 `8dcf46cfa9b91806acb5225268e37ccdb3301a15` 完整 Windows IncludeE2E 通过：后端 3,334，前端 1,098，E2E 34 场景及清理；覆盖率、日志散列和修复记录见 [F08 验证](docs/F08_WINDOWS_GATE_20261117.md)，操作与边界见 [方法验证](docs/METHOD_VALIDATION.md)。同步 main 后已逐文件核对：除 PLAN 和 docs 外整个仓库与该已验证候选无差异，复用有效完整门禁证据，不冒充新 head 重跑过完整门禁。
 
-## 最新云端 CI 证据
+## A/B/E 云端 CI 证据
 
 2026-11-18 已成功恢复云端执行。初次 Full run `44314297025` 后端 3,334 项通过，前端一项测试未等待最近章节存储 effect 完成而失败；原证据保留。
 
@@ -47,7 +49,9 @@ E/F08 [PR #49](https://github.com/King70404/AI-Writer-project/pull/49)：规则�
 
 ## 下一步
 
-C/D 剩余验收为作者旧库副本、启动器双击、Edge/Chrome 的系统缩放与微软雅黑、真实模型费用与效果。另有整章候选用量面板刷新问题待处理。此前：本轮任务已完成，无待合并的 A/B/E PR。合并顺序、补验与主线一致性见 [收尾记录](docs/AB_E_MERGE_COMPLETION_20261118.md)。不将工程测试视为真实付费模型或作者文学效果验收；未发布、未打 tag。
+规划分支为 `codex/longform-creation-plan`，实施分支 `codex/p0-writing-reliability` 包含全部规划、实现与验收记录。首次 Windows Default 的测试导入错误已修复，见[验证记录](docs/product/P0_WRITING_RELIABILITY.md)。已按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
+
+既有待验项仍包括获准的旧库副本、启动器双击、Edge/Chrome 系统缩放与微软雅黑、真实模型费用和效果。整章用量与升级状态刷新已接入 P0-06。此前 A/B/E 合并和补验见[收尾记录](docs/AB_E_MERGE_COMPLETION_20261118.md)。
 
 ## 边界
 

@@ -11,6 +11,7 @@ from aiwebnovel.ai_writing.application.models import (
 from aiwebnovel.domain.errors import DomainError
 
 Operation = Literal["continue", "rewrite"]
+RewriteMode = Literal["polish", "expand", "compress", "directed"]
 RunStatus = Literal["ready", "generating", "paused", "interrupted", "completed"]
 CandidateStatus = Literal["pending", "adopted", "discarded"]
 
@@ -21,6 +22,10 @@ class WorkflowConflict(DomainError):
 
 class WorkflowNotFound(DomainError):
     message = "The AI workflow was not found."
+
+
+class RewriteOutputInvalid(DomainError):
+    message = "Rewrite does not match the requested length or protected excerpt."
 
 
 class WorkflowOutputInvalid(DomainError):
@@ -77,6 +82,15 @@ class WorkflowCandidate:
     edit_count: int = 0
     adopted_edit_id: str | None = None
 
+    @property
+    def effective_text(self) -> str:
+        if self.adopted_edit_id is None:
+            return self.text
+        # Only the latest edit can be adopted and adopted candidates cannot be edited.
+        if self.latest_edit is None or self.latest_edit.edit_id != self.adopted_edit_id:
+            raise WorkflowConflict
+        return self.latest_edit.text
+
 
 @dataclass(frozen=True, slots=True)
 class ModelSnapshot:
@@ -111,6 +125,8 @@ class WorkflowRun:
     candidates: tuple[WorkflowCandidate, ...]
     last_error: str | None
     model_snapshot: ModelSnapshot | None = None
+    rewrite_mode: RewriteMode | None = None
+    protected_text: str = ""
 
 
 class WorkflowProvider(Protocol):

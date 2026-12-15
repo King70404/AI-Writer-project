@@ -7,8 +7,11 @@ that opens the usage ledger row, so two windows cannot overspend together.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, tzinfo
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -19,6 +22,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    func,
     select,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -41,10 +45,14 @@ from aiwebnovel.usage.budget import (
     Price,
     SendRequest,
     Spend,
+    cache_cost_is_upper,
     evaluate,
+    format_amount,
+    settled_cost,
     summarize,
 )
-from aiwebnovel.usage.persistence import ModelUsageAttemptRecord
+from aiwebnovel.usage.models import BlindCost
+from aiwebnovel.usage.persistence import ModelUsageAttemptRecord, masked_trial
 
 PRICE_HISTORY = 10
 
@@ -175,6 +183,103 @@ _RES = ModelBudgetReservationRecord
 _P = ModelPriceRevisionRecord
 
 
+def projected_costs(
+    session: Session, conditions: Sequence[Any]
+) -> Iterator[tuple[str, AttemptCost]]:
+    """One projection for strict checks, estimates, monthly spend and bookshelf.
+
+    Reveal a settled *pair* together. Until then hold the identical, conservative
+    reservations. A split month or price revision cannot expose a single arm.
+    Legacy reservations were arm-specific, so a lone legacy row has no safe cap.
+    """
+    from aiwebnovel.writing_studio.persistence.method_models import MethodTrialRecord as Trial
+
+    common_cap = (
+        select(Trial.id)
+        .where(
+            Trial.project_id == _A.project_id,
+            Trial.id == _A.task_id,
+            func.json_extract(Trial.payload, "$.common_reservation") == 1,
+        )
+        .correlate(_A)
+        .exists()
+    )
+    rows = session.execute(
+        select(
+            _A.project_id,
+            _A.task_id,
+            masked_trial(),
+            common_cap,
+            _RES.price_revision_id,
+            _A.status,
+            _A.reported_input_tokens,
+            _A.reported_output_tokens,
+            _A.reported_total_tokens,
+            _RES.reserved_micros,
+            _RES.currency,
+            _P.input_micros_per_million,
+            _P.output_micros_per_million,
+            _A.cached_input_tokens,
+            _A.cache_write_tokens,
+            _P.cached_input_micros_per_million,
+            _P.cache_write_micros_per_million,
+            _A.cache_details_status,
+        )
+        .select_from(_A)
+        .outerjoin(_RES, _RES.attempt_id == _A.id)
+        .outerjoin(_P, _P.id == _RES.price_revision_id)
+        .where(*conditions)
+    )
+    hidden: dict[tuple[str, str, str | None, bool], list[AttemptCost]] = defaultdict(list)
+    for row in rows:
+        cost = AttemptCost(*row[5:])
+        if row[2]:
+            hidden[(str(row[0]), row[1], row[4], bool(row[3]))].append(cost)
+        else:
+            yield str(row[0]), cost
+    for (project, _, _, common), pair in hidden.items():
+        if len(pair) == 2 and all(
+            row.status == "completed"
+            and row.reported_input_tokens is not None
+            and row.reported_output_tokens is not None
+            and not cache_cost_is_upper(row)
+            and settled_cost(row) is not None
+            for row in pair
+        ):
+            for cost in pair:
+                yield project, cost
+        else:
+            for cost in pair:
+                cap = cost.reserved_micros
+                actual = settled_cost(cost)
+                # Never understate a provider report that exceeds our estimate.
+                if not common or (actual is not None and cap is not None and actual > cap):
+                    cap = None
+                yield project, replace(cost, status="running", reserved_micros=cap)
+
+
+def blind_costs(session: Session, conditions: Sequence[Any]) -> list[BlindCost]:
+    """The caller supplies a mask condition. No trial, arm or billing identifiers escape."""
+    grouped: dict[str | None, list[AttemptCost]] = defaultdict(list)
+    for _, cost in projected_costs(session, conditions):
+        grouped[cost.currency if cost.reserved_micros is not None else None].append(cost)
+    result = []
+    for currency in sorted(grouped, key=lambda c: c or ""):
+        rows = grouped[currency]
+        spend = summarize(rows, currency)
+        pending = sum(settled_cost(row) is None for row in rows)
+        result.append(
+            BlindCost(
+                attempts=len(rows),
+                currency=currency,
+                settled=None if pending == len(rows) else format_amount(spend.settled_micros),
+                upper=None if currency is None else format_amount(spend.upper_micros),
+                pending=pending,
+            )
+        )
+    return result
+
+
 class SqlAlchemyBudgetStore:
     def __init__(
         self,
@@ -221,28 +326,7 @@ class SqlAlchemyBudgetStore:
             conditions.append(_A.task_id == task_id)
         if since is not None:
             conditions.append(_A.started_at >= since)
-        rows = session.execute(
-            select(
-                _A.status,
-                _A.reported_input_tokens,
-                _A.reported_output_tokens,
-                _A.reported_total_tokens,
-                _RES.reserved_micros,
-                _RES.currency,
-                _P.input_micros_per_million,
-                _P.output_micros_per_million,
-                _A.cached_input_tokens,
-                _A.cache_write_tokens,
-                _P.cached_input_micros_per_million,
-                _P.cache_write_micros_per_million,
-                _A.cache_details_status,
-            )
-            .select_from(_A)
-            .outerjoin(_RES, _RES.attempt_id == _A.id)
-            .outerjoin(_P, _P.id == _RES.price_revision_id)
-            .where(*conditions)
-        )
-        return summarize((AttemptCost(*row) for row in rows), currency)
+        return summarize((cost for _, cost in projected_costs(session, conditions)), currency)
 
     def check(self, session: Session, project_id: ProjectId, request: SendRequest) -> BudgetCheck:
         price = self.current_price(session, request.profile_id)

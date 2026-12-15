@@ -46,6 +46,8 @@ def _trial(payload: dict[str, Any]) -> Trial:
             data[key] = Score(**data[key])
     if data["model_snapshot"] is not None:
         data["model_snapshot"] = ModelSnapshot(**data["model_snapshot"])
+    # Legacy records used one mapping for send order and display order.
+    data.setdefault("send_a_is_with", data["a_is_with"])
     return Trial(**data)
 
 
@@ -142,6 +144,16 @@ class MethodRepository:
             if record.version != expected_version:
                 raise WritingConflict
             trial = transition(_trial(record.payload))
+            if "running" in (trial.without.status, trial.with_rule.status):
+                from aiwebnovel.db.source_versions import trial_sources_current
+
+                if not trial_sources_current(
+                    session,
+                    trial.baseline.chapter_id,
+                    trial.baseline.manuscript_revision_id,
+                    trial.baseline.plan_revision_id,
+                ):
+                    raise WritingConflict
             record.payload = asdict(trial)
             record.version += 1
             version = record.version

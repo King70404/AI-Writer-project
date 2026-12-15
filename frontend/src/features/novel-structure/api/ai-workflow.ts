@@ -60,7 +60,18 @@ export interface WorkflowContextSource {
   readonly omitted_reason: string | null;
   readonly truncated: boolean;
 }
-export interface WorkflowRun {
+export const rewriteModes = {
+  polish: "等长润色",
+  expand: "扩写细节",
+  compress: "压缩选区",
+  directed: "按要求修订",
+} as const;
+export type RewriteMode = keyof typeof rewriteModes;
+export interface RewriteSettings {
+  readonly rewrite_mode?: RewriteMode | null;
+  readonly protected_text?: string;
+}
+export interface WorkflowRun extends RewriteSettings {
   readonly model_snapshot: ModelProfile | null;
   readonly run_id: string;
   readonly chapter_id: string;
@@ -92,7 +103,7 @@ export interface WorkflowRun {
   readonly candidates: readonly WorkflowCandidate[];
   readonly last_error: string | null;
 }
-export interface RunInput {
+export interface RunInput extends RewriteSettings {
   readonly operation: AIOperation;
   readonly instruction: string;
   readonly profile_id: string;
@@ -186,7 +197,11 @@ function parseEdit(value: unknown, candidateId: string): CandidateEdit {
     source: "author",
   };
 }
-function parseCandidate(value: unknown): WorkflowCandidate {
+function parseCandidate(
+  value: unknown,
+  rewrite: boolean,
+  limit: number,
+): WorkflowCandidate {
   if (
     !record(value) ||
     !identifier(value.candidate_id) ||
@@ -194,8 +209,8 @@ function parseCandidate(value: unknown): WorkflowCandidate {
     !isManuscript(value.text) ||
     !value.text.trim() ||
     typeof value.model !== "string" ||
-    !integer(value.character_count, 200) ||
-    value.character_count > 300 ||
+    !integer(value.character_count, rewrite ? 1 : 200) ||
+    value.character_count > (rewrite ? limit : 300) ||
     !["pending", "adopted", "discarded"].includes(String(value.status)) ||
     !(
       value.adopted_revision_id === null ||
@@ -285,7 +300,15 @@ export function parseWorkflowRun(
     !(value.profile_id === null || identifier(value.profile_id)) ||
     !integer(value.max_steps, 1) ||
     value.max_steps > 10 ||
-    !integer(value.max_output_characters, 200) ||
+    (value.rewrite_mode != null &&
+      (typeof value.rewrite_mode !== "string" ||
+        !Object.hasOwn(rewriteModes, value.rewrite_mode))) ||
+    (value.protected_text !== undefined &&
+      typeof value.protected_text !== "string") ||
+    !integer(
+      value.max_output_characters,
+      value.operation === "rewrite" ? 1 : 200,
+    ) ||
     value.max_output_characters > 3000 ||
     !integer(value.generated_steps) ||
     !integer(value.generated_characters) ||
@@ -338,7 +361,17 @@ export function parseWorkflowRun(
         sources: value.context.manifest.sources.map(parseContextSource),
       },
     },
-    candidates: value.candidates.map(parseCandidate),
+    ...(value.rewrite_mode
+      ? { rewrite_mode: value.rewrite_mode as RewriteMode }
+      : {}),
+    ...(value.protected_text ? { protected_text: value.protected_text } : {}),
+    candidates: value.candidates.map((item) =>
+      parseCandidate(
+        item,
+        value.operation === "rewrite",
+        value.max_output_characters as number,
+      ),
+    ),
     last_error: value.last_error,
   };
 }
@@ -364,6 +397,8 @@ const WORKFLOW_ERRORS: Record<string, string> = {
     "模型返回了无法读取的候选，请检查模型是否支持文本输出后手动恢复任务。",
   AI_PROVIDER_TIMEOUT:
     "等待模型回复超时，任务已保留；请确认服务商请求状态后手动恢复，避免重复费用。",
+  AI_REWRITE_INVALID:
+    "改写超出本次字数上限，或保护片段被改动。请缩小选区、调整要求或检查修改稿。",
   AI_OUTPUT_LENGTH_INVALID:
     "模型已返回内容，但未满足本段 200–300 字要求。请调整创作要求后重新准备任务。",
   MODEL_CREDENTIAL_UNAVAILABLE:
@@ -372,6 +407,8 @@ const WORKFLOW_ERRORS: Record<string, string> = {
     "无法读取本机模型配置，请检查应用启动窗口后重试。",
   AI_WORKFLOW_CONFLICT:
     "任务状态或模型配置已变化，请刷新确认；修改模型配置后需要重新准备任务。",
+  AI_REQUIRED_METHODS_OVERFLOW:
+    "必用方法无法完整放入上下文，尚未发送。请在章节规划中减少必用项，保存后重新准备。",
   AI_CONTEXT_CHANGED: "正文或上下文已变化，请为最新正文重新准备任务。",
   AI_BUDGET_REFUSED:
     "按保守预估，本次发送可能超出你设定的严格预算，已拒绝发送，未调用模型、未计费。可调整预算或价格后再确认发送。",
@@ -393,6 +430,7 @@ const PERSISTED_FAILURES: Record<string, string> = {
   AIProviderInvalidResponse: "AI_PROVIDER_INVALID_RESPONSE",
   AIProviderTimeout: "AI_PROVIDER_TIMEOUT",
   WorkflowOutputInvalid: "AI_OUTPUT_LENGTH_INVALID",
+  RewriteOutputInvalid: "AI_REWRITE_INVALID",
   ModelCredentialUnavailable: "MODEL_CREDENTIAL_UNAVAILABLE",
   ModelConfigurationUnavailable: "MODEL_CONFIGURATION_UNAVAILABLE",
   BudgetRefused: "AI_BUDGET_REFUSED",

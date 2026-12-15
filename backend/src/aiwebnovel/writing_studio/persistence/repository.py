@@ -2,8 +2,9 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Literal, cast
+from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from aiwebnovel.writing_studio.application.models import (
     ReferenceUnit,
     UnitAnalysis,
     WritingConflict,
+    WritingInputInvalid,
     WritingNotFound,
     WritingReference,
     WritingRule,
@@ -33,6 +35,22 @@ def _rule_from_payload(payload: dict[str, Any]) -> WritingRule:
     values = dict(payload)
     values["scene_tags"] = tuple(values.get("scene_tags", ()))
     return WritingRule(**values)
+
+
+def _identified(version: WritingRuleVersion) -> WritingRuleVersion:
+    # Legacy JSON has no per-method IDs. Reconstruct them deterministically without
+    # altering append-only records. A later revision can explicitly carry these IDs.
+    return replace(
+        version,
+        rules=tuple(
+            rule
+            if rule.method_id
+            else replace(
+                rule, method_id=str(uuid5(NAMESPACE_URL, f"aiwebnovel:method:{version.id}:{index}"))
+            )
+            for index, rule in enumerate(version.rules)
+        ),
+    )
 
 
 class SqlAlchemyWritingRepository:
@@ -99,7 +117,7 @@ class SqlAlchemyWritingRepository:
     def _rules(record: WritingRuleVersionRecord) -> WritingRuleVersion:
         payload = dict(record.payload)
         payload["rules"] = tuple(_rule_from_payload(rule) for rule in payload["rules"])
-        return WritingRuleVersion(**payload)
+        return _identified(WritingRuleVersion(**payload))
 
     def create_reference(self, reference: WritingReference) -> WritingReference:
         with self._transaction(write=True) as session:
@@ -205,6 +223,11 @@ class SqlAlchemyWritingRepository:
                     raise WritingConflict
             elif latest is not None:
                 raise WritingConflict
+            retained = [rule.method_id for rule in rules.rules if rule.method_id is not None]
+            previous = {rule.method_id for rule in self._rules(latest).rules} if latest else set()
+            if len(set(retained)) != len(retained) or not set(retained) <= previous:
+                raise WritingInputInvalid
+            rules = _identified(rules)
             session.add(
                 WritingRuleVersionRecord(
                     id=rules.id,

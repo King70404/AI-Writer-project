@@ -5,12 +5,13 @@ from dataclasses import replace
 from typing import Protocol
 
 from aiwebnovel.ai_writing.application.models import ContextSource
-from aiwebnovel.ai_writing.errors import AIContextChanged
+from aiwebnovel.ai_writing.errors import AIContextChanged, AIRequiredMethodsOverflow
 from aiwebnovel.chapter_planning.models import (
     ChapterPlan,
     ChapterPlanDocument,
     PlanningReferenceInvalid,
     SaveChapterPlan,
+    SelectedMethod,
 )
 from aiwebnovel.character.application.queries import GetCharacterQuery
 from aiwebnovel.character.application.services import CharacterQueryService
@@ -21,7 +22,15 @@ from aiwebnovel.story_bible.application.queries import GetStoryBibleForProjectQu
 from aiwebnovel.story_bible.application.services import StoryBibleQueryService
 
 RuleValidator = Callable[[str, tuple[str, ...]], object]
-RuleSources = Callable[[str, tuple[str, ...]], tuple[ContextSource, ...]]
+
+
+class RuleSources(Protocol):
+    def __call__(
+        self,
+        project_id: str,
+        revision_ids: tuple[str, ...],
+        selected: tuple[SelectedMethod, ...] = (),
+    ) -> tuple[ContextSource, ...]: ...
 
 
 class PlanningRepository(Protocol):
@@ -57,9 +66,17 @@ class ChapterPlanningService:
         chapter = self._structure.get_chapter(GetChapterQuery(chapter_id))
         try:
             self._asset_sources(chapter.project_id, document)
-            self._validate_rule_revisions(
-                chapter.project_id, tuple(document.writing_rule_revision_ids)
-            )
+            revision_ids = tuple(document.writing_rule_revision_ids)
+            if document.writing_method_selections:
+                self._snapshot_rules(
+                    chapter.project_id, revision_ids, tuple(document.writing_method_selections)
+                )
+            else:
+                self._validate_rule_revisions(chapter.project_id, revision_ids)
+        except AIRequiredMethodsOverflow:
+            # The plan is editable even if its required set exceeds the generation budget.
+            # Context construction will refuse to send it until the author has made a choice.
+            pass
         except DomainError:
             raise PlanningReferenceInvalid from None
         return self._repository.save(chapter_id, document)
@@ -126,17 +143,27 @@ class ChapterPlanningService:
         source = ContextSource(
             "chapter_plan",
             ((chapter_id, plan.revision_id),),
-            document.model_dump_json(),
+            document.prompt_document(),
             "作者已保存的章节重点、目标字数、冲突、场景与情节推进顺序",
             None,
             False,
         )
         try:
+            revision_ids = tuple(plan.writing_rule_revision_ids)
+            methods = (
+                self._snapshot_rules(
+                    plan.project_id, revision_ids, tuple(plan.writing_method_selections)
+                )
+                if plan.writing_method_selections
+                else self._snapshot_rules(plan.project_id, revision_ids)
+            )
             sources = (
                 source,
+                *methods,
                 *self._asset_sources(plan.project_id, document),
-                *self._snapshot_rules(plan.project_id, tuple(plan.writing_rule_revision_ids)),
             )
+        except AIRequiredMethodsOverflow:
+            raise
         except DomainError:
             raise AIContextChanged from None
         current = self.get(chapter_id)

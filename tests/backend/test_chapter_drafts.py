@@ -1,6 +1,7 @@
 """F05 chapter drafts (``chapter_draft``) over real migrated SQLite and HTTP; only the transport
 is fake. No real or paid model is ever called."""
 
+import hashlib
 import sqlite3
 from contextlib import closing
 
@@ -47,10 +48,30 @@ def send(w, draft, expect=200, **values):
     return _call(w, "post", f"/{draft['id']}/send", body, expect)
 
 
+def confirmation(draft, key, indexes=None):
+    if indexes is None:
+        indexes = [i for i in draft["segment_order"] if draft["segments"][i]["status"] == "pending"]
+    return {
+        "idempotency_key": key,
+        "project_id": draft["project_id"],
+        "chapter_id": draft["chapter_id"],
+        "draft_id": draft["id"],
+        "expected_revision_id": draft["current_revision_id"],
+        "expected_version": draft["version"],
+        "segment_indexes": indexes,
+        "segment_hashes": [
+            hashlib.sha256(
+                (draft["segments"][i]["edited_text"] or draft["segments"][i]["text"]).encode()
+            ).hexdigest()
+            if 0 <= i < len(draft["segments"])
+            else "0" * 64
+            for i in indexes
+        ],
+    }
+
+
 def adopt(w, draft, key, indexes=None, expect=200):
-    body = {"idempotency_key": key}
-    if indexes is not None:
-        body["segment_indexes"] = indexes
+    body = confirmation(draft, key, indexes)
     return _call(w, "post", f"/{draft['id']}/adopt", body, expect)
 
 
@@ -200,11 +221,11 @@ def test_adopt_one_segment_then_whole_draft_idempotently(workflow, monkeypatch):
         "CHAPTER_DRAFT_CONFLICT"
     )
     assert count(w, "SELECT COUNT(*) FROM chapter_revisions") == revisions + 1
-    whole = adopt(w, sent, "key-whole-draft")
+    whole = adopt(w, one, "key-whole-draft")
     assert whole["receipts"][-1]["segment_indexes"] == [1, 2]
     assert content(w) == "\n\n".join([ORIGINAL, segment("甲"), segment("乙"), segment("丙")])
-    assert adopt(w, sent, "key-whole-draft")["receipts"] == whole["receipts"]
-    assert adopt(w, sent, "key-nothing-left", expect=422)
+    assert adopt(w, one, "key-whole-draft")["receipts"] == whole["receipts"]
+    assert adopt(w, whole, "key-nothing-left", expect=422)
     assert count(w, "SELECT COUNT(*) FROM chapter_revisions") == revisions + 2
 
 
@@ -457,3 +478,216 @@ def test_writing_job_lists_its_drafts_and_counts_edited_adoption(workflow, monke
     assert segment("甲") not in str(listed) and "作者改短" not in str(listed)
     projects = w.client.get(f"/api/v1/projects/{w.project}/writing-jobs").json()
     assert projects[0]["drafts"][0]["draft_id"] == draft["id"]
+
+
+def test_stale_page_must_not_adopt_edits_or_new_segments(workflow, monkeypatch):
+    w = workflow
+    calls = transport(monkeypatch, reply("甲"), reply("乙"), reply("丙"))
+    old = send(w, prepare(w))
+    assert _call(w, "post", f"/{old['id']}/adopt", {"idempotency_key": "old-format"}, 422)
+    edit = change(w, old, 0, "edit", "未在另一页显示的改稿")
+    for stale in (None, [0]):
+        assert (
+            adopt(w, old, "stale-edit", stale, expect=409)["error"]["code"]
+            == "CHAPTER_DRAFT_CONFLICT"
+        )
+    extended = send(w, edit)
+    assert adopt(w, edit, "stale-send", expect=409)
+    discarded = change(w, extended, 1, "discard")
+    restored = change(w, discarded, 1, "restore")
+    assert adopt(w, discarded, "stale-restore", expect=409)
+    for changes in (
+        {"project_id": "foreign"},
+        {"chapter_id": "foreign"},
+        {"draft_id": "other"},
+        {"expected_revision_id": "other"},
+        {"segment_hashes": ["0" * 64, "0" * 64]},
+    ):
+        body = {**confirmation(restored, "tampered-key"), **changes}
+        assert _call(w, "post", f"/{old['id']}/adopt", body, 409)
+    assert content(w) == ORIGINAL
+    first = adopt(w, restored, "batch-01")
+    assert first["receipts"][0]["confirmation"] == confirmation(restored, "batch-01")
+    assert first["segments"][0]["adopted_revision_id"] == first["current_revision_id"]
+    assert content(w) == "\n\n".join([ORIGINAL, "未在另一页显示的改稿", segment("乙")])
+    second = send(w, first)
+    assert adopt(w, second, "batch-01", expect=409)
+    assert adopt(w, restored, "batch-01")["receipts"] == first["receipts"]
+    final = adopt(w, second, "batch-02")
+    assert adopt(w, second, "batch-02") == final
+    assert [r["segment_indexes"] for r in final["receipts"]] == [[0, 1], [2]]
+    assert content(w) == "\n\n".join(
+        [ORIGINAL, "未在另一页显示的改稿", segment("乙"), segment("丙")]
+    )
+    assert len(calls) == 3
+
+
+def _request_text(messages):
+    return "\n\n".join(f"[{m.role}]\n{m.content}" for m in messages)
+
+
+def test_adopted_edits_are_frozen_in_next_request_in_real_order(workflow, monkeypatch):
+    w = workflow
+    calls = transport(monkeypatch, *map(reply, "甲乙丙丁戊"))
+    draft = send(w, prepare(w), segments=3)
+    edited = change(w, draft, 0, "edit", "他留在岸上。")
+    assert [s["needs_review"] for s in edited["segments"]] == [False, True, True]
+    adopted = adopt(w, edited, "nonconsecutive", [0, 2])
+    before = adopted["next_request_preview"]
+    assert "他留在岸上。" in before and segment("甲") not in before
+    assert before.index("他留在岸上。") < before.index(segment("丙")) < before.index(segment("乙"))
+    assert before.count(segment("丙")) == 1 and before.count("他留在岸上。") == 1
+    recovered = _call(w, "get", f"/{draft['id']}")
+    assert recovered["next_request_preview"] == before
+    sent = send(w, recovered)
+    assert before == _request_text(calls[3][1])
+    snap = sent["requests"][3]
+    assert snap["revision_id"] == adopted["current_revision_id"]
+    assert before == "\n\n".join(
+        "["
+        + m["role"]
+        + "]\n"
+        + (m["content"] if m["content"] is not None else sent["request_context"])
+        for m in snap["messages"]
+    )
+    reviewed = change(w, sent, 1, "reviewed")
+    assert not reviewed["segments"][1]["needs_review"]
+    edited_again = change(w, reviewed, 1, "edit", "隔岸看灯")
+    all_saved = adopt(w, edited_again, "all-remaining")
+    last = send(w, all_saved)
+    assert _request_text(calls[4][1]) == all_saved["next_request_preview"]
+    assert last["requests"][3] == snap
+    assert content(w) == "\n\n".join(
+        [ORIGINAL, "他留在岸上。", segment("丙"), "隔岸看灯", segment("丁")]
+    )
+    assert "隔岸看灯" in _request_text(calls[4][1]) and segment("乙") not in _request_text(
+        calls[4][1]
+    )
+
+
+def test_layout_split_merge_and_non_monotone_batch(workflow, monkeypatch):
+    w = workflow
+    calls = transport(monkeypatch, *map(reply, "甲乙丙丁"))
+    draft = send(w, prepare(w), segments=3)
+    assert change(w, draft, 0, "move_up", expect=422)
+    assert change(w, draft, 2, "merge_next", expect=422)
+    assert change(w, draft, 0, "split", expect=422)
+    assert change(w, draft, 0, "edit", text="\u0007", expect=422)
+    edited = change(w, draft, 0, "edit", "甲😀乙")
+    split_url = f"/{draft['id']}/segments/0"
+    split_body = {"action": "split", "split_at": 2, "expected_version": edited["version"]}
+    assert _call(w, "post", split_url, {**split_body, "split_at": 3}, 422)
+    split = _call(w, "post", split_url, split_body)
+    assert split["segment_order"] == [0, 3, 1, 2]
+    assert split["segments"][0]["edited_text"] == "甲😀"
+    assert split["segments"][3]["text"] == "乙"
+    moved = change(w, split, 2, "move_up")
+    down = change(w, moved, 0, "move_down")
+    assert down["segment_order"] == [3, 0, 2, 1]
+    merged = change(w, down, 3, "merge_next")
+    assert merged["segments"][3]["edited_text"] == "乙\n\n甲😀"
+    assert merged["segments"][0]["status"] == "merged"
+    assert change(w, merged, 0, "restore", expect=422)
+    assert merged["attempts"] == 3 and len(calls) == 3 and content(w) == ORIGINAL
+    assert adopt(w, merged, "wrong-order", [1, 2, 3], expect=422)
+    actual = send(w, merged)
+    assert actual["segment_order"] == [3, 0, 2, 1, 4]
+    assert _request_text(calls[3][1]) == merged["next_request_preview"]
+    final = adopt(w, actual, "new-layout")
+    assert final["receipts"][0]["segment_indexes"] == [3, 2, 1, 4]
+    assert content(w) == "\n\n".join(
+        [ORIGINAL, "乙", "甲😀", segment("丙"), segment("乙"), segment("丁")]
+    )
+
+
+def test_local_rewrite_is_previewed_metered_and_requires_explicit_confirmation(
+    workflow, monkeypatch
+):
+    w = workflow
+    calls = transport(
+        monkeypatch, *map(reply, "甲乙丙"), GeneratedText("明日再来。", "fake"), reply("续")
+    )
+    draft = send(w, prepare(w), segments=3)
+    target = change(w, draft, 1, "rewrite", "改为一句对白")
+    preview = target["next_request_preview"]
+    assert (
+        preview.index(segment("甲")) < preview.index(segment("乙")) < preview.index(segment("丙"))
+    )
+    assert "改为一句对白" in preview and len(calls) == 3
+    assert _call(w, "get", f"/{draft['id']}/estimate")["decision"] == "allowed"
+    assert send(w, target, segments=2, expect=422)
+    assert adopt(w, target, "unsafe-adopt", expect=409)
+    assert change(w, target, 0, "discard", expect=409)
+    assert change(w, target, 0, "cancel_rewrite", expect=409)
+    cancelled = change(w, target, 1, "cancel_rewrite")
+    assert cancelled["next_request_preview"] == draft["next_request_preview"]
+    sent = send(w, change(w, cancelled, 1, "rewrite", "改为一句对白"))
+    assert preview == _request_text(calls[3][1]) and len(usage(w)["items"]) == 4
+    assert sent["segments"][1]["suggestion"] == "明日再来。"
+    assert sent["segments"][1]["edited_text"] is None
+    assert (
+        sent["segments"][0] == draft["segments"][0] and sent["segments"][2] == draft["segments"][2]
+    )
+    assert not sent["can_send"] and content(w) == ORIGINAL
+    assert send(w, sent, expect=409) and adopt(w, sent, "waiting-suggestion", expect=409)
+    assert change(w, sent, 1, "edit", "修改", expect=409)
+    ready = change(w, sent, 1, "use_suggestion")
+    assert ready["segments"][1]["edited_text"] == "明日再来。"
+    assert (
+        ready["segments"][2]["needs_review"] and segment("乙") not in ready["next_request_preview"]
+    )
+    next_draft = send(w, ready)
+    assert _request_text(calls[4][1]) == ready["next_request_preview"]
+    assert content(w) == ORIGINAL
+    adopt(w, next_draft, "after-rewrite")
+    assert content(w) == "\n\n".join(
+        [ORIGINAL, segment("甲"), "明日再来。", segment("丙"), segment("续")]
+    )
+
+
+def test_rewrite_small_remaining_budget_is_not_a_continuation(workflow, monkeypatch):
+    w = workflow
+    calls = transport(monkeypatch, reply("先"), GeneratedText("一句。", "fake"))
+    sent = send(w, prepare(w, max_output_characters=250, max_segments=2))
+    assert not sent["can_send"] and sent["remaining_characters"] == 30
+    proposed = change(w, sent, 0, "rewrite")
+    assert proposed["can_send"] and "最多30个" in proposed["next_request_preview"]
+    result = send(w, proposed)
+    assert result["remaining_characters"] == 27 and result["remaining_requests"] == 0
+    dismissed = change(w, result, 0, "dismiss_suggestion")
+    assert not dismissed["can_send"] and dismissed["segments"][0]["suggestion"] is None
+    assert change(w, dismissed, 0, "use_suggestion", expect=422)
+    assert change(w, dismissed, 0, "rewrite", expect=409)
+    assert len(calls) == 2
+
+
+def test_draft_only_fact_dependency_blocks_send_and_adoption(workflow, monkeypatch):
+    from copy import copy
+
+    from tests.backend.test_story_memory import confirm, fact, next_chapter, workspace
+
+    w = workflow
+    confirmed = confirm(w, fact(w))
+    later = copy(w)
+    later.chapter = next_chapter(w)
+    later.base = f"/api/v1/chapters/{later.chapter}"
+    draft = prepare(later)
+    calls = transport(monkeypatch, reply("甲"))
+    sent = send(later, draft)
+    assert not workspace(w, later.chapter)["impacts"]
+    rejected = w.client.put(
+        w.base + f"/memory/facts/{confirmed['id']}",
+        headers=w.headers,
+        json={
+            **{key: confirmed[key] for key in ("title", "text", "quote", "source_revision")},
+            "expected_version": confirmed["version"],
+            "status": "rejected",
+        },
+    )
+    assert rejected.status_code == 200
+    assert later.chapter in [i["chapter_id"] for i in workspace(w, later.chapter)["impacts"]]
+    send(later, sent, expect=409)
+    adopt(later, sent, "old-fact-draft", expect=409)
+    assert len(calls) == 1
+    assert content(later) == "渡口烈日当空。"
+    assert prepare(later)["id"] != draft["id"]

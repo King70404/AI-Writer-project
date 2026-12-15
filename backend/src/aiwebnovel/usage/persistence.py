@@ -26,6 +26,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.sql.elements import ColumnElement
 
 from aiwebnovel.db.base import Base
 from aiwebnovel.db.types import PrefixedUlidType
@@ -44,6 +45,7 @@ from aiwebnovel.usage.budget import (
     settled_cost,
 )
 from aiwebnovel.usage.models import (
+    BlindAttempt,
     ModelUsage,
     OperationUsage,
     UsageAttemptView,
@@ -146,23 +148,54 @@ def _count(condition: Any) -> Any:
     return _sum(case((condition, 1), else_=0))
 
 
+def masked_trial() -> ColumnElement[bool]:
+    """Use trial metadata only. An orphaned bill stays masked until proven revealed."""
+    from aiwebnovel.writing_studio.persistence.method_models import MethodTrialRecord as Trial
+
+    visible = (
+        select(Trial.id)
+        .where(
+            Trial.project_id == _R.project_id,
+            Trial.id == _R.task_id,
+            (func.json_extract(Trial.payload, "$.unblinded") == 1)
+            | (
+                (func.json_type(Trial.payload, "$.a_score") == "object")
+                & (func.json_type(Trial.payload, "$.b_score") == "object")
+            ),
+        )
+        .correlate(_R)
+        .exists()
+    )
+    return (_R.operation == "method_trial") & ~visible
+
+
 _REPORTED = _R.usage_source == "provider_reported"
-_TOTAL_COLUMNS = (
-    func.count(_R.id),
-    _count(_R.status == "completed"),
-    _count(_R.status == "failed"),
-    _count(_R.status == "timeout"),
-    _count(_R.status == "interrupted"),
-    _count(_R.status == "running"),
-    _count(_REPORTED),
-    _count(_REPORTED & (_R.reported_input_tokens.is_(None) | _R.reported_output_tokens.is_(None))),
-    _count(_R.usage_source == "unknown"),
-    _sum(_R.reported_input_tokens),
-    _sum(_R.reported_output_tokens),
-    _sum(_R.reported_total_tokens),
-    _sum(_R.input_characters),
-    _sum(func.coalesce(_R.output_characters, 0)),
-)
+
+
+def _total_columns(masked: ColumnElement[bool]) -> tuple[Any, ...]:
+    # A before/after subtraction on any aggregate would otherwise reveal the
+    # single request. These numeric subtotals explicitly exclude hidden rows.
+    def subtotal(column: Any) -> Any:
+        return _sum(case((masked, 0), else_=column))
+
+    return (
+        func.count(_R.id),
+        _count(_R.status == "completed"),
+        _count(_R.status == "failed"),
+        _count(_R.status == "timeout"),
+        _count(_R.status == "interrupted"),
+        _count(_R.status == "running"),
+        _count(_REPORTED),
+        _count(
+            _REPORTED & (_R.reported_input_tokens.is_(None) | _R.reported_output_tokens.is_(None))
+        ),
+        _count(_R.usage_source == "unknown"),
+        subtotal(_R.reported_input_tokens),
+        subtotal(_R.reported_output_tokens),
+        subtotal(_R.reported_total_tokens),
+        subtotal(_R.input_characters),
+        subtotal(_R.output_characters),
+    )
 
 
 def _totals(row: Sequence[Any]) -> UsageTotals:
@@ -359,11 +392,15 @@ class SqlAlchemyUsageLedger:
         if task_id is not None:
             conditions.append(_R.task_id == task_id)
         with self._sessions() as session:
-            totals = _totals(session.execute(select(*_TOTAL_COLUMNS).where(*conditions)).one())
+            # Keep the reveal decision, all subtotals and the page in one SQLite snapshot.
+            session.connection().exec_driver_sql("BEGIN")
+            masked = masked_trial()
+            columns = _total_columns(masked)
+            totals = _totals(session.execute(select(*columns).where(*conditions)).one())
             operations = [
                 OperationUsage.model_validate({"operation": row[0], "totals": _totals(row[1:])})
                 for row in session.execute(
-                    select(_R.operation, *_TOTAL_COLUMNS)
+                    select(_R.operation, *columns)
                     .where(*conditions)
                     .group_by(_R.operation)
                     .order_by(_R.operation)
@@ -374,7 +411,7 @@ class SqlAlchemyUsageLedger:
                     {"model_kind": row[0], "model_name": row[1], "totals": _totals(row[2:])}
                 )
                 for row in session.execute(
-                    select(_R.model_kind, _R.model_name, *_TOTAL_COLUMNS)
+                    select(_R.model_kind, _R.model_name, *columns)
                     .where(*conditions)
                     .group_by(_R.model_kind, _R.model_name)
                     .order_by(_R.model_kind, _R.model_name)
@@ -386,9 +423,11 @@ class SqlAlchemyUsageLedger:
             from aiwebnovel.usage.budget_persistence import (
                 ModelPriceRevisionRecord as PriceRecord,
             )
+            from aiwebnovel.usage.budget_persistence import blind_costs
 
+            summary = blind_costs(session, [*conditions, masked])
             records = session.execute(
-                select(_R, Reservation, PriceRecord)
+                select(_R, Reservation, PriceRecord, masked)
                 .outerjoin(Reservation, Reservation.attempt_id == _R.id)
                 .outerjoin(PriceRecord, PriceRecord.id == Reservation.price_revision_id)
                 .where(*conditions)
@@ -396,8 +435,11 @@ class SqlAlchemyUsageLedger:
                 .offset(offset)
                 .limit(limit)
             ).all()
-            items = []
-            for record, reservation, price in records:
+            items: list[UsageAttemptView | BlindAttempt] = []
+            for record, reservation, price, hide in records:
+                if hide:
+                    items.append(BlindAttempt.model_validate({"status": record.status}))
+                    continue
                 view = _view(record)
                 if reservation is not None and price is not None:
                     cost_row = AttemptCost(
@@ -452,6 +494,7 @@ class SqlAlchemyUsageLedger:
             by_operation=operations,
             by_model=models,
             items=items,
+            blind_costs=summary,
             total=totals.attempts,
             next_offset=following if following < totals.attempts else None,
         )

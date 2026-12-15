@@ -15,6 +15,7 @@ from aiwebnovel.writing_studio.application.models import (
     WritingInputInvalid,
     WritingRule,
 )
+from aiwebnovel.writing_studio.application.rule_selection import method_text, render_method
 from aiwebnovel.writing_studio.application.service import validate_rules
 
 Arm = Literal["without", "with"]
@@ -113,6 +114,11 @@ class Trial:
     with_rule: Candidate = Candidate("with")
     a_score: Score | None = None
     b_score: Score | None = None
+    # The send buttons are request slots. The final reading order is independent.
+    send_a_is_with: bool | None = None
+    first_slot: Literal["A", "B"] | None = None
+    unblinded: bool = False
+    common_reservation: bool = False
 
 
 def validate_baseline(baseline: Baseline, *, manuscript_limit: int = 50_000) -> Baseline:
@@ -175,7 +181,12 @@ def messages(baseline: Baseline, arm: Arm) -> tuple[GenerationMessage, ...]:
     return (
         common
         if arm == "without"
-        else (*common, GenerationMessage("user", f"本次方法变量:{baseline.rule.instruction}"))
+        else (
+            *common,
+            GenerationMessage(
+                "user", f"本次方法变量:{method_text([render_method(baseline.rule)])}"
+            ),
+        )
     )
 
 
@@ -186,6 +197,7 @@ def claim(trial: Trial, arm: Arm) -> Trial:
     if (
         arm not in ("with", "without")
         or current.status != "ready"
+        or trial.unblinded
         or trial.without.status == "running"
         or trial.with_rule.status == "running"
         or trial.a_score is not None
@@ -223,6 +235,7 @@ def release_unsent(trial: Trial, arm: Arm) -> Trial:
 def score(trial: Trial, a: Score, b: Score) -> Trial:
     if (
         trial.a_score is not None
+        or trial.unblinded
         or trial.without.status != "completed"
         or trial.with_rule.status != "completed"
     ):
@@ -245,14 +258,37 @@ def score(trial: Trial, a: Score, b: Score) -> Trial:
     return replace(trial, a_score=a, b_score=b)
 
 
+def unblind(trial: Trial) -> Trial:
+    if (
+        trial.unblinded
+        or trial.a_score is not None
+        or trial.without.status == "running"
+        or trial.with_rule.status == "running"
+    ):
+        raise WritingConflict
+    return replace(trial, unblinded=True)
+
+
 def display(trial: Trial) -> dict[str, object]:
-    a, b = (trial.with_rule, trial.without) if trial.a_is_with else (trial.without, trial.with_rule)
+    complete = trial.without.status == trial.with_rule.status == "completed"
+    # Don't identify a candidate by showing its text before both requests finish.
+    # Old persisted trials preserve their existing assignment and hide partial replies.
+    waiting = not complete and not trial.unblinded and trial.send_a_is_with is not None
+    send_order = waiting and trial.first_slot is not None
+    a_with = trial.send_a_is_with if send_order else trial.a_is_with
+    a, b = (trial.with_rule, trial.without) if a_with else (trial.without, trial.with_rule)
     result: dict[str, object] = {
         "id": trial.id,
-        "a": {"status": a.status, "text": a.text, "error": a.error},
-        "b": {"status": b.status, "text": b.text, "error": b.error},
-        "complete": a.status == b.status == "completed",
+        "a": {"status": a.status, "text": None if waiting else a.text, "error": a.error},
+        "b": {"status": b.status, "text": None if waiting else b.text, "error": b.error},
+        "complete": complete,
+        "unblinded": trial.unblinded,
     }
+    if trial.unblinded:
+        result.update(a_uses_rule=trial.a_is_with)
+    if trial.unblinded or trial.a_score is not None:
+        result["send_a_uses_rule"] = trial.send_a_is_with
+        result["first_slot"] = trial.first_slot
     if trial.a_score is not None and trial.b_score is not None:
         result.update(a_uses_rule=trial.a_is_with, a_score=trial.a_score, b_score=trial.b_score)
     return result

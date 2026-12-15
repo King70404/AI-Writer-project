@@ -2,6 +2,7 @@ import {
   OPERATION_LABELS,
   STATUS_LABELS,
   type UsageAttempt,
+  type BlindCost,
   type UsageClient,
 } from "./usage";
 
@@ -105,10 +106,28 @@ function row(item: UsageAttempt): string {
 }
 
 /** UTF-8 with BOM so spreadsheet apps read the Chinese headers. No text, keys or URLs. */
-export function usageCsv(items: readonly UsageAttempt[]): string {
+export function usageCsv(
+  items: readonly UsageAttempt[],
+  blind: readonly BlindCost[] = [],
+): string {
+  const protectedRows = blind.map((cost) => {
+    const fields: string[] = Array<string>(HEADER.length).fill("");
+    fields[3] = "写作方法对照试写（盲评合计）";
+    fields[8] =
+      String(cost.attempts) + " 次，其中 " + cost.pending + " 次金额待定";
+    fields[25] = cost.currency ?? "未知";
+    fields[26] = cost.settled ?? "未知";
+    fields[27] =
+      "已结算合计，含预留的组合上限 " +
+      (cost.upper ?? "未知") +
+      "。评分或退出后可查看明细";
+    return fields.map(cell).join(",");
+  });
   return (
     "\uFEFF" +
-    [HEADER.map(cell).join(","), ...items.map(row)].join("\r\n") +
+    [HEADER.map(cell).join(","), ...items.map(row), ...protectedRows].join(
+      "\r\n",
+    ) +
     "\r\n"
   );
 }
@@ -117,16 +136,20 @@ export async function collectUsage(
   client: UsageClient,
   projectId: string,
   chapterId?: string,
+  onBlindCosts?: (costs: readonly BlindCost[]) => void,
+  taskId?: string,
 ): Promise<readonly UsageAttempt[]> {
   const items: UsageAttempt[] = [];
   let offset: number | null = 0;
   while (offset !== null) {
     const page = await client.page(projectId, {
       chapterId,
+      ...(taskId ? { taskId } : {}),
       offset,
       limit: 100,
     });
     if (page.total > MAX_EXPORT_ROWS) throw new UsageExportTooLarge();
+    if (offset === 0) onBlindCosts?.(page.blind_costs ?? []);
     items.push(...page.items);
     offset = page.next_offset;
   }

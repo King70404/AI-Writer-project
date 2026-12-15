@@ -76,6 +76,24 @@ class UsageAttemptView(UsageModel):
     ] = "unpriced"
 
 
+class BlindAttempt(UsageModel):
+    """An anonymous count/status marker, never an addressable ledger entry."""
+
+    blind: Literal[True] = True
+    operation: Literal["method_trial"] = "method_trial"
+    status: AttemptStatus
+
+
+class BlindCost(UsageModel):
+    """Combined ledger projection over the full filter, independent of paging."""
+
+    attempts: int
+    currency: str | None
+    settled: str | None
+    upper: str | None
+    pending: int
+
+
 class UsageTotals(UsageModel):
     attempts: int = Field(ge=0)
     completed: int = Field(ge=0)
@@ -113,6 +131,7 @@ class UsagePage(UsageModel):
     totals: UsageTotals
     by_operation: list[OperationUsage]
     by_model: list[ModelUsage]
-    items: list[UsageAttemptView]
+    items: list[UsageAttemptView | BlindAttempt]
+    blind_costs: list[BlindCost] = Field(default_factory=list)
     total: int = Field(ge=0)
     next_offset: int | None

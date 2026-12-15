@@ -490,7 +490,7 @@ def test_migration_adds_ledger_operation_and_downgrade_keeps_records(tmp_path):
     ledger = objects("SELECT sql FROM sqlite_master WHERE name='model_usage_attempts'")[0][0]
     assert "'timeline_extraction'" in ledger and "'chapter_draft'" in ledger
     assert triggers() == before and before
-    assert objects("SELECT version_num FROM alembic_version") == [("0026_add_timeline_proposals",)]
+    assert objects("SELECT version_num FROM alembic_version") == [("0027_flexible_rewrites",)]
     down = _run_alembic(path, "downgrade", "0024_add_chapter_drafts")
     assert down.returncode == 0, down.stderr
     assert objects("SELECT name FROM sqlite_master WHERE name='timeline_proposals'") == []

@@ -9,6 +9,7 @@ import {
 } from "./ai-workflow";
 
 export interface WritingRule {
+  readonly method_id?: string;
   readonly name: string;
   readonly instruction: string;
   readonly applies_to: string;
@@ -75,6 +76,11 @@ export interface PlanScene {
   readonly character_ids: readonly string[];
   readonly beats: readonly PlanBeat[];
 }
+export interface SelectedMethod {
+  readonly rule_version_id: string;
+  readonly method_id: string;
+  readonly required: boolean;
+}
 export interface ChapterPlanInput {
   readonly memory_focuses: readonly string[];
   readonly target_characters: number;
@@ -84,6 +90,7 @@ export interface ChapterPlanInput {
   readonly scenes: readonly PlanScene[];
   readonly include_story_bible: boolean;
   readonly writing_rule_revision_ids: readonly string[];
+  readonly writing_method_selections?: readonly SelectedMethod[];
 }
 export interface ChapterPlan extends ChapterPlanInput {
   readonly chapter_id: string;
@@ -124,6 +131,7 @@ function rule(value: unknown): WritingRule {
   if (
     !object(value) ||
     !text(value.name) ||
+    (value.method_id != null && !id(value.method_id)) ||
     !text(value.instruction) ||
     !text(value.applies_to) ||
     (value.scene_tags !== undefined &&
@@ -135,6 +143,7 @@ function rule(value: unknown): WritingRule {
     invalid();
   return {
     name: value.name,
+    ...(value.method_id == null ? {} : { method_id: value.method_id }),
     instruction: value.instruction,
     applies_to: value.applies_to,
     ...(value.scene_tags === undefined ? {} : { scene_tags: value.scene_tags }),
@@ -302,9 +311,35 @@ export function parseChapterPlan(
     !text(value.conflict) ||
     !text(value.continuity_notes) ||
     typeof value.include_story_bible !== "boolean" ||
-    !strings(value.writing_rule_revision_ids)
+    !strings(value.writing_rule_revision_ids) ||
+    value.writing_rule_revision_ids.length > 8 ||
+    new Set(value.writing_rule_revision_ids).size !==
+      value.writing_rule_revision_ids.length
   )
     invalid();
+  const revisionIds = value.writing_rule_revision_ids;
+  const seen = new Set<string>();
+  const choices =
+    value.writing_method_selections === undefined
+      ? undefined
+      : array(value.writing_method_selections, (item): SelectedMethod => {
+          if (
+            !object(item) ||
+            !id(item.rule_version_id) ||
+            !revisionIds.includes(item.rule_version_id) ||
+            !id(item.method_id) ||
+            typeof item.required !== "boolean"
+          )
+            invalid();
+          const key = item.rule_version_id + "/" + item.method_id;
+          if (seen.has(key)) invalid();
+          seen.add(key);
+          return {
+            rule_version_id: item.rule_version_id,
+            method_id: item.method_id,
+            required: item.required,
+          };
+        });
   return {
     chapter_id: chapterId,
     project_id: projectId,
@@ -317,7 +352,8 @@ export function parseChapterPlan(
     conflict: value.conflict,
     continuity_notes: value.continuity_notes,
     include_story_bible: value.include_story_bible,
-    writing_rule_revision_ids: value.writing_rule_revision_ids,
+    writing_rule_revision_ids: revisionIds,
+    ...(choices === undefined ? {} : { writing_method_selections: choices }),
     scenes: array(value.scenes, (scene): PlanScene => {
       if (
         !object(scene) ||

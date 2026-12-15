@@ -32,6 +32,7 @@ WRITING_PREPARATION_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/estimate/{slot}"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/send"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/rate"),
+    ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/unblind"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-annotations"),
     ("GET", "/api/v1/projects/{project_id}/writing/method-annotations/{chapter_id}"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-templates"),
