@@ -29,6 +29,12 @@ def compose_story_control(
     service = StoryControlService(
         SqlAlchemyStoryControlRepository(sessions, projects), structure, characters, memory
     )
+    from aiwebnovel.story_control.knowledge import KnowledgeService
+    from aiwebnovel.story_control.knowledge_persistence import SqlAlchemyKnowledgeRepository
+
+    service.knowledge_service = KnowledgeService(
+        SqlAlchemyKnowledgeRepository(sessions, projects), service
+    )
     if provider is not None and model_reader is not None and budgets is not None:
         from aiwebnovel.story_control.proposal_persistence import SqlAlchemyPlanProposalStore
         from aiwebnovel.story_control.proposals import PlanProposalService
