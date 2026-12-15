@@ -130,6 +130,7 @@ def compose_ai_workflow(
         "semantic_index_entries",
         "semantic_index_settings",
         "timeline_proposals",
+        "story_knowledge_revisions",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -137,6 +138,11 @@ def compose_ai_workflow(
         item["name"] == "ck_ai_candidates_size" and "BETWEEN 1 AND 3000" in item["sqltext"]
         for item in inspector.get_check_constraints("ai_workflow_candidates")
     ):
+        raise AIWorkflowSchemaRequired
+    # Revision 0029 (P1-03) records the basis of scene completion.
+    if "basis" not in {
+        column["name"] for column in inspector.get_columns("writing_job_scene_marks")
+    }:
         raise AIWorkflowSchemaRequired
     from aiwebnovel.ai_writing.persistence.repository import SqlAlchemyWorkflowRepository
 
@@ -240,6 +246,7 @@ def compose_ai_workflow(
             read_model,
             generation_sources,
             lambda chapter_id: control.selection_policy(chapter_id),
+            planning.scene_goal,
         )
         from aiwebnovel.semantic_index.composition import compose_semantic_index
         from aiwebnovel.semantic_index.models import EmbeddingModel
@@ -301,7 +308,7 @@ def compose_ai_workflow(
         service = AIWorkflowService(
             SqlAlchemyWorkflowRepository(session_factory),
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources
+                structure, projects, story_bibles, characters, extra_sources, planning.scene_goal
             ),
             structure,
             generate,
@@ -319,7 +326,7 @@ def compose_ai_workflow(
         service.chapter_drafts = ChapterDraftService(
             drafts,
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources
+                structure, projects, story_bibles, characters, extra_sources, planning.scene_goal
             ),
             structure,
             generate,

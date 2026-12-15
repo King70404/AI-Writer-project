@@ -12,6 +12,7 @@ from aiwebnovel.ai_writing.application.services import (
     CONTINUE_PROMPT,
     DATA_BOUNDARY,
     REWRITE_PROMPT,
+    SCENE_GOAL_PROMPT,
 )
 from aiwebnovel.ai_writing.application.workflow_models import (
     MAX_EDIT_CHARACTERS,
@@ -86,8 +87,12 @@ class AIWorkflowService:
         max_output_characters: int = 1500,
         rewrite_mode: RewriteMode | None = None,
         protected_text: str = "",
+        scene_id: str | None = None,
+        scene_version: str | None = None,
     ) -> WorkflowRun:
         chapter_id = str(ChapterId.parse(chapter_id))
+        if (scene_id is None) != (scene_version is None):
+            raise InvalidAIInput
         instruction = validate_text(instruction, limit=4000, allow_empty=True)
         selected_text = validate_text(selected_text, limit=50_000, allow_empty=True)
         protected_text = validate_text(protected_text, limit=3000, allow_empty=True)
@@ -113,7 +118,7 @@ class AIWorkflowService:
         ):
             raise InvalidAIInput
         before = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
-        context = self._context_builder.build(chapter_id)
+        context = self._context_builder.build(chapter_id, scene_id, scene_version)
         after = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         if before.current_revision_id != after.current_revision_id:
             raise AIContextChanged
@@ -163,6 +168,7 @@ class AIWorkflowService:
                 candidates=(),
                 last_error=None,
                 model_snapshot=self._model_reader(profile_id) if self._model_reader else None,
+                scene_target=context.scene_target,
             )
         )
 
@@ -183,6 +189,8 @@ class AIWorkflowService:
             )
             if run.operation == "continue":
                 prompt += "本次只推进已采用正文之后的下一小段，不要把全部场景与节拍压缩在一段内。"
+        if run.scene_target is not None:
+            prompt += SCENE_GOAL_PROMPT
         if "writing_rules" in run.context.manifest.included_sources:
             prompt += (
                 "运用作者确认的写作规则中可迁移的方法，结合本小说人物与情节原创表达。"

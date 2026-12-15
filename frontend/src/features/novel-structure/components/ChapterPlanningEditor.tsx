@@ -12,6 +12,8 @@ import {
   type RuleRevision,
   type WritingPreparationClient,
 } from "../api/writing-preparation";
+import { normalizeSceneGoal, sceneGoalsProblem } from "../api/scene-goal-form";
+import { SceneGoalFields } from "./SceneGoalFields";
 
 export type AddRuleResult = "added" | "already_selected" | "limit" | "busy";
 
@@ -192,6 +194,11 @@ export function ChapterPlanningEditor({
       );
       return;
     }
+    const goalProblem = sceneGoalsProblem(draft.scenes);
+    if (goalProblem) {
+      setError(goalProblem);
+      return;
+    }
     saving.current = true;
     setBusy(true);
     onBusy?.(true);
@@ -206,7 +213,7 @@ export function ChapterPlanningEditor({
           chapter_goal: draft.chapter_goal,
           conflict: draft.conflict,
           continuity_notes: draft.continuity_notes,
-          scenes: draft.scenes,
+          scenes: draft.scenes.map(normalizeSceneGoal),
           include_story_bible: draft.include_story_bible,
           writing_rule_revision_ids: revisions,
           ...(choices.length ? { writing_method_selections: choices } : {}),
@@ -504,6 +511,12 @@ export function ChapterPlanningEditor({
                 位人物；读取人物列表后可调整。
               </p>
             ) : null}
+            <SceneGoalFields
+              index={index}
+              scene={item}
+              characters={characters}
+              onChange={(goal) => scene(index, { goal })}
+            />
             {item.beats.map((beat, beatIndex) => (
               <div key={beat.id}>
                 <label>

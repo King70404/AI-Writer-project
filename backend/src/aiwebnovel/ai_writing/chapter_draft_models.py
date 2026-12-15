@@ -26,6 +26,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 
 MAX_SEGMENTS = 10
@@ -204,6 +205,8 @@ class ChapterDraft(Strict):
     receipts: list[DraftReceipt] = []
     last_error: str | None = None
     writing_job_id: str | None = None
+    # P1-03: the scene goal frozen at preparation; None for drafts without one.
+    scene_target: SceneTargetRecord | None = None
     created_at: str
     updated_at: str
 
@@ -241,6 +244,7 @@ class ChapterDraftView(Strict):
     receipts: list[DraftReceipt]
     last_error: str | None
     writing_job_id: str | None
+    scene_target: SceneTargetRecord | None = None
     created_at: str
     updated_at: str
     # The exact messages the next segment request would transmit, for the author's preview.
@@ -258,6 +262,7 @@ class ChapterDraftSummary(Strict):
     edited: int
     generated_characters: int
     writing_job_id: str | None
+    scene_target: SceneTargetRecord | None = None
     created_at: str
 
 
@@ -275,6 +280,11 @@ class PrepareChapterDraft(Strict):
     )
     # Optional D3 writing job whose current step is this chapter; its quota is then shared.
     writing_job_id: str | None = Field(default=None, min_length=36, max_length=36)
+    # P1-03: optional "本步目标" scene and the version the author reviewed.
+    scene_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class SendChapterDraft(Strict):

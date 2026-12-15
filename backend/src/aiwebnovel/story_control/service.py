@@ -72,11 +72,13 @@ from aiwebnovel.story_control.models import (
     TimelineWarning,
     VolumeOption,
 )
+from aiwebnovel.story_control.story_time import StoryOrder
 from aiwebnovel.story_memory.models import Fact, RecallSelectionPolicy
 from aiwebnovel.story_memory.service import StoryMemoryService
 
 if TYPE_CHECKING:
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
+    from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
@@ -129,20 +131,6 @@ def _has_text(text: str) -> bool:
     return any(not character.isspace() for character in text)
 
 
-def _reachable(edges: dict[str, set[str]], start: str, target: str) -> bool:
-    seen = {start}
-    queue = deque([start])
-    while queue:
-        node = queue.popleft()
-        for following in edges.get(node, ()):
-            if following == target:
-                return True
-            if following not in seen:
-                seen.add(following)
-                queue.append(following)
-    return False
-
-
 def _has_cycle(edges: dict[str, set[str]]) -> bool:
     nodes = set(edges) | {node for targets in edges.values() for node in targets}
     incoming = dict.fromkeys(nodes, 0)
@@ -188,6 +176,8 @@ class StoryControlService:
         self.proposal_service: PlanProposalService | None = None
         self.foreshadow_service: ForeshadowExtractionService | None = None
         self.timeline_service: TimelineExtractionService | None = None
+        # P1-01 knowledge records; composed with the story control repository.
+        self.knowledge_service: KnowledgeService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -590,12 +580,24 @@ class StoryControlService:
         self, layout: Layout, events: list[Event], _previous: Event | None, event: Event
     ) -> None:
         self._require_chapter(layout, event.chapter_id)
-        self._require_characters(layout.project_id, event.character_ids)
-        known = {item.id for item in events}
-        related = (*event.after_event_ids, *event.before_event_ids)
-        if event.id in related or any(item not in known for item in related):
+        self._require_characters(
+            layout.project_id,
+            (
+                *event.character_ids,
+                *(() if event.viewpoint_character_id is None else (event.viewpoint_character_id,)),
+            ),
+        )
+        by_id = {item.id: item for item in events}
+        related = (*event.after_event_ids, *event.before_event_ids, *event.simultaneous_event_ids)
+        if event.id in related or any(item not in by_id for item in related):
             raise StoryControlInvalid
-        if _has_cycle(_event_edges([*(item for item in events if item.id != event.id), event])):
+        # Two different alternative branches never share a story-time relation.
+        if event.branch_id is not None and any(
+            by_id[item].branch_id not in (None, event.branch_id) for item in related
+        ):
+            raise StoryControlInvalid
+        others = [*(item for item in events if item.id != event.id), event]
+        if _has_cycle(_event_edges(others)) or StoryOrder(others).has_cycle():
             raise StoryControlCycle
 
     def save_event(self, project_id: str, event_id: str | None, data: SaveEvent) -> Event:
@@ -644,8 +646,8 @@ class StoryControlService:
             state.end_event_id is not None and state.end_event_id not in known
         ):
             raise StoryControlInvalid
-        if state.end_event_id is not None and _reachable(
-            _event_edges(events), state.end_event_id, state.start_event_id
+        if state.end_event_id is not None and StoryOrder(events).at_or_before(
+            state.end_event_id, state.start_event_id
         ):
             raise StoryControlInvalid
         facts, _ = self._memory.project_facts(layout.project_id)
@@ -682,56 +684,52 @@ class StoryControlService:
     @staticmethod
     def _event_views(layout: Layout, events: list[Event]) -> list[EventView]:
         active = [item for item in events if not item.archived]
-        ids = {item.id for item in active}
-        edges = {
-            node: {target for target in targets if target in ids}
-            for node, targets in _event_edges(active).items()
-            if node in ids
-        }
-
+        by_id = {item.id: item for item in active}
+        order = StoryOrder(active)
         created = {item.id: index for index, item in enumerate(events)}
 
-        def narrative(event: Event) -> tuple[int, int, int]:
+        def narrative(event_id: str) -> tuple[int, ...]:
+            event = by_id[event_id]
             chapter = layout.chapter(event.chapter_id)
             index = len(layout.chapters) if chapter is None else layout.index(chapter.chapter_id)
-            return (0 if chapter is not None else 1, index, created[event.id])
-
-        incoming = {item.id: 0 for item in active}
-        for targets in edges.values():
-            for target in targets:
-                incoming[target] += 1
-        by_id = {item.id: item for item in active}
-        ready = sorted((by_id[i] for i, count in incoming.items() if count == 0), key=narrative)
-        ordered: list[Event] = []
-        while ready:
-            event = ready.pop(0)
-            ordered.append(event)
-            for target in edges.get(event.id, ()):
-                incoming[target] -= 1
-                if incoming[target] == 0:
-                    ready.append(by_id[target])
-            ready.sort(key=narrative)
-        views = []
-        for index, event in enumerate(ordered):
-            chapter = layout.chapter(event.chapter_id)
-            views.append(
-                EventView(
-                    event=event,
-                    story_order=index + 1,
-                    narrative_position=None
-                    if chapter is None
-                    else [layout.volume_position(chapter.volume_id), chapter.position],
-                    chapter_title=None if chapter is None else chapter.title,
-                )
+            return (
+                0 if chapter is not None else 1,
+                index,
+                event.scene_step if event.scene_step is not None else 0,
+                created[event.id],
             )
+
+        related = {node for node, targets in order.edges.items() if targets} | {
+            target for targets in order.edges.values() for target in targets
+        }
+        views = []
+        position = 0
+        for group in order.topological_groups(narrative):
+            for event_id in group:
+                position += 1
+                event = by_id[event_id]
+                chapter = layout.chapter(event.chapter_id)
+                group_id = order.group(event_id)
+                views.append(
+                    EventView(
+                        event=event,
+                        story_order=position,
+                        narrative_position=None
+                        if chapter is None
+                        else [layout.volume_position(chapter.volume_id), chapter.position],
+                        chapter_title=None if chapter is None else chapter.title,
+                        simultaneous_with=[item for item in group if item != event_id],
+                        order_known=len(group) > 1 or group_id in related,
+                    )
+                )
         return views
 
     @staticmethod
     def _warnings(events: list[Event], states: list[State]) -> list[TimelineWarning]:
-        edges = _event_edges(events)
+        order = StoryOrder(events)
 
         def before(first: str, second: str) -> bool:
-            return first == second or _reachable(edges, first, second)
+            return first == second or order.at_or_before(first, second)
 
         def disjoint(a: State, b: State) -> bool:
             return (a.end_event_id is not None and before(a.end_event_id, b.start_event_id)) or (

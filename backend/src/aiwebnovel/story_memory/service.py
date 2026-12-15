@@ -9,9 +9,14 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from aiwebnovel.ai_writing.application.models import ContextSource, GenerationMessage
+from aiwebnovel.ai_writing.application.models import (
+    ContextSource,
+    GenerationMessage,
+    SceneTarget,
+)
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
 from aiwebnovel.ai_writing.errors import AIProviderUnavailable
+from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.application.models import ChapterContentSnapshot, ChapterSnapshot
 from aiwebnovel.novel_structure.application.queries import (
@@ -60,7 +65,13 @@ fact_ids 只能引用提供的事实 id;不得把未来剧情或模型推测当�
 引文最多2000字。引文必须逐字来自当前正文。保持简洁，不输出代码围栏。"""
 
 
+REVIEW_SCENE_PROMPT = """
+另给出 scene_goal 时，它是作者为本场设定的评审依据(计划，不是已发生事实):
+另查视角是否偏离视角人物、行动目的是否推进、是否越过结束条件，以及正文是否揭示或暗示禁露事项;
+发现问题同样写入 findings 并引用原句。标为未记录的字段不作为依据。"""
+
 SemanticRanker = Callable[[ChapterContentSnapshot, tuple[Fact, ...]], SemanticRanking]
+SceneGoalReader = Callable[[str, str, str | None], tuple[ContextSource, SceneTarget]]
 _BIGRAM = r"(?=([\w\u4e00-\u9fff]{2}))"
 
 
@@ -87,6 +98,7 @@ class StoryMemoryService:
         generation_sources: Callable[[str], tuple[ContextSource, ...]] | None = None,
         policy_reader: Callable[[str], RecallSelectionPolicy | None] | None = None,
         semantic_ranker: SemanticRanker | None = None,
+        scene_goal_reader: SceneGoalReader | None = None,
     ) -> None:
         self._repository = repository
         self._structure = structure
@@ -95,6 +107,7 @@ class StoryMemoryService:
         self._generation_sources = generation_sources
         self._policy_reader = policy_reader
         self.semantic_ranker = semantic_ranker
+        self._scene_goal_reader = scene_goal_reader
         # C-4: the composed semantic index service (Search), attached at composition.
         self.semantic_index: object | None = None
 
@@ -363,6 +376,24 @@ class StoryMemoryService:
             for item in review.facts
         )
 
+    def _scene_goal(self, chapter_id: str, scene_id: str, scene_version: str | None) -> SceneTarget:
+        if self._scene_goal_reader is None:
+            raise MemoryConflict
+        try:
+            return self._scene_goal_reader(chapter_id, scene_id, scene_version)[1]
+        except DomainError:
+            raise MemoryConflict from None
+
+    def _scene_goal_stale(self, review: Review) -> bool:
+        target = review.scene_target
+        if target is None:
+            return False
+        try:
+            self._scene_goal(review.chapter_id, target.scene_id, target.scene_version)
+        except MemoryConflict:
+            return True
+        return False
+
     def workspace(self, chapter_id: str) -> Workspace:
         chapter, items = self._list(chapter_id)
         policy = self._read_policy(chapter_id)
@@ -378,7 +409,12 @@ class StoryMemoryService:
         order = {item.chapter_id: index for index, item in enumerate(chapters)}
         by_id = {item.id: item for item in facts}
         all_reviews = [
-            item.model_copy(update={"stale": self._review_stale(item, revisions, by_id, order)})
+            item.model_copy(
+                update={
+                    "stale": self._review_stale(item, revisions, by_id, order)
+                    or (item.chapter_id == chapter_id and self._scene_goal_stale(item))
+                }
+            )
             for item in items
             if isinstance(item, Review)
         ]
@@ -473,10 +509,22 @@ class StoryMemoryService:
             ),
         )
 
-    def prepare(self, chapter_id: str, revision: str, profile_id: str) -> Review:
+    def prepare(
+        self,
+        chapter_id: str,
+        revision: str,
+        profile_id: str,
+        scene_id: str | None = None,
+        scene_version: str | None = None,
+    ) -> Review:
         chapter, items = self._list(chapter_id)
         if not chapter.content.strip() or chapter.current_revision_id != revision:
             raise MemoryConflict
+        if (scene_id is None) != (scene_version is None):
+            raise MemoryInvalid
+        scene_target = SceneTargetRecord.of(
+            None if scene_id is None else self._scene_goal(chapter_id, scene_id, scene_version)
+        )
         if sum(isinstance(item, Review) and item.chapter_id == chapter_id for item in items) >= 100:
             raise MemoryInvalid
         # The review follows the same per-chapter recall policy as generation: excluded
@@ -504,10 +552,13 @@ class StoryMemoryService:
             result=None,
             last_error=None,
             updated_at=_now(),
+            scene_target=scene_target,
         )
 
         def validate() -> None:
             self._require_source(chapter_id, chapter.project_id, revision)
+            if scene_target is not None:
+                self._scene_goal(chapter_id, scene_target.scene_id, scene_target.scene_version)
             current = self._read_policy(chapter_id)
             if (0 if current is None else current.version) != (
                 0 if policy is None else policy.version
@@ -560,18 +611,19 @@ class StoryMemoryService:
 
     @staticmethod
     def messages(review: Review) -> tuple[GenerationMessage, ...]:
+        data: dict[str, object] = {
+            "content": review.content,
+            "confirmed_facts": [item.model_dump() for item in review.facts],
+        }
+        # Reviews prepared without a scene goal keep their exact original request.
+        if review.scene_target is not None:
+            data["scene_goal"] = review.scene_target.target().prompt_text()
         return (
-            GenerationMessage("system", REVIEW_PROMPT),
             GenerationMessage(
-                "user",
-                json.dumps(
-                    {
-                        "content": review.content,
-                        "confirmed_facts": [item.model_dump() for item in review.facts],
-                    },
-                    ensure_ascii=False,
-                ),
+                "system",
+                REVIEW_PROMPT + (REVIEW_SCENE_PROMPT if review.scene_target is not None else ""),
             ),
+            GenerationMessage("user", json.dumps(data, ensure_ascii=False)),
         )
 
     def review_for_estimate(self, chapter_id: str, review_id: str) -> Review:

@@ -61,3 +61,7 @@ class AIRequiredMethodsOverflow(DomainError):
 
 class AIWorkflowSchemaRequired(DomainError):
     message = "AI collaboration requires an explicit database upgrade after backup."
+
+
+class AISceneGoalChanged(DomainError):
+    message = "The selected scene goal changed or is unavailable. Reload it and prepare again."

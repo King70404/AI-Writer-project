@@ -40,12 +40,13 @@ def _job(w):
     return response.json()
 
 
-def _mark(w, job, version, revision, action, scene=None, step=0):
+def _mark(w, job, version, revision, action, scene=None, step=0, **extra):
     body = {
         "expected_version": version,
         "step_index": step,
         "plan_revision_id": revision,
         "action": action,
+        **extra,
     }
     if scene is not None:
         body["scene_id"] = scene
@@ -111,9 +112,16 @@ def test_scene_marks_follow_author_adoption_and_version_checks(workflow):
     after_adopt = w.client.get(f"/api/v1/writing-jobs/{job['job_id']}").json()
     assert after_adopt["scene_progress"][0]["done_count"] == 0
     assert after_adopt["scene_progress"][0]["has_adopted"] is True
-    done = _mark(w, job, 4, revision, "done", "quay")
+    # P1-03: an adoption from a request without this scene's goal is not this scene's
+    # evidence, so it can no longer back "done" by itself.
+    unbacked = _mark(w, job, 4, revision, "done", "quay")
+    assert unbacked.status_code == 409
+    assert unbacked.json()["error"]["code"] == "WRITING_JOB_SCENE_EVIDENCE_REQUIRED"
+    done = _mark(w, job, 4, revision, "done", "quay", basis="manual")
     assert done.status_code == 200, done.text
     progress = done.json()["scene_progress"][0]
+    assert progress["scenes"][0]["done_basis"] == "manual"
+    assert progress["scenes"][0]["done_evidence"] is None
     assert progress["done_count"] == 1 and progress["skipped_count"] == 1
     assert progress["target_scene_id"] is None and progress["next_scene_id"] is None
     reopened = _mark(w, job, 5, revision, "pending", "deck")
