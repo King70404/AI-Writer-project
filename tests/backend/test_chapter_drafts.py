@@ -664,7 +664,7 @@ def test_rewrite_small_remaining_budget_is_not_a_continuation(workflow, monkeypa
 def test_draft_only_fact_dependency_blocks_send_and_adoption(workflow, monkeypatch):
     from copy import copy
 
-    from test_story_memory import confirm, fact, next_chapter, workspace
+    from tests.backend.test_story_memory import confirm, fact, next_chapter, workspace
 
     w = workflow
     confirmed = confirm(w, fact(w))

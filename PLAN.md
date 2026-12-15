@@ -49,7 +49,7 @@ E/F08 [PR #49](https://github.com/King70404/AI-Writer-project/pull/49)：规则�
 
 ## 下一步
 
-实施分支为 `codex/p0-writing-reliability`。已按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
+规划分支为 `codex/longform-creation-plan`，实施分支 `codex/p0-writing-reliability` 包含全部规划、实现与验收记录。首次 Windows Default 的测试导入错误已修复，见[验证记录](docs/product/P0_WRITING_RELIABILITY.md)。已按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
 
 既有待验项仍包括获准的旧库副本、启动器双击、Edge/Chrome 系统缩放与微软雅黑、真实模型费用和效果。整章用量与升级状态刷新已接入 P0-06。此前 A/B/E 合并和补验见[收尾记录](docs/AB_E_MERGE_COMPLETION_20261118.md)。
 

@@ -4,7 +4,9 @@
 
 ## 验收结果
 
-[代码提交 ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04](https://github.com/King70404/AI-Writer-project/commit/ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04) 对应已验收 Git tree `7ff4febfe77dba26de6aabbdbcd48bde2f63c54b`。Windows 本地 `scripts/quality_gate.ps1 -IncludeE2E` 最终退出码 0。验收记录单独提交。未合并主线。
+[代码提交 ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04](https://github.com/King70404/AI-Writer-project/commit/ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04) 对应已验收 Git tree `7ff4febfe77dba26de6aabbdbcd48bde2f63c54b`。Windows 本地 `scripts/quality_gate.ps1 -IncludeE2E` 最终退出码 0。验收记录单独提交。
+
+[首次 Windows Default](https://github.com/King70404/AI-Writer-project/actions/runs/49556830867) 在提交 `03d2756` 上有一项测试导入失败，3462 项通过。本地验证额外的 PYTHONPATH 掩盖了短模块名问题。合并前将跨章回归测试改为从 tests.backend.test_story_memory 导入，移除额外搜索路径后单项复测通过。产品代码未变。最终云端结论以合并请求对应提交的检查为准。
 
 | 检查 | 结果 |
 | --- | --- |
