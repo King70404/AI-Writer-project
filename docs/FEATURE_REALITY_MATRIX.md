@@ -173,7 +173,7 @@ M7/V1 已验收：本地 Windows 单用户运行、SQLite 持久化、小说/设
 
 ## P1-01 故事时间与信息来源（分支，未合并）
 
-分支 `codex/p1-01-story-time`（基线 `51fca84`，迁移 `0028_add_story_knowledge`，`down_revision` 为 `0027_flexible_rewrites`，集成时可能改接；未合并、未跑 Windows 门禁与 E2E）。详见 [P1 实施记录](product/P1_CHARACTER_MEMORY.md#p1-01)。
+分支 `codex/p1-01-story-time`（基线 `51fca84`，迁移 `0028_add_story_knowledge`，`down_revision` 为 `0027_flexible_rewrites`；集成分支 `codex/p1-integ-a` 中 P1-03 的 `0029_add_scene_goal_progress_basis` 已改接在其后；未合并、未跑 Windows 门禁与 E2E）。详见 [P1 实施记录](product/P1_CHARACTER_MEMORY.md#p1-01)。
 
 - 已实现：事件可记“同时发生”、叙述所在章内的场景与场景内行动步骤、视角人物和最小分支标记（写入原事件 JSON，无表结构变化；旧事件读回为未知）。故事先后是偏序，叙述顺序从不参与推断；时间线标出同时与“故事先后未知”。新表 `story_knowledge_revisions`（追加式，2 个禁改/禁删触发器）保存命题（作者定的客观真相、关联事实、互相矛盾的命题）与立场（人物/读者/作者计划；已获知、说出、相信、怀疑、不信、识破、计划；获知途径、来源人物、起止事件或读者章节、分支、逐字核对的证据、带原因的撤销）。只读查询 `GET /projects/{id}/story-knowledge/at` 按故事时间截断人物认知、按叙述顺序截断读者认知，时序未知返回“未知”，并给出与真相的关系和同时持有的矛盾命题。结构页时间线下有默认折叠的“信息与认知”区。
 - 接口：新增 8 个（总数 169 → 177，故事规划 39 → 47），更新需 `If-Match`（缺失 428、格式错 400、版本不符 412），写入需 CSRF；均不调用模型。表 49 → 50，触发器 44 → 46。

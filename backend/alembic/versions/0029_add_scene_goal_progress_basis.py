@@ -21,9 +21,7 @@ def upgrade() -> None:
     op.add_column(
         "writing_job_scene_marks", sa.Column("evidence_kind", sa.String(10), nullable=True)
     )
-    op.add_column(
-        "writing_job_scene_marks", sa.Column("evidence_id", sa.String(36), nullable=True)
-    )
+    op.add_column("writing_job_scene_marks", sa.Column("evidence_id", sa.String(36), nullable=True))
     op.add_column(
         "writing_job_scene_marks", sa.Column("scene_version", sa.String(64), nullable=True)
     )
