@@ -138,6 +138,17 @@ STORY_CONTROL_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/timeline-proposals/{proposal_id}/estimate"),
     ("POST", "/api/v1/projects/{project_id}/timeline-proposals/{proposal_id}/send"),
     ("POST", "/api/v1/projects/{project_id}/timeline-proposals/{proposal_id}/adopt"),
+    ("GET", "/api/v1/projects/{project_id}/story-knowledge"),
+    ("GET", "/api/v1/projects/{project_id}/story-knowledge/at"),
+    ("POST", "/api/v1/projects/{project_id}/story-knowledge/propositions"),
+    ("PUT", "/api/v1/projects/{project_id}/story-knowledge/propositions/{proposition_id}"),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/story-knowledge/propositions/{proposition_id}/revisions",
+    ),
+    ("POST", "/api/v1/projects/{project_id}/story-knowledge/stances"),
+    ("PUT", "/api/v1/projects/{project_id}/story-knowledge/stances/{stance_id}"),
+    ("GET", "/api/v1/projects/{project_id}/story-knowledge/stances/{stance_id}/revisions"),
 }
 
 IMPORT_OPERATIONS = {

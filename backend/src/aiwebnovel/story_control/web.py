@@ -4,8 +4,10 @@ from collections.abc import Callable
 from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import ValidationError
 
 from aiwebnovel.ai_writing.web import map_error, require_json
+from aiwebnovel.api.etags import InvalidIfMatch, format_strong_etag, parse_strong_if_match
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
 from aiwebnovel.project.errors import ProjectNotFound
@@ -28,6 +30,21 @@ from aiwebnovel.story_control.foreshadow_models import (
     RangePreview,
     SendExtraction,
     UndoForeshadowAdoption,
+)
+from aiwebnovel.story_control.knowledge import KnowledgeService
+from aiwebnovel.story_control.knowledge_models import (
+    HolderKind,
+    KnowledgeAtQuery,
+    KnowledgeBoard,
+    KnowledgeHistory,
+    KnowledgeInvalid,
+    KnowledgeNotFound,
+    KnowledgeSnapshot,
+    KnowledgeVersionConflict,
+    Proposition,
+    SaveProposition,
+    SaveStance,
+    Stance,
 )
 from aiwebnovel.story_control.models import (
     ArcPlan,
@@ -120,6 +137,9 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     TimelineNotFound: (404, "TIMELINE_EXTRACTION_NOT_FOUND"),
     TimelineConsentRequired: (403, "TIMELINE_EXTRACTION_CONSENT_REQUIRED"),
     TimelineOutputInvalid: (422, "TIMELINE_EXTRACTION_OUTPUT_INVALID"),
+    KnowledgeInvalid: (422, "STORY_KNOWLEDGE_INVALID"),
+    KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
+    KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
 }
 
 
@@ -262,6 +282,61 @@ def get_fact_query(request: Request) -> dict[str, object]:
         "offset": _integer(request, "offset", 0, _MAX_OFFSET, 0),
         "limit": _integer(request, "limit", 50, 100, 1),
     }
+
+
+def get_knowledge_service(request: Request) -> KnowledgeService:
+    knowledge = get_story_control_service(request).knowledge_service
+    if not isinstance(knowledge, KnowledgeService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return knowledge
+
+
+def get_if_match_version(request: Request) -> int:
+    """Require exactly one canonical strong ETag, as every other versioned resource does."""
+    values = request.headers.getlist("If-Match")
+    if not values:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if len(values) != 1:
+        raise AppError(code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400)
+    try:
+        return int(parse_strong_if_match(values[0]))
+    except InvalidIfMatch:
+        raise AppError(
+            code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400
+        ) from None
+
+
+_HOLDERS = frozenset(get_args(HolderKind))
+
+
+def get_knowledge_query(request: Request) -> KnowledgeAtQuery:
+    _only(
+        request,
+        frozenset({"holder", "character_id", "at_event_id", "at_chapter_id", "branch_id"}),
+    )
+    holder = _single(request, "holder")
+    if holder not in _HOLDERS:
+        raise _invalid_query()
+    try:
+        return KnowledgeAtQuery.model_validate(
+            {
+                "holder": holder,
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "at_chapter_id": _single(request, "at_chapter_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
 
 
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
@@ -751,5 +826,123 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         _json: Json,
     ) -> RecallPreview:
         return _invoke(response, lambda: service.recall_preview(chapter_id, payload))
+
+    knowledge = project + "/story-knowledge"
+
+    @router.get(knowledge, response_model=KnowledgeBoard)
+    def knowledge_board(project_id: str, response: Response, request: Request) -> KnowledgeBoard:
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.board(project_id), project=True)
+
+    @router.get(knowledge + "/at", response_model=KnowledgeSnapshot)
+    def knowledge_at(
+        project_id: str,
+        response: Response,
+        request: Request,
+        query: Annotated[KnowledgeAtQuery, Depends(get_knowledge_query)],
+    ) -> KnowledgeSnapshot:
+        # Read-only: cut by story time for characters, by narration for the reader.
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.knowledge_at(project_id, query), project=True)
+
+    def _tagged[T: (Proposition, Stance)](response: Response, item: T) -> T:
+        response.headers["ETag"] = format_strong_etag(item.version)
+        return item
+
+    @router.post(knowledge + "/propositions", response_model=Proposition, status_code=201)
+    def create_proposition(
+        project_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, None, payload, 0),
+                project=True,
+            ),
+        )
+
+    @router.put(knowledge + "/propositions/{proposition_id}", response_model=Proposition)
+    def update_proposition(
+        project_id: str,
+        proposition_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, proposition_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.post(knowledge + "/stances", response_model=Stance, status_code=201)
+    def create_stance(
+        project_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response, lambda: service.save_stance(project_id, None, payload, 0), project=True
+            ),
+        )
+
+    @router.put(knowledge + "/stances/{stance_id}", response_model=Stance)
+    def update_stance(
+        project_id: str,
+        stance_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_stance(project_id, stance_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.get(
+        knowledge + "/propositions/{proposition_id}/revisions", response_model=KnowledgeHistory
+    )
+    def proposition_history(
+        project_id: str, proposition_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response,
+            lambda: service.history(project_id, "proposition", proposition_id),
+            project=True,
+        )
+
+    @router.get(knowledge + "/stances/{stance_id}/revisions", response_model=KnowledgeHistory)
+    def stance_history(
+        project_id: str, stance_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response, lambda: service.history(project_id, "stance", stance_id), project=True
+        )
 
     return router

@@ -16,6 +16,7 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,60}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Note = Annotated[str, StringConstraints(max_length=2000)]
 Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+SceneKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 MAX_GOALS = 500
 MAX_THREADS = 1000
@@ -181,18 +182,34 @@ class EventDocument(ControlModel):
     after_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
     before_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
     archived: bool = False
+    # P1-01. Every field below is optional; events saved before P1-01 have none of them and
+    # read back as "unknown" (no simultaneity, no scene step, no viewpoint, main line).
+    simultaneous_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
+    # The scene inside the narrating chapter (a chapter-plan scene id or the author's label)
+    # and the action step inside that scene; equal steps in one scene are simultaneous.
+    scene_key: SceneKey | None = None
+    scene_step: int | None = Field(default=None, ge=1, le=10_000)
+    viewpoint_character_id: Identifier | None = None
+    # Minimal branch marker: None is the shared main line; a label is an alternative line
+    # that sees the main line plus itself and never another branch.
+    branch_id: Identifier | None = None
 
     def _texts(self) -> list[str]:
-        return [self.title, self.description, self.story_time]
+        return [self.title, self.description, self.story_time, self.scene_key or ""]
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
-        if not (
-            _unique(self.character_ids)
-            and _unique(self.after_event_ids)
-            and _unique(self.before_event_ids)
-        ) or set(self.after_event_ids) & set(self.before_event_ids):
+        relations = (self.after_event_ids, self.before_event_ids, self.simultaneous_event_ids)
+        if not (_unique(self.character_ids) and all(_unique(item) for item in relations)) or (
+            set(self.after_event_ids) & set(self.before_event_ids)
+            or set(self.simultaneous_event_ids)
+            & (set(self.after_event_ids) | set(self.before_event_ids))
+        ):
             raise ValueError("Relations must not repeat or contradict each other.")
+        if self.scene_key is not None and self.chapter_id is None:
+            raise ValueError("A scene belongs to the chapter that narrates the event.")
+        if self.scene_step is not None and self.scene_key is None:
+            raise ValueError("An action step is counted inside one scene.")
         return self
 
 
@@ -346,6 +363,10 @@ class EventView(ControlModel):
     story_order: int
     narrative_position: list[int] | None
     chapter_title: str | None
+    # P1-01: other active events at the same story moment (explicit or same scene step).
+    simultaneous_with: list[str] = Field(default_factory=list)
+    # False when no relation orders this event against any other: its place is a tie-break.
+    order_known: bool = True
 
 
 class StateView(ControlModel):
