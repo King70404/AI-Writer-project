@@ -96,6 +96,7 @@ class Check:
 
     def check(self, name: str, ok: bool, detail: Any = None) -> None:
         self.results["checks"][name] = {"pass": bool(ok), "detail": detail}
+        print(f"[large-book] {name}: {'PASS' if ok else 'FAIL'} {detail}", file=sys.stderr)
 
     # ------------------------------------------------------------------ phases
     def typical_reads(self, label: str) -> dict[str, Any]:
@@ -306,9 +307,14 @@ class Check:
     def _revisions(self) -> dict[str, str]:
         database = self.data_root / "data" / "aiwebnovel.sqlite3"
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as c:
-            return dict(c.execute("SELECT chapter_id, current_revision_id FROM chapter_heads"))
+            return dict(c.execute("SELECT chapter_id, revision_id FROM chapter_heads"))
 
-    def damage_and_rebuild(self) -> dict[str, Any]:
+    def damage(self) -> None:
+        """Corrupt one index row and drop one source row while the application is closed.
+
+        Done offline on purpose: a second writer connection closing next to the running
+        application can delete the shared WAL file on this sandbox's filesystem.
+        """
         database = self.data_root / "data" / "aiwebnovel.sqlite3"
         with closing(sqlite3.connect(database)) as connection:
             connection.execute(
@@ -319,6 +325,8 @@ class Check:
                 "DELETE FROM story_record_sources WHERE id = (SELECT max(id) FROM story_record_sources)"
             )
             connection.commit()
+
+    def detect_and_rebuild(self) -> dict[str, Any]:
         failed = self.act("verify")
         fallback = self.records(kind="fact", limit=1)["index"]
         started = time.perf_counter()
@@ -402,10 +410,19 @@ class Check:
                     and after_restart["index"]["source"] == "index",
                     state["status"],
                 )
-                data["recovery"] = self.damage_and_rebuild()
+            self.damage()
+            with longform.application(self.data_root, server.base_url) as client:
+                self.client = client
+                self.session()
+                data["recovery"] = self.detect_and_rebuild()
                 self.check(
                     "damaged_index_detected_and_rebuilt",
                     data["recovery"]["detected"] and data["recovery"]["repaired"] == "ready",
+                )
+                self.check(
+                    "failed_index_reads_fall_back_to_revisions",
+                    data["recovery"]["fallback"] == {"source": "raw", "status": "failed"},
+                    data["recovery"]["fallback"],
                 )
                 data["backup"] = self.backup_restore()
             restored = self.work_root / "restored-copy"
@@ -446,6 +463,21 @@ def markdown(data: dict[str, Any]) -> str:
     lines += ["| 检查 | 结果 |", "| --- | --- |"]
     for name, item in data["checks"].items():
         lines.append(f"| {name} | {'PASS' if item['pass'] else 'FAIL'} |")
+    for key in (
+        "error",
+        "cold_start_ms",
+        "index_before",
+        "index_build",
+        "restart_cold_start_ms",
+        "recovery",
+        "backup",
+        "model_calls_total",
+        "database_bytes",
+        "peak_rss_bytes",
+        "total_seconds",
+    ):
+        if key in data:
+            lines.append(f"- {key}: {data[key]}")
     lines += ["", "| 路径 | 次数 | p50 ms | p95 ms | max ms |", "| --- | --- | --- | --- | --- |"]
     for name, item in sorted(data["timings"].items()):
         lines.append(
@@ -468,7 +500,15 @@ def main(argv: list[str] | None = None) -> int:
     if work_root.resolve().is_relative_to(longform.REPOSITORY_ROOT):
         print("[large-book] --work-root must not be inside the repository", file=sys.stderr)
         return 2
-    data = Check(longform, work_root).run()
+    check = Check(longform, work_root)
+    try:
+        data = check.run()
+    except Exception as error:  # noqa: BLE001 - keep the partial report for diagnosis.
+        data = check.results
+        data["error"] = f"{type(error).__name__}: {error}"[:500]
+        data.setdefault("environment", {"note": "run aborted"})
+        data["timings"] = {name: longform.summary(values) for name, values in check.timings.items()}
+        data["checks"]["run_completed"] = {"pass": False, "detail": data["error"]}
     (work_root / "large-book-report.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
