@@ -267,15 +267,23 @@ class SqlAlchemyRecordIndexStore:
             rows.append(("control", int(rowid), kind, entity, version, payload))
         return rows
 
-    def raw_latest(self, project_id: str) -> list[Entry]:
-        """Recompute every expected entry from the authoritative revisions (no index read)."""
+    def raw_latest(self, project_id: str, kinds: Iterable[RecordKind] | None = None) -> list[Entry]:
+        """Recompute expected entries from the authoritative revisions (no index read)."""
         project = self._require_project(project_id)
         with self._sessions() as session:
-            return self._raw_latest(session, project)
+            return self._raw_latest(session, project, kinds)
 
     @staticmethod
-    def _raw_latest(session: Session, project: ProjectId) -> list[Entry]:
+    def _raw_latest(
+        session: Session, project: ProjectId, kinds: Iterable[RecordKind] | None = None
+    ) -> list[Entry]:
+        wanted = set(kinds) if kinds is not None else {"fact", *INDEXED_CONTROL_KINDS}
+        control_kinds = sorted(wanted & INDEXED_CONTROL_KINDS)
         entries: list[Entry] = []
+        if "fact" not in wanted:
+            return entries + SqlAlchemyRecordIndexStore._raw_control(
+                session, project, control_kinds
+            )
         latest = (
             select(
                 _MEMORY.entity_id,
@@ -297,6 +305,13 @@ class SqlAlchemyRecordIndexStore:
         ):
             if payload.get("kind") == "fact":
                 entries.append(entry_of(parse_record("fact", payload), int(first)))
+        return entries + SqlAlchemyRecordIndexStore._raw_control(session, project, control_kinds)
+
+    @staticmethod
+    def _raw_control(session: Session, project: ProjectId, kinds: list[str]) -> list[Entry]:
+        entries: list[Entry] = []
+        if not kinds:
+            return entries
         latest = (
             select(
                 _CONTROL.kind,
@@ -306,7 +321,7 @@ class SqlAlchemyRecordIndexStore:
             )
             .where(
                 _CONTROL.project_id == project,
-                _CONTROL.kind.in_(sorted(INDEXED_CONTROL_KINDS)),
+                _CONTROL.kind.in_(kinds),
             )
             .group_by(_CONTROL.kind, _CONTROL.entity_id)
             .subquery()

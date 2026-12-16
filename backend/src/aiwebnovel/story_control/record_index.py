@@ -48,7 +48,7 @@ _STATUSES: dict[str, frozenset[str]] = {
 
 
 class RecordIndexStore(Protocol):
-    def raw_latest(self, project_id: str) -> list[Entry]: ...
+    def raw_latest(self, project_id: str, kinds: list[RecordKind] | None = None) -> list[Entry]: ...
 
     def payloads(
         self, project_id: str, kind: RecordKind, keys: list[tuple[str, int]]
@@ -124,7 +124,6 @@ class _Data:
         self._store = store
         self._project_id = project_id
         self.usable, self.status = store.usable(project_id)
-        self._raw: dict[str, list[Entry]] | None = None
         self._cache: dict[str, list[Entry]] = {}
 
     @property
@@ -141,14 +140,10 @@ class _Data:
                 for item in self._store.entries(self._project_id, kind)  # type: ignore[arg-type]
             ]
         else:
-            if self._raw is None:
-                grouped: dict[str, list[Entry]] = {name: [] for name in RECORD_KINDS}
-                for item in self._store.raw_latest(self._project_id):
-                    grouped[item.kind].append(item)
-                for items in grouped.values():
-                    items.sort(key=lambda item: item.seq)
-                self._raw = grouped
-            result = self._raw[kind]
+            result = sorted(
+                self._store.raw_latest(self._project_id, [kind]),  # type: ignore[list-item]
+                key=lambda item: item.seq,
+            )
         self._cache[kind] = result
         return result
 
