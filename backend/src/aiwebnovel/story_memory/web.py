@@ -116,7 +116,15 @@ def create_story_memory_router(*, api_prefix: str) -> APIRouter:
     ) -> Review:
         return _invoke(
             response,
-            lambda: service.prepare(chapter_id, payload.source_revision, payload.profile_id),
+            lambda: service.prepare(
+                chapter_id,
+                payload.source_revision,
+                payload.profile_id,
+                payload.scene_id,
+                payload.scene_version,
+                payload.story_event_id,
+                payload.branch_id,
+            ),
         )
 
     @router.post("/reviews/{review_id}/send", response_model=Review)

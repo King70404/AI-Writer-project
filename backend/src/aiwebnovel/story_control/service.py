@@ -72,12 +72,16 @@ from aiwebnovel.story_control.models import (
     TimelineWarning,
     VolumeOption,
 )
+from aiwebnovel.story_control.story_time import StoryOrder
 from aiwebnovel.story_memory.models import Fact, RecallSelectionPolicy
 from aiwebnovel.story_memory.service import StoryMemoryService
 
 if TYPE_CHECKING:
+    from aiwebnovel.story_control.character_situation import CharacterSituationService
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
+    from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
+    from aiwebnovel.story_control.selection import MaterialSelectionService
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
 GUIDE_CHARACTER_LIMIT = 4_000
@@ -129,20 +133,6 @@ def _has_text(text: str) -> bool:
     return any(not character.isspace() for character in text)
 
 
-def _reachable(edges: dict[str, set[str]], start: str, target: str) -> bool:
-    seen = {start}
-    queue = deque([start])
-    while queue:
-        node = queue.popleft()
-        for following in edges.get(node, ()):
-            if following == target:
-                return True
-            if following not in seen:
-                seen.add(following)
-                queue.append(following)
-    return False
-
-
 def _has_cycle(edges: dict[str, set[str]]) -> bool:
     nodes = set(edges) | {node for targets in edges.values() for node in targets}
     incoming = dict.fromkeys(nodes, 0)
@@ -188,6 +178,12 @@ class StoryControlService:
         self.proposal_service: PlanProposalService | None = None
         self.foreshadow_service: ForeshadowExtractionService | None = None
         self.timeline_service: TimelineExtractionService | None = None
+        # P1-01 knowledge records; composed with the story control repository.
+        self.knowledge_service: KnowledgeService | None = None
+        # P1-02 character traits and the "situation at a story event" query.
+        self.situation_service: CharacterSituationService | None = None
+        # P1-04 retrieval terms and the material selection for new chapters/scenes.
+        self.material_service: MaterialSelectionService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -590,12 +586,24 @@ class StoryControlService:
         self, layout: Layout, events: list[Event], _previous: Event | None, event: Event
     ) -> None:
         self._require_chapter(layout, event.chapter_id)
-        self._require_characters(layout.project_id, event.character_ids)
-        known = {item.id for item in events}
-        related = (*event.after_event_ids, *event.before_event_ids)
-        if event.id in related or any(item not in known for item in related):
+        self._require_characters(
+            layout.project_id,
+            (
+                *event.character_ids,
+                *(() if event.viewpoint_character_id is None else (event.viewpoint_character_id,)),
+            ),
+        )
+        by_id = {item.id: item for item in events}
+        related = (*event.after_event_ids, *event.before_event_ids, *event.simultaneous_event_ids)
+        if event.id in related or any(item not in by_id for item in related):
             raise StoryControlInvalid
-        if _has_cycle(_event_edges([*(item for item in events if item.id != event.id), event])):
+        # Two different alternative branches never share a story-time relation.
+        if event.branch_id is not None and any(
+            by_id[item].branch_id not in (None, event.branch_id) for item in related
+        ):
+            raise StoryControlInvalid
+        others = [*(item for item in events if item.id != event.id), event]
+        if _has_cycle(_event_edges(others)) or StoryOrder(others).has_cycle():
             raise StoryControlCycle
 
     def save_event(self, project_id: str, event_id: str | None, data: SaveEvent) -> Event:
@@ -635,23 +643,55 @@ class StoryControlService:
         return self._of(self._items(project_id), State)
 
     def _validate_state(
-        self, layout: Layout, _states: list[State], _previous: State | None, state: State
+        self, layout: Layout, _states: list[State], previous: State | None, state: State
     ) -> None:
-        self._require_characters(layout.project_id, (state.character_id,))
-        events = self._of(self._items(layout.project_id), Event)
-        known = {item.id for item in events}
-        if state.start_event_id not in known or (
-            state.end_event_id is not None and state.end_event_id not in known
+        project_id = layout.project_id
+        self._require_characters(
+            project_id,
+            (
+                state.character_id,
+                *(() if state.target_character_id is None else (state.target_character_id,)),
+            ),
+        )
+        events = {item.id: item for item in self._of(self._items(project_id), Event)}
+        anchors = [item for item in (state.start_event_id, state.end_event_id) if item]
+        if any(item not in events for item in anchors):
+            raise StoryControlInvalid
+        unchanged_anchors = previous is not None and (
+            previous.start_event_id,
+            previous.end_event_id,
+        ) == (state.start_event_id, state.end_event_id)
+        # P1-02: a new anchor must be a current event on the main line or the state's branch.
+        if not unchanged_anchors and any(events[item].archived for item in anchors):
+            raise StoryControlInvalid
+        if any(events[item].branch_id not in (None, state.branch_id) for item in anchors):
+            raise StoryControlInvalid
+        if (
+            state.start_event_id is not None
+            and state.end_event_id is not None
+            and StoryOrder(events.values()).at_or_before(state.end_event_id, state.start_event_id)
         ):
             raise StoryControlInvalid
-        if state.end_event_id is not None and _reachable(
-            _event_edges(events), state.end_event_id, state.start_event_id
+        # Withdrawing (archiving) a state now records why; the history keeps the old revision.
+        if (
+            state.archived
+            and (previous is None or not previous.archived)
+            and not _has_text(state.withdraw_reason)
         ):
             raise StoryControlInvalid
-        facts, _ = self._memory.project_facts(layout.project_id)
-        confirmed = {item.id for item in facts if item.status == "confirmed" and not item.stale}
-        if any(fact_id not in confirmed for fact_id in state.fact_ids):
-            raise StoryControlInvalid
+        old_facts = set() if previous is None else set(previous.fact_ids)
+        new_facts = [item for item in state.fact_ids if item not in old_facts]
+        if new_facts:
+            facts, _ = self._memory.project_facts(project_id)
+            confirmed = {item.id for item in facts if item.status == "confirmed" and not item.stale}
+            if any(fact_id not in confirmed for fact_id in new_facts):
+                raise StoryControlInvalid
+        old_evidence = set() if previous is None else set(previous.evidence)
+        for evidence in state.evidence:
+            if evidence not in old_evidence:
+                self._require_evidence(
+                    layout, evidence.chapter_id, evidence.chapter_revision_id, evidence.quote
+                )
 
     def save_state(self, project_id: str, state_id: str | None, data: SaveState) -> State:
         return self._save(
@@ -682,56 +722,54 @@ class StoryControlService:
     @staticmethod
     def _event_views(layout: Layout, events: list[Event]) -> list[EventView]:
         active = [item for item in events if not item.archived]
-        ids = {item.id for item in active}
-        edges = {
-            node: {target for target in targets if target in ids}
-            for node, targets in _event_edges(active).items()
-            if node in ids
-        }
-
+        by_id = {item.id: item for item in active}
+        order = StoryOrder(active)
         created = {item.id: index for index, item in enumerate(events)}
 
-        def narrative(event: Event) -> tuple[int, int, int]:
+        def narrative(event_id: str) -> tuple[int, ...]:
+            event = by_id[event_id]
             chapter = layout.chapter(event.chapter_id)
             index = len(layout.chapters) if chapter is None else layout.index(chapter.chapter_id)
-            return (0 if chapter is not None else 1, index, created[event.id])
-
-        incoming = {item.id: 0 for item in active}
-        for targets in edges.values():
-            for target in targets:
-                incoming[target] += 1
-        by_id = {item.id: item for item in active}
-        ready = sorted((by_id[i] for i, count in incoming.items() if count == 0), key=narrative)
-        ordered: list[Event] = []
-        while ready:
-            event = ready.pop(0)
-            ordered.append(event)
-            for target in edges.get(event.id, ()):
-                incoming[target] -= 1
-                if incoming[target] == 0:
-                    ready.append(by_id[target])
-            ready.sort(key=narrative)
-        views = []
-        for index, event in enumerate(ordered):
-            chapter = layout.chapter(event.chapter_id)
-            views.append(
-                EventView(
-                    event=event,
-                    story_order=index + 1,
-                    narrative_position=None
-                    if chapter is None
-                    else [layout.volume_position(chapter.volume_id), chapter.position],
-                    chapter_title=None if chapter is None else chapter.title,
-                )
+            return (
+                0 if chapter is not None else 1,
+                index,
+                event.scene_step if event.scene_step is not None else 0,
+                created[event.id],
             )
+
+        related = {node for node, targets in order.edges.items() if targets} | {
+            target for targets in order.edges.values() for target in targets
+        }
+        views = []
+        position = 0
+        for group in order.topological_groups(narrative):
+            for event_id in group:
+                position += 1
+                event = by_id[event_id]
+                chapter = layout.chapter(event.chapter_id)
+                group_id = order.group(event_id)
+                views.append(
+                    EventView(
+                        event=event,
+                        story_order=position,
+                        narrative_position=None
+                        if chapter is None
+                        else [layout.volume_position(chapter.volume_id), chapter.position],
+                        chapter_title=None if chapter is None else chapter.title,
+                        simultaneous_with=[item for item in group if item != event_id],
+                        order_known=len(group) > 1 or group_id in related,
+                    )
+                )
         return views
 
     @staticmethod
     def _warnings(events: list[Event], states: list[State]) -> list[TimelineWarning]:
-        edges = _event_edges(events)
+        order = StoryOrder(events)
 
-        def before(first: str, second: str) -> bool:
-            return first == second or _reachable(edges, first, second)
+        def before(first: str | None, second: str | None) -> bool:
+            if first is None or second is None:
+                return False
+            return first == second or order.at_or_before(first, second)
 
         def disjoint(a: State, b: State) -> bool:
             return (a.end_event_id is not None and before(a.end_event_id, b.start_event_id)) or (
@@ -742,12 +780,25 @@ class StoryControlService:
         active = [item for item in states if not item.archived]
         for index, first in enumerate(active):
             for second in active[index + 1 :]:
-                if (first.character_id, first.attribute, first.label) != (
+                if (
+                    first.character_id,
+                    first.attribute,
+                    first.label,
+                    first.holding,
+                    first.target_character_id,
+                ) != (
                     second.character_id,
                     second.attribute,
                     second.label,
+                    second.holding,
+                    second.target_character_id,
                 ) or first.value == second.value:
                     continue
+                if first.branch_id is not None and second.branch_id not in (
+                    None,
+                    first.branch_id,
+                ):
+                    continue  # Two alternative lines never overlap each other.
                 if disjoint(first, second):
                     continue
                 known = before(first.start_event_id, second.start_event_id) or before(
@@ -957,6 +1008,16 @@ class StoryControlService:
             updated_at=now,
             pinned_fact_ids=data.pinned_fact_ids,
             excluded_fact_ids=data.excluded_fact_ids,
+            pinned_items=(
+                data.pinned_items
+                if data.pinned_items is not None
+                else ([] if previous is None else previous.pinned_items)
+            ),
+            excluded_items=(
+                data.excluded_items
+                if data.excluded_items is not None
+                else ([] if previous is None else previous.excluded_items)
+            ),
         )
 
         def validate(_items: tuple[ControlItem, ...]) -> None:
@@ -971,6 +1032,12 @@ class StoryControlService:
             ]
             if invalid_pins or any(item not in facts for item in data.excluded_fact_ids):
                 raise StoryControlInvalid
+            if set(policy.pinned_items) & set(policy.excluded_items):
+                raise StoryControlInvalid
+            if self.material_service is not None:
+                self.material_service.validate_keys(
+                    project_id, (*policy.pinned_items, *policy.excluded_items)
+                )
 
         validate(())
         saved = self._repository.save(policy, data.expected_version, validate)

@@ -1,8 +1,9 @@
 """Immutable internal messages, candidates, and transparent context metadata."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from aiwebnovel.ai_writing.errors import AIProviderInvalidResponse, InvalidAIInput
 from aiwebnovel.novel_structure.errors import InvalidManuscriptContent
@@ -154,18 +155,96 @@ class MethodSource(ContextSource):
 
 
 @dataclass(frozen=True, slots=True)
+class SelectionItem:
+    """P1-04: one candidate material and what happened to it in this request.
+
+    ``key`` is ``kind:id`` (``fact:…``, ``event:…``, ``stance:…``, ``state:…``,
+    ``thread:…``, ``goal:…``, ``entity:…``, ``chapter:…``, ``source:…``). ``references``
+    are the exact source versions the included text was read from. ``visibility`` says
+    whose view the text is written for: ``narrative`` (already in the manuscript),
+    ``character`` (one character's belief, not objective fact), ``reader_known`` (the
+    reader knows, the characters do not), ``truth`` (reviewer only, marked as truth),
+    ``plan`` (author plan).
+    """
+
+    key: str
+    kind: str
+    title: str
+    decision: str  # "included" | "omitted"
+    reason: str
+    source: str
+    required: bool = False
+    pinned: bool = False
+    characters: int = 0
+    visibility: str = "narrative"
+    references: tuple[tuple[str, str], ...] = ()
+    matched_terms: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SelectionItem":
+        return cls(
+            **{
+                **data,
+                "references": tuple(tuple(item) for item in data.get("references") or ()),
+                "matched_terms": tuple(data.get("matched_terms") or ()),
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionManifest:
+    """P1-04: the material selection frozen with one prepared request.
+
+    It records the request's filters (purpose, branch, story time point, viewpoint), the
+    retrieval mode actually used, the author's pin/exclude policy version and every
+    included and omitted item with its reason, so the preview can explain the request and
+    the send can re-check each included source version.
+    """
+
+    purpose: str  # "writer" | "reviewer"
+    branch_id: str | None
+    at_event_id: str | None
+    at_event_title: str | None
+    time_note: str
+    viewpoint_character_id: str | None
+    viewpoint_name: str | None
+    policy_version: int
+    retrieval_mode: str
+    retrieval_note: str | None
+    items: tuple[SelectionItem, ...] = ()
+    notes: tuple[str, ...] = ()
+    checked: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SelectionManifest":
+        return cls(
+            **{
+                **data,
+                "items": tuple(
+                    SelectionItem.from_payload(item) for item in data.get("items") or ()
+                ),
+                "notes": tuple(data.get("notes") or ()),
+                "checked": tuple(data.get("checked") or ()),
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ContextManifest:
     included_sources: tuple[str, ...]
     omitted_sources: tuple[str, ...]
     truncated: bool
     character_count: int
     sources: tuple[ContextSource, ...] = ()
+    # P1-04: the material selection; None for requests prepared before it existed.
+    selection: SelectionManifest | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ChapterWritingContext:
     text: str
     manifest: ContextManifest
+    scene_target: "SceneTarget | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,3 +253,56 @@ class GenerationCandidate:
     text: str
     model: str
     context: ContextManifest
+
+
+@dataclass(frozen=True, slots=True)
+class SceneTarget:
+    """P1-03: the frozen "本步目标" one request was prepared for.
+
+    ``scene_version`` is the content version of the scene (its beats and goal) in the plan
+    revision named here. Adoptions from a run or draft prepared for a scene count as that
+    scene's evidence only while the version matches. ``goal_recorded`` is False for scenes
+    saved before goals existed: the fields are then unknown, not empty decisions.
+    """
+
+    scene_id: str
+    title: str
+    plan_revision_id: str
+    plan_version: int
+    scene_version: str
+    goal_recorded: bool
+    pov_character_id: str | None = None
+    pov_character_name: str | None = None
+    opening_situation: str = ""
+    action_purpose: str = ""
+    open_questions: str = ""
+    end_condition: str = ""
+    forbidden_reveals: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SceneTarget":
+        """Rebuild from stored JSON, where the reveal list is a list."""
+        return cls(**{**data, "forbidden_reveals": tuple(data.get("forbidden_reveals") or ())})
+
+    def prompt_text(self) -> str:
+        """The labelled goal sent to the writer or reviewer; unknown fields stay unknown."""
+        unknown = "未记录(作者尚未填写，不得自行补设)"
+
+        def line(label: str, value: str) -> str:
+            return f"{label}: {value or ('未填写' if self.goal_recorded else unknown)}"
+
+        pov = self.pov_character_name or (
+            "未指定" if self.goal_recorded and self.pov_character_id is None else unknown
+        )
+        reveals = ";".join(self.forbidden_reveals) or ("无" if self.goal_recorded else unknown)
+        return "\n".join(
+            (
+                f"本步目标场景: {self.title or self.scene_id}(规划第 {self.plan_version} 版)",
+                f"视角人物: {pov}",
+                line("开场局面", self.opening_situation),
+                line("行动目的", self.action_purpose),
+                line("未决问题", self.open_questions),
+                line("结束条件", self.end_condition),
+                f"禁露事项(本场不得揭示或暗示): {reveals}",
+            )
+        )

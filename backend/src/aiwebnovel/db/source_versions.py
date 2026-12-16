@@ -56,11 +56,26 @@ def sources_current(
             revision = latest.payload["source_revision"]
         elif kind == "previous_chapter":
             origin = location(ChapterId.parse(key))
+        elif kind == "scene_goal":
+            # P1-03: only the selected scene's own content version matters; edits to
+            # other scenes or chapter-level fields leave this request current.
+            if scene_goal_version(session, str(target), key) != revision:
+                return False
+            continue
         else:
             continue
         if not origin or origin[0] != here[0] or origin[1:3] >= here[1:3] or origin[3] != revision:
             return False
     return True
+
+
+def scene_goal_version(session: Session, chapter_id: str, scene_id: str) -> str | None:
+    """Content version of a scene in the chapter's current plan, ``None`` if absent."""
+    from aiwebnovel.chapter_planning.models import raw_scene_version
+    from aiwebnovel.chapter_planning.persistence import ChapterPlanningRepository
+
+    current = ChapterPlanningRepository.current_record(session, chapter_id)
+    return None if current is None else raw_scene_version(current.payload.get("scenes"), scene_id)
 
 
 def trial_sources_current(

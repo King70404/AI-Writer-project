@@ -4,14 +4,19 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
-from aiwebnovel.ai_writing.application.models import ContextSource
-from aiwebnovel.ai_writing.errors import AIContextChanged, AIRequiredMethodsOverflow
+from aiwebnovel.ai_writing.application.models import ContextSource, SceneTarget
+from aiwebnovel.ai_writing.errors import (
+    AIContextChanged,
+    AIRequiredMethodsOverflow,
+    AISceneGoalChanged,
+)
 from aiwebnovel.chapter_planning.models import (
     ChapterPlan,
     ChapterPlanDocument,
     PlanningReferenceInvalid,
     SaveChapterPlan,
     SelectedMethod,
+    scene_version,
 )
 from aiwebnovel.character.application.queries import GetCharacterQuery
 from aiwebnovel.character.application.services import CharacterQueryService
@@ -88,6 +93,14 @@ class ChapterPlanningService:
         character_ids = dict.fromkeys(
             identifier for scene in document.scenes for identifier in scene.character_ids
         )
+        # A viewpoint character must belong to this project, even when not listed in the
+        # scene's cast; it is validated here but only its name enters the scene goal.
+        for scene in document.scenes:
+            pov = scene.goal.pov_character_id if scene.goal is not None else None
+            if pov is not None and pov not in character_ids:
+                character = self._characters.get_character(GetCharacterQuery(pov))
+                if character.project_id != project_id:
+                    raise PlanningReferenceInvalid
         for identifier in character_ids:
             character = self._characters.get_character(GetCharacterQuery(identifier))
             if character.project_id != project_id:
@@ -137,7 +150,14 @@ class ChapterPlanningService:
             return ()
         document = ChapterPlanDocument.model_validate(
             plan.model_dump(
-                exclude={"chapter_id", "project_id", "version", "revision_id", "updated_at"}
+                exclude={
+                    "chapter_id",
+                    "project_id",
+                    "version",
+                    "revision_id",
+                    "updated_at",
+                    "scene_versions",
+                }
             )
         )
         source = ContextSource(
@@ -170,3 +190,66 @@ class ChapterPlanningService:
         if current is None or current.revision_id != plan.revision_id:
             raise AIContextChanged
         return sources
+
+    def scene_goal(
+        self, chapter_id: str, scene_id: str, expected_scene_version: str | None = None
+    ) -> tuple[ContextSource, SceneTarget]:
+        """Freeze one planned scene's goal as the request's "本步目标"; never calls a model.
+
+        ``expected_scene_version`` is what the author saw; a mismatch or missing scene
+        refuses instead of preparing against a goal the author has not reviewed.
+        """
+        plan = self.get(chapter_id)
+        scene = (
+            None
+            if plan is None
+            else next((item for item in plan.scenes if item.id == scene_id), None)
+        )
+        if plan is None or scene is None:
+            raise AISceneGoalChanged
+        version = scene_version(scene)
+        if expected_scene_version is not None and expected_scene_version != version:
+            raise AISceneGoalChanged
+        goal = scene.goal
+        pov_name = None
+        if goal is not None and goal.pov_character_id is not None:
+            try:
+                character = self._characters.get_character(GetCharacterQuery(goal.pov_character_id))
+            except DomainError:
+                raise AISceneGoalChanged from None
+            if character.project_id != plan.project_id:
+                raise AISceneGoalChanged
+            pov_name = character.name
+        target = SceneTarget(
+            scene_id=scene.id,
+            title=scene.title,
+            plan_revision_id=plan.revision_id,
+            plan_version=plan.version,
+            scene_version=version,
+            goal_recorded=goal is not None,
+            pov_character_id=goal.pov_character_id if goal else None,
+            pov_character_name=pov_name,
+            opening_situation=goal.opening_situation if goal else "",
+            action_purpose=goal.action_purpose if goal else "",
+            open_questions=goal.open_questions if goal else "",
+            end_condition=goal.end_condition if goal else "",
+            forbidden_reveals=tuple(goal.forbidden_reveals) if goal else (),
+        )
+        beats = "\n".join(
+            f"- {beat.action}" + (f" → {beat.change}" if beat.change else "")
+            for beat in scene.beats
+        )
+        # The goal itself is never cut; only an unusually long beat list is bounded.
+        bounded = beats[:4_000]
+        source = ContextSource(
+            "scene_goal",
+            ((scene.id, version),),
+            target.prompt_text() + (f"\n推进点:\n{bounded}" if bounded else ""),
+            "作者选择的本步目标场景及其推进点(该场景版本)",
+            None,
+            len(bounded) != len(beats),
+        )
+        current = self.get(chapter_id)
+        if current is None or current.revision_id != plan.revision_id:
+            raise AISceneGoalChanged
+        return source, target

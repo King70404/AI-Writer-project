@@ -74,10 +74,13 @@ def _changed(draft: ChapterDraft, **changes: object) -> ChapterDraft:
 
 def _source_warning(session: Session, chapter_id: ChapterId, draft: ChapterDraft) -> str | None:
     refs = draft.context.dependencies or []
-    if not {"story_memory", "previous_chapter"}.intersection(
+    if not {"story_memory", "previous_chapter", "scene_goal"}.intersection(
         draft.context.included_sources
     ).issubset({ref[0] for ref in refs}):
         return "旧稿未记录完整来源，无法核实。请保留对照并重新准备。"
+    goal_refs = [ref for ref in refs if ref[0] == "scene_goal"]
+    if goal_refs and not sources_current(session, chapter_id, goal_refs):
+        return "本步目标场景已修改或删除，基于旧目标的段落需要重新核对。请按新目标重新准备。"
     if not sources_current(session, chapter_id, refs):
         return "前文章节或已确认事实发生变化，所有基于该上下文的段落都需核对。请重新准备。"
     return None

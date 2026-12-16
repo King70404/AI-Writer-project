@@ -38,6 +38,10 @@ function message(error: unknown): string {
       return "章节规划已变化，请刷新任务后重新核对场景。";
     if (error.code === "WRITING_JOB_SCENE_RECHECK_REQUIRED")
       return "章节规划已更新，请先按新规划重新核对场景。";
+    if (error.code === "WRITING_JOB_SCENE_EVIDENCE_REQUIRED")
+      return "该场景还没有为它准备并经你采用的候选；可先写作采用，或改为手动确认完成。";
+    if (error.code === "WRITING_JOB_SCENE_VERSION_CHANGED")
+      return "该场景的目标或推进点已修改，请刷新任务后重新核对。";
     if (error.status === 409 || error.status === 412)
       return "任务状态已变化，请刷新后再操作。";
     if (error.status === 503)
@@ -153,8 +157,12 @@ export function WritingJobsPanel({
     job: WritingJob,
     action: SceneAction,
     sceneId?: string,
+    basis?: "adoption" | "manual",
   ) {
     const progress = job.scene_progress[job.current_index];
+    const version = progress?.scenes.find(
+      (scene) => scene.scene_id === sceneId,
+    )?.scene_version;
     if (busy || !progress?.current_plan_revision_id) return;
     setBusy(true);
     setError("");
@@ -167,6 +175,8 @@ export function WritingJobsPanel({
           plan_revision_id: progress.current_plan_revision_id,
           action,
           ...(sceneId === undefined ? {} : { scene_id: sceneId }),
+          ...(action === "done" && basis ? { basis } : {}),
+          ...(action === "done" && version ? { scene_version: version } : {}),
         },
         job.version,
       );
@@ -373,8 +383,8 @@ export function WritingJobsPanel({
                     progress={job.scene_progress[job.current_index]}
                     editable
                     busy={busy}
-                    onMark={(action, sceneId) =>
-                      void markScene(job, action, sceneId)
+                    onMark={(action, sceneId, basis) =>
+                      void markScene(job, action, sceneId, basis)
                     }
                   />
                 ) : null}

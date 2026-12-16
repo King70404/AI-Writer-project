@@ -1,4 +1,13 @@
+import {
+  parseSceneTarget,
+  type SceneGoalSelection,
+  type SceneTarget,
+} from "./scene-goal";
 import { getJson, postJson } from "../../../api/client";
+import {
+  parseSelectionManifest,
+  type SelectionManifest,
+} from "./material-selection";
 import { ApiError } from "../../../api/errors";
 import { securitySession } from "../../../api/security-session";
 import { parseEstimate, type SendEstimate } from "../../usage/api/budget";
@@ -107,6 +116,10 @@ export interface ChapterDraft {
   readonly last_error: string | null;
   readonly writing_job_id: string | null;
   readonly next_request_preview: string;
+  /** P1-04：准备时冻结的选材清单；旧稿为 null（未记录）。 */
+  readonly selection?: SelectionManifest | null;
+  /** P1-03：准备时冻结的本步目标；旧稿为 null。 */
+  readonly scene_target?: SceneTarget | null;
 }
 export interface DraftSummary {
   readonly id: string;
@@ -122,6 +135,7 @@ export interface DraftPreparation {
   readonly maxSegments: number;
   readonly maxOutputCharacters: number;
   readonly writingJobId?: string;
+  readonly sceneGoal?: SceneGoalSelection | null;
 }
 
 export class ChapterDraftError extends Error {
@@ -266,6 +280,9 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
     current_revision_id: id(item.current_revision_id),
     included_sources: list(item.included_sources, str),
     omitted_sources: list(item.omitted_sources, str),
+    ...(item.selection == null
+      ? {}
+      : { selection: parseSelectionManifest(item.selection) }),
     ...(item.method_notes === undefined
       ? {}
       : { method_notes: list(item.method_notes, str) }),
@@ -303,6 +320,9 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
     last_error: nullable(item.last_error, str),
     writing_job_id: nullable(item.writing_job_id, id),
     next_request_preview: str(item.next_request_preview),
+    ...(item.scene_target === undefined
+      ? {}
+      : { scene_target: parseSceneTarget(item.scene_target, invalid) }),
   };
 }
 
@@ -326,9 +346,19 @@ const MESSAGES: Record<string, string> = {
   AI_REQUIRED_METHODS_OVERFLOW:
     "必用方法无法完整放入上下文，尚未发送。请在章节规划中减少必用项，保存后重新准备。",
   AI_CONTEXT_CHANGED: "准备期间正文发生变化，请保存后重新准备。",
+  AI_SCENE_GOAL_CHANGED:
+    "本步目标场景已修改或删除。请重新读取规划，核对新目标后再准备。",
   AI_BUDGET_REFUSED:
     "按你设定的严格预算，本次没有发送，也没有记录用量。可调整预算后重新预估。",
   MODEL_PROFILE_NOT_FOUND: "该模型配置已不存在，请重新选择模型。",
+  AI_SELECTION_BUDGET_CONFLICT:
+    "本场必需或固定的选材放不进上下文预算，尚未发送。请把本场拆为两个场景分别准备，或取消部分固定、排除不需要的资料。",
+  AI_SELECTION_SECRET_LEAK:
+    "有尚未向读者披露、本场人物也不知道的秘密会经由其他资料进入请求，已拒绝准备。请排除该来源或改用不含秘密的片段。",
+  AI_SELECTION_BLOCKED:
+    "本章固定的选材不能用于这次请求（例如在本场时点之后或已撤销），请取消固定后重新准备。",
+  AI_SELECTION_CHANGED:
+    "准备之后，选材所依据的记录已修改，尚未发送。请重新准备候选稿。",
 };
 
 export function chapterDraftError(error: unknown): ChapterDraftError {
@@ -418,6 +448,7 @@ export const chapterDraftClient = {
           max_segments: input.maxSegments,
           max_output_characters: input.maxOutputCharacters,
           ...(input.writingJobId ? { writing_job_id: input.writingJobId } : {}),
+          ...(input.sceneGoal ? input.sceneGoal : {}),
         },
         (value) => parseDraft(value, chapterId),
         await csrf(),
