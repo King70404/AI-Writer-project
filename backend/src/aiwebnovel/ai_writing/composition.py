@@ -134,6 +134,7 @@ def compose_ai_workflow(
         "story_knowledge_revisions",
         "character_trait_revisions",
         "story_entity_revisions",
+        "story_simulations",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -336,6 +337,15 @@ def compose_ai_workflow(
         )
         material = control.material_service
         assert material is not None
+        from aiwebnovel.story_control.simulation import SimulationService
+        from aiwebnovel.story_control.simulation_persistence import SqlAlchemySimulationStore
+
+        simulations = SqlAlchemySimulationStore(session_factory, projects)
+        simulations.recover_interrupted()
+        # P1-05: per-character material from the same selection, adoption into scene goals.
+        control.simulation_service = SimulationService(
+            simulations, control, material, planning, generate, read_model, budgets
+        )
         # P1-04: every recall (preview, workspace, review) and every prepared request uses
         # the same request focus, material selection and pre-send version check.
         memory.focus_reader = material.focus

@@ -410,8 +410,12 @@ class MaterialSelectionService:
             raise AISelectionBlocked({"reason": "章节不在本书中"})
         index = layout.index(chapter_id)
         writer = request.purpose == "writer"
+        # P1-05: a character's action simulation sees only that character's reach.
+        solo = request.purpose == "character"
+        restricted = request.purpose != "reviewer"
         policy = control.recall_policy(chapter_id)
-        pinned_keys = tuple([] if policy is None else policy.pinned_items)
+        # The chapter's pins are chosen for the writer; a simulation never inherits them.
+        pinned_keys = tuple([] if policy is None or solo else policy.pinned_items)
         excluded_keys = frozenset([] if policy is None else policy.excluded_items)
         plan = None if self._plans is None else self._plans(chapter_id)
         scene = request.scene_target
@@ -472,9 +476,15 @@ class MaterialSelectionService:
         viewpoint = scene.pov_character_id if scene is not None else None
         if viewpoint is None and point is not None:
             viewpoint = point.viewpoint_character_id
+        if solo:
+            viewpoint = request.character_id
+            if viewpoint is None or viewpoint not in names:
+                raise AISelectionBlocked({"reason": "推演的人物不在本书中"})
         involved: list[str] = []
 
         def involve(character_id: str | None) -> None:
+            if solo and character_id != viewpoint:
+                return  # Other characters' private material is never this one's reach.
             if character_id and character_id in names and character_id not in involved:
                 involved.append(character_id)
 
@@ -503,7 +513,16 @@ class MaterialSelectionService:
         lead: dict[str, ContextSource] = {}
         previous = layout.chapters[index - 1] if index > 0 else None
         nearby: set[str] = set() if previous is None else {previous.chapter_id}
-        if previous is None:
+        if solo:
+            work.omit(
+                "source:previous_chapter",
+                "chapter",
+                "叙述上的上文结尾",
+                "previous_chapter",
+                "整段正文无法按人物认知安全切分，推演不默认附带;"
+                "需要时请作者把人物亲历的片段写进给定局面",
+            )
+        elif previous is None:
             work.omit(
                 "source:previous_chapter",
                 "chapter",
@@ -844,7 +863,7 @@ class MaterialSelectionService:
                         f"{proposition.text}(获知途径:{channel}{timing};这是人物所信，不等于客观事实)"
                     )
                     visibility = "character"
-                    if not writer:
+                    if request.purpose == "reviewer":
                         disclosed = (
                             "" if proposition.id in reader_known else ";读者尚未获知，正文不得泄露"
                         )
@@ -926,7 +945,7 @@ class MaterialSelectionService:
             )
             work.available_propositions.add(proposition_id)
         # Reviewers also see undisclosed truths related to what is on stage, marked as such.
-        if not writer:
+        if request.purpose == "reviewer":
             for proposition in propositions.values():
                 if (
                     proposition.status != "active"
@@ -1084,6 +1103,10 @@ class MaterialSelectionService:
                 references=((entity.id, entity.revision_id),),
             )
 
+        # ---- a character simulation keeps only what that character can reach
+        if solo:
+            work.candidates = self._reachable(work, viewpoint or "", names, all_events)
+
         # ---- pins and exclusions
         by_key: dict[str, _Candidate] = {}
         for candidate in work.candidates:
@@ -1093,7 +1116,16 @@ class MaterialSelectionService:
                 by_key[key].pinned = True
                 continue
             pinned = self._pinned_candidate(
-                key, writer, point, order, events, layout, propositions, stances_by_id, items, names
+                key,
+                restricted,
+                point,
+                order,
+                events,
+                layout,
+                propositions,
+                stances_by_id,
+                items,
+                names,
             )
             if isinstance(pinned, str):
                 raise AISelectionBlocked({"key": key, "reason": pinned})
@@ -1197,9 +1229,15 @@ class MaterialSelectionService:
                 required_sources.add(name)
 
         # ---- confirmed facts with the request focus (pins/exclusions of facts apply)
-        memory_source, recall = self._control._memory.focused_source(
-            chapter_id, control.selection_policy(chapter_id), focus
-        )
+        if solo:
+            # Confirmed manuscript facts are narrative-level: whether this character knows
+            # them is not recorded, so a simulation never receives them by default.
+            memory_source, recall = None, None
+            work.notes.append("推演只用该人物可接触的资料;正文事实、设定与作者计划不默认附带")
+        else:
+            memory_source, recall = self._control._memory.focused_source(
+                chapter_id, control.selection_policy(chapter_id), focus
+            )
         fact_items: list[SelectionItem] = []
         if recall is not None:
             for fact in recall.selected:
@@ -1246,13 +1284,14 @@ class MaterialSelectionService:
         # ---- withheld secrets for a writer: active propositions nobody on stage holds and
         # the reader has not been shown. They may not reach the writer via any source.
         withheld: tuple[tuple[str, str], ...] = ()
-        if writer:
+        if restricted:
             withheld = tuple(
                 (item.id, item.text)
                 for item in propositions.values()
                 if item.status == "active"
                 and item.id not in work.available_propositions
-                and item.id not in reader_known
+                # What the reader knows is still a secret to a character who does not.
+                and (solo or item.id not in reader_known)
             )
 
         manifest_items = tuple(
@@ -1308,7 +1347,41 @@ class MaterialSelectionService:
             required_sources=frozenset(required_sources),
             excluded_sources=excluded_sources,
             withheld=withheld,
+            item_texts=tuple(
+                (candidate.key, candidate.text) for candidate, _cost in included if candidate.text
+            ),
         )
+
+    @staticmethod
+    def _reachable(
+        work: "_Plan", character_id: str, names: dict[str, str], events: dict[str, Event]
+    ) -> list["_Candidate"]:
+        """P1-05: drop candidates the simulated character cannot reach, with reasons."""
+        name = names.get(character_id, "人物")
+        kept: list[_Candidate] = []
+        for candidate in work.candidates:
+            reason = ""
+            if candidate.visibility in ("plan", "reader_known", "truth"):
+                reason = "作者计划、读者已知或真相不是人物可接触的资料，不作为行动依据"
+            elif candidate.kind == "entity":
+                reason = "作者词条说明不一定为该人物所知，推演不默认附带"
+            elif candidate.kind == "event":
+                event = events.get(candidate.key.partition(":")[2])
+                if event is None or character_id not in event.character_ids:
+                    reason = f"{name}未参与此事件，是否知情未记录，不作为推演依据"
+            if reason:
+                work.omit(
+                    candidate.key,
+                    candidate.kind,
+                    candidate.title,
+                    candidate.source,
+                    reason,
+                    references=candidate.references,
+                    visibility=candidate.visibility,
+                )
+                continue
+            kept.append(candidate)
+        return kept
 
     def _pinned_candidate(
         self,

@@ -113,6 +113,23 @@ from aiwebnovel.story_control.retrieval_models import (
 )
 from aiwebnovel.story_control.selection import MaterialSelectionService
 from aiwebnovel.story_control.service import StoryControlService
+from aiwebnovel.story_control.simulation import SimulationService
+from aiwebnovel.story_control.simulation_models import (
+    AdoptChoice,
+    AuthorReview,
+    PrepareSimulation,
+    SendSimulation,
+    SimulationConflict,
+    SimulationConsentRequired,
+    SimulationInvalid,
+    SimulationList,
+    SimulationNotFound,
+    SimulationOptionInvalid,
+    SimulationOutputInvalid,
+    SimulationSceneChanged,
+    SimulationVersionConflict,
+    SimulationView,
+)
 from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 from aiwebnovel.story_control.timeline_extraction_models import (
     AdoptTimelineCards,
@@ -168,6 +185,14 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
     KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
     CharacterTraitsVersionConflict: (412, "CHARACTER_TRAITS_VERSION_CONFLICT"),
+    SimulationConflict: (409, "STORY_SIMULATION_CONFLICT"),
+    SimulationVersionConflict: (412, "STORY_SIMULATION_VERSION_CONFLICT"),
+    SimulationInvalid: (422, "STORY_SIMULATION_INVALID"),
+    SimulationNotFound: (404, "STORY_SIMULATION_NOT_FOUND"),
+    SimulationConsentRequired: (403, "STORY_SIMULATION_CONSENT_REQUIRED"),
+    SimulationOptionInvalid: (422, "STORY_SIMULATION_OPTION_INVALID"),
+    SimulationSceneChanged: (409, "STORY_SIMULATION_SCENE_CHANGED"),
+    SimulationOutputInvalid: (422, "STORY_SIMULATION_OUTPUT_INVALID"),
 }
 
 
@@ -197,6 +222,22 @@ def get_plan_proposal_service(request: Request) -> PlanProposalService:
             status_code=503,
         )
     return proposals
+
+
+def get_simulation_service(request: Request) -> SimulationService:
+    simulations = get_story_control_service(request).simulation_service
+    if not isinstance(simulations, SimulationService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return simulations
+
+
+def get_simulation_query(request: Request) -> str | None:
+    _only(request, frozenset({"chapter_id"}))
+    return _single(request, "chapter_id")
 
 
 def get_foreshadow_service(request: Request) -> ForeshadowExtractionService:
@@ -440,6 +481,8 @@ Json = Annotated[None, Depends(require_json)]
 Proposals = Annotated[PlanProposalService, Depends(get_plan_proposal_service)]
 Extractions = Annotated[ForeshadowExtractionService, Depends(get_foreshadow_service)]
 Timelines = Annotated[TimelineExtractionService, Depends(get_timeline_extraction_service)]
+Simulations = Annotated[SimulationService, Depends(get_simulation_service)]
+IfMatch = Annotated[int, Depends(get_if_match_version)]
 
 
 def create_story_control_router(*, api_prefix: str) -> APIRouter:
@@ -1172,6 +1215,108 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         return _invoke(
             response, lambda: service.entity_history(project_id, entity_id), project=True
         )
+
+    simulations = project + "/story-simulations"
+
+    def _simulation_tag(response: Response, view: SimulationView) -> SimulationView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(simulations, response_model=SimulationList)
+    def list_simulations(
+        project_id: str,
+        response: Response,
+        service: Simulations,
+        chapter_id: Annotated[str | None, Depends(get_simulation_query)],
+    ) -> SimulationList:
+        return _invoke(
+            response, lambda: service.list_simulations(project_id, chapter_id), project=True
+        )
+
+    @router.post(simulations, response_model=SimulationView, status_code=201)
+    def prepare_simulation(
+        project_id: str,
+        payload: PrepareSimulation,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+    ) -> SimulationView:
+        # Selects each character's reachable material and freezes the request; no model.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _simulation_tag(response, view)
+
+    @router.get(simulations + "/{simulation_id}", response_model=SimulationView)
+    def get_simulation(
+        project_id: str, simulation_id: str, response: Response, service: Simulations
+    ) -> SimulationView:
+        view = _invoke(response, lambda: service.get(project_id, simulation_id), project=True)
+        return _simulation_tag(response, view)
+
+    @router.get(simulations + "/{simulation_id}/estimate", response_model=SendEstimate)
+    def estimate_simulation(
+        project_id: str, simulation_id: str, response: Response, service: Simulations
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, simulation_id), project=True)
+
+    @router.post(simulations + "/{simulation_id}/send", response_model=SimulationView)
+    def send_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: SendSimulation,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, simulation_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _simulation_tag(response, view)
+
+    @router.put(simulations + "/{simulation_id}/review", response_model=SimulationView)
+    def review_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: AuthorReview,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        # The author's edits, merges, discards and anomalies; writes no story data.
+        view = _invoke(
+            response,
+            lambda: service.review(project_id, simulation_id, version, payload),
+            project=True,
+        )
+        return _simulation_tag(response, view)
+
+    @router.post(simulations + "/{simulation_id}/adopt", response_model=SimulationView)
+    def adopt_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: AdoptChoice,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        # Writes only the chosen option into the chosen scene's goal (a plan revision).
+        view = _invoke(
+            response,
+            lambda: service.adopt(
+                project_id,
+                simulation_id,
+                version,
+                payload.choice,
+                payload.scene_id,
+                payload.scene_version,
+            ),
+            project=True,
+        )
+        return _simulation_tag(response, view)
 
     @router.post(chapter + "/material-selection/preview", response_model=SelectionPreview)
     def material_selection_preview(

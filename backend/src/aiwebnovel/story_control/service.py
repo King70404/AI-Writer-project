@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
     from aiwebnovel.story_control.selection import MaterialSelectionService
+    from aiwebnovel.story_control.simulation import SimulationService
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
 GUIDE_CHARACTER_LIMIT = 4_000
@@ -184,6 +185,8 @@ class StoryControlService:
         self.situation_service: CharacterSituationService | None = None
         # P1-04 retrieval terms and the material selection for new chapters/scenes.
         self.material_service: MaterialSelectionService | None = None
+        # P1-05 character action simulations; composed with planning and the gateway.
+        self.simulation_service: SimulationService | None = None
 
     # ------------------------------------------------------------------ helpers
 

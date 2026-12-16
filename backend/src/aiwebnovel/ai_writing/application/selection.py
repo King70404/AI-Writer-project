@@ -18,7 +18,9 @@ from aiwebnovel.ai_writing.application.models import (
     SelectionManifest,
 )
 
-Purpose = Literal["writer", "reviewer"]
+# "character": one character's action simulation (P1-05) sees only what that character
+# can reach: their own beliefs, situation, profile and the events they took part in.
+Purpose = Literal["writer", "reviewer", "character"]
 # Secrets shorter than this match too much ordinary prose to be checked verbatim.
 MIN_SECRET_LENGTH = 4
 
@@ -30,6 +32,8 @@ class SelectionRequest:
     scene_target: SceneTarget | None = None
     story_event_id: str | None = None
     branch_id: str | None = None
+    # Required for the "character" purpose: whose reachable material to select.
+    character_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,8 @@ class SelectionResult:
     withheld: tuple[tuple[str, str], ...] = ()
     # Sources allowed to name a withheld text because they state it as a prohibition.
     leak_exempt_sources: frozenset[str] = field(default_factory=lambda: frozenset({"scene_goal"}))
+    # (item key, text) of every included lead item, so a request can cite single items.
+    item_texts: tuple[tuple[str, str], ...] = ()
 
 
 SelectionReader = Callable[[SelectionRequest], SelectionResult]
