@@ -4,11 +4,23 @@ from collections.abc import Callable
 from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import ValidationError
 
 from aiwebnovel.ai_writing.web import map_error, require_json
+from aiwebnovel.api.etags import InvalidIfMatch, format_strong_etag, parse_strong_if_match
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
 from aiwebnovel.project.errors import ProjectNotFound
+from aiwebnovel.story_control.character_situation import CharacterSituationService
+from aiwebnovel.story_control.character_situation_models import (
+    CharacterSituation,
+    CharacterTraits,
+    CharacterTraitsVersionConflict,
+    SaveTraits,
+    SituationQuery,
+    TraitsHistory,
+    TraitsView,
+)
 from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
 from aiwebnovel.story_control.foreshadow_models import (
     AdoptForeshadowCards,
@@ -29,6 +41,21 @@ from aiwebnovel.story_control.foreshadow_models import (
     SendExtraction,
     UndoForeshadowAdoption,
 )
+from aiwebnovel.story_control.knowledge import KnowledgeService
+from aiwebnovel.story_control.knowledge_models import (
+    HolderKind,
+    KnowledgeAtQuery,
+    KnowledgeBoard,
+    KnowledgeHistory,
+    KnowledgeInvalid,
+    KnowledgeNotFound,
+    KnowledgeSnapshot,
+    KnowledgeVersionConflict,
+    Proposition,
+    SaveProposition,
+    SaveStance,
+    Stance,
+)
 from aiwebnovel.story_control.models import (
     ArcPlan,
     ChapterGuide,
@@ -45,6 +72,7 @@ from aiwebnovel.story_control.models import (
     SaveState,
     SaveThread,
     State,
+    StateDocument,
     StoryControlConflict,
     StoryControlCycle,
     StoryControlInvalid,
@@ -52,6 +80,7 @@ from aiwebnovel.story_control.models import (
     Thread,
     ThreadStatus,
     Timeline,
+    UpdateState,
 )
 from aiwebnovel.story_control.proposal_models import (
     AdoptCards,
@@ -120,6 +149,10 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     TimelineNotFound: (404, "TIMELINE_EXTRACTION_NOT_FOUND"),
     TimelineConsentRequired: (403, "TIMELINE_EXTRACTION_CONSENT_REQUIRED"),
     TimelineOutputInvalid: (422, "TIMELINE_EXTRACTION_OUTPUT_INVALID"),
+    KnowledgeInvalid: (422, "STORY_KNOWLEDGE_INVALID"),
+    KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
+    KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
+    CharacterTraitsVersionConflict: (412, "CHARACTER_TRAITS_VERSION_CONFLICT"),
 }
 
 
@@ -264,7 +297,118 @@ def get_fact_query(request: Request) -> dict[str, object]:
     }
 
 
+def get_knowledge_service(request: Request) -> KnowledgeService:
+    knowledge = get_story_control_service(request).knowledge_service
+    if not isinstance(knowledge, KnowledgeService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return knowledge
+
+
+def get_if_match_version(request: Request) -> int:
+    """Require exactly one canonical strong ETag, as every other versioned resource does."""
+    values = request.headers.getlist("If-Match")
+    if not values:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if len(values) != 1:
+        raise AppError(code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400)
+    try:
+        return int(parse_strong_if_match(values[0]))
+    except InvalidIfMatch:
+        raise AppError(
+            code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400
+        ) from None
+
+
+def get_optional_if_match_version(request: Request) -> int | None:
+    """Accept an optional strong ETag; a present but malformed one is still rejected."""
+    if not request.headers.getlist("If-Match"):
+        return None
+    return get_if_match_version(request)
+
+
+def _state_update(payload: UpdateState, header_version: int | None) -> tuple[SaveState, bool]:
+    """Resolve the expected version from ``If-Match`` or the legacy ``expected_version``."""
+    body_version = payload.expected_version
+    if header_version is None and body_version is None:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if header_version is not None and body_version is not None and header_version != body_version:
+        raise AppError(
+            code="INVALID_IF_MATCH",
+            message="If-Match and expected_version disagree.",
+            status_code=400,
+        )
+    version = header_version if header_version is not None else body_version
+    assert version is not None
+    # The document fields were already validated as ``UpdateState``; reuse them as-is.
+    document = {name: getattr(payload, name) for name in StateDocument.model_fields}
+    data = SaveState.model_construct(**document, expected_version=version)
+    return data, header_version is not None
+
+
+_HOLDERS = frozenset(get_args(HolderKind))
+
+
+def get_knowledge_query(request: Request) -> KnowledgeAtQuery:
+    _only(
+        request,
+        frozenset({"holder", "character_id", "at_event_id", "at_chapter_id", "branch_id"}),
+    )
+    holder = _single(request, "holder")
+    if holder not in _HOLDERS:
+        raise _invalid_query()
+    try:
+        return KnowledgeAtQuery.model_validate(
+            {
+                "holder": holder,
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "at_chapter_id": _single(request, "at_chapter_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
+def get_situation_service(request: Request) -> CharacterSituationService:
+    situations = get_story_control_service(request).situation_service
+    if not isinstance(situations, CharacterSituationService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return situations
+
+
+def get_situation_query(request: Request) -> SituationQuery:
+    _only(request, frozenset({"character_id", "at_event_id", "branch_id"}))
+    try:
+        return SituationQuery.model_validate(
+            {
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
+Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
 Json = Annotated[None, Depends(require_json)]
 Proposals = Annotated[PlanProposalService, Depends(get_plan_proposal_service)]
 Extractions = Annotated[ForeshadowExtractionService, Depends(get_foreshadow_service)]
@@ -678,22 +822,37 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
     def create_state(
         project_id: str, payload: SaveState, response: Response, service: Service, _json: Json
     ) -> State:
-        return _invoke(
+        saved = _invoke(
             response, lambda: service.save_state(project_id, None, payload), project=True
         )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.put(project + "/state-intervals/{state_id}", response_model=State)
     def update_state(
         project_id: str,
         state_id: str,
-        payload: SaveState,
+        payload: UpdateState,
         response: Response,
         service: Service,
         _json: Json,
+        if_match: Annotated[int | None, Depends(get_optional_if_match_version)],
     ) -> State:
-        return _invoke(
-            response, lambda: service.save_state(project_id, state_id, payload), project=True
-        )
+        data, conditional = _state_update(payload, if_match)
+        try:
+            saved = _invoke(
+                response, lambda: service.save_state(project_id, state_id, data), project=True
+            )
+        except AppError as error:
+            if conditional and error.code == "STORY_CONTROL_CONFLICT":
+                raise AppError(
+                    code="STATE_INTERVAL_VERSION_CONFLICT",
+                    message="The state interval changed; reload it before saving.",
+                    status_code=412,
+                ) from None
+            raise
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.get(project + "/facts/search", response_model=FactSearchPage)
     def search_facts(
@@ -751,5 +910,190 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         _json: Json,
     ) -> RecallPreview:
         return _invoke(response, lambda: service.recall_preview(chapter_id, payload))
+
+    knowledge = project + "/story-knowledge"
+
+    @router.get(knowledge, response_model=KnowledgeBoard)
+    def knowledge_board(project_id: str, response: Response, request: Request) -> KnowledgeBoard:
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.board(project_id), project=True)
+
+    @router.get(knowledge + "/at", response_model=KnowledgeSnapshot)
+    def knowledge_at(
+        project_id: str,
+        response: Response,
+        request: Request,
+        query: Annotated[KnowledgeAtQuery, Depends(get_knowledge_query)],
+    ) -> KnowledgeSnapshot:
+        # Read-only: cut by story time for characters, by narration for the reader.
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.knowledge_at(project_id, query), project=True)
+
+    def _tagged[T: (Proposition, Stance)](response: Response, item: T) -> T:
+        response.headers["ETag"] = format_strong_etag(item.version)
+        return item
+
+    @router.post(knowledge + "/propositions", response_model=Proposition, status_code=201)
+    def create_proposition(
+        project_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, None, payload, 0),
+                project=True,
+            ),
+        )
+
+    @router.put(knowledge + "/propositions/{proposition_id}", response_model=Proposition)
+    def update_proposition(
+        project_id: str,
+        proposition_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, proposition_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.post(knowledge + "/stances", response_model=Stance, status_code=201)
+    def create_stance(
+        project_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response, lambda: service.save_stance(project_id, None, payload, 0), project=True
+            ),
+        )
+
+    @router.put(knowledge + "/stances/{stance_id}", response_model=Stance)
+    def update_stance(
+        project_id: str,
+        stance_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_stance(project_id, stance_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.get(
+        knowledge + "/propositions/{proposition_id}/revisions", response_model=KnowledgeHistory
+    )
+    def proposition_history(
+        project_id: str, proposition_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response,
+            lambda: service.history(project_id, "proposition", proposition_id),
+            project=True,
+        )
+
+    @router.get(knowledge + "/stances/{stance_id}/revisions", response_model=KnowledgeHistory)
+    def stance_history(
+        project_id: str, stance_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response, lambda: service.history(project_id, "stance", stance_id), project=True
+        )
+
+    situation = project + "/character-situation"
+    traits = project + "/character-traits/{character_id}"
+
+    @router.get(situation, response_model=CharacterSituation)
+    def character_situation(
+        project_id: str,
+        response: Response,
+        service: Situations,
+        query: Annotated[SituationQuery, Depends(get_situation_query)],
+    ) -> CharacterSituation:
+        # Read-only and model-free: cut by story time; unordered items come back "unknown".
+        return _invoke(
+            response, lambda: service.character_situation_at(project_id, query), project=True
+        )
+
+    @router.get(traits, response_model=TraitsView)
+    def character_traits(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsView:
+        view = _invoke(response, lambda: service.traits(project_id, character_id), project=True)
+        if view.traits is not None:
+            response.headers["ETag"] = format_strong_etag(view.traits.version)
+        return view
+
+    @router.post(traits, response_model=CharacterTraits, status_code=201)
+    def create_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, 0),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(traits, response_model=CharacterTraits)
+    def update_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(traits + "/revisions", response_model=TraitsHistory)
+    def character_traits_history(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsHistory:
+        return _invoke(
+            response, lambda: service.traits_history(project_id, character_id), project=True
+        )
 
     return router

@@ -41,6 +41,7 @@ from aiwebnovel.ai_writing.chapter_draft_models import (
     step_upper,
 )
 from aiwebnovel.ai_writing.errors import AIContextChanged, AIProviderUnavailable
+from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
@@ -138,6 +139,7 @@ def _summary(draft: ChapterDraft, version: int) -> ChapterDraftSummary:
         edited=sum(item.edited_text is not None for item in draft.segments),
         generated_characters=draft.generated_characters,
         writing_job_id=draft.writing_job_id,
+        scene_target=draft.scene_target,
         created_at=draft.created_at,
     )
 
@@ -170,13 +172,17 @@ class ChapterDraftService:
         max_segments: int = 10,
         max_output_characters: int = 3000,
         writing_job_id: str | None = None,
+        scene_id: str | None = None,
+        scene_version: str | None = None,
     ) -> ChapterDraftView:
         """Freeze the chapter's saved revision, context and quota; never calls a model."""
         chapter_id = str(ChapterId.parse(chapter_id))
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", profile_id):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", profile_id) or (scene_id is None) != (
+            scene_version is None
+        ):
             raise ChapterDraftInvalid
         before = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
-        context = self._context_builder.build(chapter_id)
+        context = self._context_builder.build(chapter_id, scene_id, scene_version)
         after = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         if before.current_revision_id != after.current_revision_id:
             raise AIContextChanged
@@ -201,7 +207,7 @@ class ChapterDraftService:
                 dependencies=[
                     [item.source, key, rev]
                     for item in context.manifest.sources
-                    if item.source in ("previous_chapter", "story_memory")
+                    if item.source in ("previous_chapter", "story_memory", "scene_goal")
                     and item.omitted_reason is None
                     for key, rev in item.references
                 ],
@@ -218,6 +224,7 @@ class ChapterDraftService:
                 character_count=int(manifest["character_count"]),
             ),
             writing_job_id=writing_job_id,
+            scene_target=SceneTargetRecord.of(context.scene_target),
             created_at=now,
             updated_at=now,
         )

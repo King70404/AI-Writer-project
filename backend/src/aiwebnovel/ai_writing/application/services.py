@@ -71,3 +71,11 @@ class AIWritingService:
         if type(generated) is not GeneratedText:
             raise AIProviderInvalidResponse
         return GenerationCandidate(operation, generated.text, generated.model, context.manifest)
+
+
+# Shared by step-by-step runs and chapter drafts. Author text stays in the data messages.
+SCENE_GOAL_PROMPT = (
+    "本次只服务于上下文[scene_goal]中的本步目标场景:以其中的视角、开场局面和行动目的为准，"
+    "围绕未决问题推进，达到结束条件即可停在自然处，不要提前写其他场景。"
+    "禁露事项在本场不得揭示、暗示或由人物说破;标为未记录的字段不要自行补设。"
+)

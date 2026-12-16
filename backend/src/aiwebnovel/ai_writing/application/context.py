@@ -8,8 +8,13 @@ from aiwebnovel.ai_writing.application.models import (
     ContextManifest,
     ContextSource,
     MethodSource,
+    SceneTarget,
 )
-from aiwebnovel.ai_writing.errors import AIContextChanged, AIRequiredMethodsOverflow
+from aiwebnovel.ai_writing.errors import (
+    AIContextChanged,
+    AIRequiredMethodsOverflow,
+    AISceneGoalChanged,
+)
 from aiwebnovel.character.application.queries import ListCharactersForProjectQuery
 from aiwebnovel.character.application.services import CharacterQueryService
 from aiwebnovel.novel_structure.application.queries import (
@@ -85,7 +90,7 @@ class _Assembly:
         if source not in self.included:
             self.included.append(source)
 
-    def finish(self) -> ChapterWritingContext:
+    def finish(self, scene_target: SceneTarget | None = None) -> ChapterWritingContext:
         return ChapterWritingContext(
             "".join(self.parts),
             ContextManifest(
@@ -95,6 +100,7 @@ class _Assembly:
                 self.count,
                 tuple(self.sources),
             ),
+            scene_target,
         )
 
 
@@ -106,14 +112,23 @@ class ChapterWritingContextBuilder:
         story_bibles: StoryBibleQueryService,
         characters: CharacterQueryService,
         extra_source_reader: Callable[[str], tuple[ContextSource, ...]] | None = None,
+        scene_goal_reader: (
+            Callable[[str, str, str | None], tuple[ContextSource, SceneTarget]] | None
+        ) = None,
     ) -> None:
         self._structure = structure
         self._projects = projects
         self._story_bibles = story_bibles
         self._characters = characters
         self._extra_source_reader = extra_source_reader
+        self._scene_goal_reader = scene_goal_reader
 
-    def build(self, chapter_id: str) -> ChapterWritingContext:
+    def build(
+        self,
+        chapter_id: str,
+        scene_id: str | None = None,
+        scene_version: str | None = None,
+    ) -> ChapterWritingContext:
         chapter = self._structure.get_chapter(GetChapterQuery(chapter_id))
         content = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         if (
@@ -136,6 +151,27 @@ class ChapterWritingContextBuilder:
             tail=True,
             references=((chapter.chapter_id, content.current_revision_id),),
         )
+        scene_target = None
+        if scene_id is not None:
+            # P1-03: the selected scene goal comes right after the manuscript, ahead of
+            # broad background, so the writer sees this step's purpose and limits first.
+            if self._scene_goal_reader is None:
+                raise AISceneGoalChanged
+            goal_source, scene_target = self._scene_goal_reader(chapter_id, scene_id, scene_version)
+            result.add(
+                goal_source.source,
+                goal_source.text,
+                12_000,
+                references=goal_source.references,
+            )
+            assembled = result.sources[-1]
+            if assembled.truncated or assembled.omitted_reason is not None:
+                # A partial goal could drop a forbidden reveal: refuse instead.
+                raise AISceneGoalChanged
+            result.sources[-1] = replace(
+                assembled, reason=goal_source.reason, truncated=goal_source.truncated
+            )
+            result.truncated |= goal_source.truncated
         if self._extra_source_reader is not None:
             # Author-selected plans and immutable rule versions take priority over
             # broad background. Preserve their provenance and omission diagnostics.
@@ -254,4 +290,4 @@ class ChapterWritingContextBuilder:
             3_000,
             references=((project.project_id, project.current_revision_id),) if project else (),
         )
-        return result.finish()
+        return result.finish(scene_target)

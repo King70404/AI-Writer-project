@@ -1,9 +1,17 @@
 import {
   sceneSummary,
+  sceneHasEvidence,
+  type DoneBasis,
   type SceneAction,
   type SceneStatus,
   type StepSceneProgress,
 } from "./client";
+
+const DONE_BASIS: Record<DoneBasis, string> = {
+  adoption: "依据：本场采用记录",
+  manual: "依据：作者手动确认",
+  unknown: "依据未记录（旧记录），需重新核对",
+};
 
 const SCENE_STATUS: Record<SceneStatus, string> = {
   pending: "待写",
@@ -20,7 +28,11 @@ export function SceneProgress({
   readonly progress: StepSceneProgress;
   readonly editable: boolean;
   readonly busy: boolean;
-  readonly onMark: (action: SceneAction, sceneId?: string) => void;
+  readonly onMark: (
+    action: SceneAction,
+    sceneId?: string,
+    basis?: "adoption" | "manual",
+  ) => void;
 }) {
   const next = progress.scenes.find(
     (scene) => scene.scene_id === progress.next_scene_id,
@@ -76,6 +88,9 @@ export function SceneProgress({
                 {progress.target_scene_id === scene.scene_id
                   ? " · 本步目标"
                   : ""}
+                {scene.status === "done" && scene.done_basis
+                  ? ` · ${DONE_BASIS[scene.done_basis]}`
+                  : ""}
                 {scene.status === "pending" ? (
                   <>
                     {" "}
@@ -92,10 +107,19 @@ export function SceneProgress({
                     <button
                       type="button"
                       aria-label={`标记完成：${name}`}
-                      disabled={locked || !progress.has_adopted}
-                      onClick={() => onMark("done", scene.scene_id)}
+                      title="需要为本场准备并经你采用的候选作为依据"
+                      disabled={locked || !sceneHasEvidence(progress, scene)}
+                      onClick={() => onMark("done", scene.scene_id, "adoption")}
                     >
-                      标记完成
+                      按采用记录完成
+                    </button>{" "}
+                    <button
+                      type="button"
+                      aria-label={`手动确认完成：${name}`}
+                      disabled={locked}
+                      onClick={() => onMark("done", scene.scene_id, "manual")}
+                    >
+                      手动确认完成
                     </button>{" "}
                     <button
                       type="button"
@@ -125,9 +149,13 @@ export function SceneProgress({
         </ol>
       ) : null}
       {!progress.has_adopted && progress.total > 0 ? (
-        <p>采用本章候选后才能标记场景完成。</p>
+        <p>
+          采用本章候选后才能按采用记录完成；也可以手动确认完成，会单独标明。
+        </p>
       ) : null}
-      <p>场景标记只由你决定；生成或采用候选不会自动改变场景进度。</p>
+      <p>
+        场景标记只由你决定；生成或采用候选不会自动改变场景进度。按采用记录完成只认为该场景准备并采用的候选，采用其他段落不会让本场自动算完成；手动确认会单独标明。
+      </p>
     </section>
   );
 }

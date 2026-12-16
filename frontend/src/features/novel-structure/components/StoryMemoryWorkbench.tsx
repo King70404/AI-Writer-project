@@ -4,6 +4,7 @@ import { OperationSendGuard } from "../../usage/components/SendEstimatePanel";
 import { Link } from "react-router";
 import { RecallExplanation } from "../../story-control/components/ChapterStoryControl";
 import type { ModelProfile } from "../api/ai-workflow";
+import { sceneTargetLabel, type SceneGoalSelection } from "../api/scene-goal";
 import {
   storyMemoryClient,
   memoryError,
@@ -28,6 +29,7 @@ export function StoryMemoryWorkbench({
   profile,
   disabled,
   onRewrite,
+  sceneGoal = null,
   client = storyMemoryClient,
 }: {
   readonly projectId: string;
@@ -41,6 +43,8 @@ export function StoryMemoryWorkbench({
     revision: string,
   ) => void;
   readonly client?: StoryMemoryClient;
+  /** P1-03：本步目标场景；准备评审时作为评审依据冻结。 */
+  readonly sceneGoal?: SceneGoalSelection | null;
 }) {
   const [workspace, setWorkspace] = useState<MemoryWorkspace | null>(null);
   const [busy, setBusy] = useState(false);
@@ -134,12 +138,15 @@ export function StoryMemoryWorkbench({
   };
   const prepare = async () => {
     if (!profile) return;
-    const review = await client.prepare(
-      projectId,
-      chapterId,
-      sourceRevision,
-      profile.id,
-    );
+    const review = await (sceneGoal
+      ? client.prepare(
+          projectId,
+          chapterId,
+          sourceRevision,
+          profile.id,
+          sceneGoal,
+        )
+      : client.prepare(projectId, chapterId, sourceRevision, profile.id));
     if (alive.current) {
       setSelectedId(review.id);
       setConsentId("");
@@ -343,9 +350,15 @@ export function StoryMemoryWorkbench({
           <p>
             模型：{selected.model.name}；已尝试 {selected.attempts}/3 次。
           </p>
+          <p>
+            评审依据：
+            {selected.scene_target
+              ? sceneTargetLabel(selected.scene_target)
+              : "未指定本步目标场景（只查正文与已确认事实）"}
+          </p>
           {selected.stale ? (
             <p role="status">
-              正文或依据事实已变化，此评审仅供追溯。请重新准备评审。
+              正文、依据事实或本步目标已变化，此评审仅供追溯。请重新准备评审。
             </p>
           ) : null}
           <details>

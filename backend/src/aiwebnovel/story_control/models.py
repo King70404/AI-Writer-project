@@ -16,6 +16,7 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,60}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Note = Annotated[str, StringConstraints(max_length=2000)]
 Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+SceneKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 MAX_GOALS = 500
 MAX_THREADS = 1000
@@ -32,7 +33,29 @@ LinkStatus = Literal["planned", "reflected", "deferred", "abandoned"]
 ThreadStatus = Literal["planned", "planted", "advancing", "paid_off", "abandoned"]
 ThreadPriority = Literal["high", "normal", "low"]
 AnchorRole = Literal["setup", "advance", "payoff"]
-StateAttribute = Literal["identity", "injury", "possession", "knowledge", "other"]
+# F03 batch extraction proposes only these original attributes; the model prompt is unchanged.
+ExtractedStateAttribute = Literal["identity", "injury", "possession", "knowledge", "other"]
+# P1-02 adds situation kinds to the same author-owned character state intervals, so adopted
+# F03 states and author-entered situation items stay one authority (one record type).
+StateAttribute = Literal[
+    "identity",
+    "injury",
+    "possession",
+    "knowledge",
+    "other",
+    "relation",
+    "status",
+    "promise",
+    "ability_cost",
+    "location",
+    "resource",
+    "choice",
+    "stance",
+]
+# possession only: owns, merely holds, lent out to / borrowed from the counterpart character.
+Holding = Literal["owns", "holds", "lent_out", "borrowed"]
+MEASURED_ATTRIBUTES: frozenset[str] = frozenset({"relation", "resource"})
+MAX_STATE_EVIDENCE = 10
 ControlKind = Literal["goal", "thread", "event", "state", "recall_policy"]
 
 
@@ -181,18 +204,34 @@ class EventDocument(ControlModel):
     after_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
     before_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
     archived: bool = False
+    # P1-01. Every field below is optional; events saved before P1-01 have none of them and
+    # read back as "unknown" (no simultaneity, no scene step, no viewpoint, main line).
+    simultaneous_event_ids: list[Identifier] = Field(default_factory=list, max_length=20)
+    # The scene inside the narrating chapter (a chapter-plan scene id or the author's label)
+    # and the action step inside that scene; equal steps in one scene are simultaneous.
+    scene_key: SceneKey | None = None
+    scene_step: int | None = Field(default=None, ge=1, le=10_000)
+    viewpoint_character_id: Identifier | None = None
+    # Minimal branch marker: None is the shared main line; a label is an alternative line
+    # that sees the main line plus itself and never another branch.
+    branch_id: Identifier | None = None
 
     def _texts(self) -> list[str]:
-        return [self.title, self.description, self.story_time]
+        return [self.title, self.description, self.story_time, self.scene_key or ""]
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
-        if not (
-            _unique(self.character_ids)
-            and _unique(self.after_event_ids)
-            and _unique(self.before_event_ids)
-        ) or set(self.after_event_ids) & set(self.before_event_ids):
+        relations = (self.after_event_ids, self.before_event_ids, self.simultaneous_event_ids)
+        if not (_unique(self.character_ids) and all(_unique(item) for item in relations)) or (
+            set(self.after_event_ids) & set(self.before_event_ids)
+            or set(self.simultaneous_event_ids)
+            & (set(self.after_event_ids) | set(self.before_event_ids))
+        ):
             raise ValueError("Relations must not repeat or contradict each other.")
+        if self.scene_key is not None and self.chapter_id is None:
+            raise ValueError("A scene belongs to the chapter that narrates the event.")
+        if self.scene_step is not None and self.scene_key is None:
+            raise ValueError("An action step is counted inside one scene.")
         return self
 
 
@@ -200,28 +239,72 @@ class SaveEvent(EventDocument):
     expected_version: int = Field(ge=0)
 
 
+class StateEvidence(ControlModel):
+    chapter_id: Identifier
+    chapter_revision_id: Identifier
+    quote: Quote
+
+    def _texts(self) -> list[str]:
+        return [self.quote]
+
+
 class StateDocument(ControlModel):
     character_id: Identifier
     attribute: StateAttribute
     label: Title
     value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
-    start_event_id: Identifier
+    # P1-02: None means "when it began is unknown"; states saved before P1-02 always have one.
+    start_event_id: Identifier | None = None
     end_event_id: Identifier | None = None
     fact_ids: list[Identifier] = Field(default_factory=list, max_length=12)
+    # Withdrawn (no longer taking effect); a P1-02 withdrawal records why.
     archived: bool = False
+    # P1-02. Every field below is optional; states saved before P1-02 read back without them
+    # ("unknown": no counterpart, no measure, main line, no quoted evidence).
+    # The other character a one-way relation, promise, loan or stance points at.
+    target_character_id: Identifier | None = None
+    # The author's own scale (trust -100..100, coins, charges left); never inferred.
+    measure: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)
+    holding: Holding | None = None
+    branch_id: Identifier | None = None
+    evidence: list[StateEvidence] = Field(default_factory=list, max_length=MAX_STATE_EVIDENCE)
+    note: Note = ""
+    withdraw_reason: Note = ""
 
     def _texts(self) -> list[str]:
-        return [self.label, self.value]
+        return [self.label, self.value, self.note, self.withdraw_reason]
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
-        if self.end_event_id == self.start_event_id or not _unique(self.fact_ids):
+        if (
+            self.start_event_id is not None and self.end_event_id == self.start_event_id
+        ) or not _unique(self.fact_ids):
             raise ValueError("A state interval needs distinct start and end events.")
+        if self.withdraw_reason and not self.archived:
+            raise ValueError("Only a withdrawn state carries a withdrawal reason.")
+        if self.target_character_id is not None and self.target_character_id == self.character_id:
+            raise ValueError("The counterpart must be someone else.")
+        if self.attribute == "relation" and self.target_character_id is None:
+            raise ValueError("A one-way relation names the other character.")
+        if self.holding is not None and self.attribute != "possession":
+            raise ValueError("Only a possession records how it is held.")
+        if self.holding in ("lent_out", "borrowed") and self.target_character_id is None:
+            raise ValueError("A loan names the other character.")
+        if self.measure is not None and self.attribute not in MEASURED_ATTRIBUTES:
+            raise ValueError("Only relations and resources carry a measure.")
+        if len({(item.chapter_id, item.quote) for item in self.evidence}) != len(self.evidence):
+            raise ValueError("Evidence must not repeat.")
         return self
 
 
 class SaveState(StateDocument):
     expected_version: int = Field(ge=0)
+
+
+class UpdateState(StateDocument):
+    """PUT body: the version may come from ``If-Match`` instead of the legacy body field."""
+
+    expected_version: int | None = Field(default=None, ge=0)
 
 
 class RecallPolicyDocument(ControlModel):
@@ -346,6 +429,10 @@ class EventView(ControlModel):
     story_order: int
     narrative_position: list[int] | None
     chapter_title: str | None
+    # P1-01: other active events at the same story moment (explicit or same scene step).
+    simultaneous_with: list[str] = Field(default_factory=list)
+    # False when no relation orders this event against any other: its place is a tie-break.
+    order_known: bool = True
 
 
 class StateView(ControlModel):

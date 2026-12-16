@@ -1,8 +1,9 @@
 """Immutable internal messages, candidates, and transparent context metadata."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from aiwebnovel.ai_writing.errors import AIProviderInvalidResponse, InvalidAIInput
 from aiwebnovel.novel_structure.errors import InvalidManuscriptContent
@@ -166,6 +167,7 @@ class ContextManifest:
 class ChapterWritingContext:
     text: str
     manifest: ContextManifest
+    scene_target: "SceneTarget | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,3 +176,56 @@ class GenerationCandidate:
     text: str
     model: str
     context: ContextManifest
+
+
+@dataclass(frozen=True, slots=True)
+class SceneTarget:
+    """P1-03: the frozen "本步目标" one request was prepared for.
+
+    ``scene_version`` is the content version of the scene (its beats and goal) in the plan
+    revision named here. Adoptions from a run or draft prepared for a scene count as that
+    scene's evidence only while the version matches. ``goal_recorded`` is False for scenes
+    saved before goals existed: the fields are then unknown, not empty decisions.
+    """
+
+    scene_id: str
+    title: str
+    plan_revision_id: str
+    plan_version: int
+    scene_version: str
+    goal_recorded: bool
+    pov_character_id: str | None = None
+    pov_character_name: str | None = None
+    opening_situation: str = ""
+    action_purpose: str = ""
+    open_questions: str = ""
+    end_condition: str = ""
+    forbidden_reveals: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SceneTarget":
+        """Rebuild from stored JSON, where the reveal list is a list."""
+        return cls(**{**data, "forbidden_reveals": tuple(data.get("forbidden_reveals") or ())})
+
+    def prompt_text(self) -> str:
+        """The labelled goal sent to the writer or reviewer; unknown fields stay unknown."""
+        unknown = "未记录(作者尚未填写，不得自行补设)"
+
+        def line(label: str, value: str) -> str:
+            return f"{label}: {value or ('未填写' if self.goal_recorded else unknown)}"
+
+        pov = self.pov_character_name or (
+            "未指定" if self.goal_recorded and self.pov_character_id is None else unknown
+        )
+        reveals = ";".join(self.forbidden_reveals) or ("无" if self.goal_recorded else unknown)
+        return "\n".join(
+            (
+                f"本步目标场景: {self.title or self.scene_id}(规划第 {self.plan_version} 版)",
+                f"视角人物: {pov}",
+                line("开场局面", self.opening_situation),
+                line("行动目的", self.action_purpose),
+                line("未决问题", self.open_questions),
+                line("结束条件", self.end_condition),
+                f"禁露事项(本场不得揭示或暗示): {reveals}",
+            )
+        )
