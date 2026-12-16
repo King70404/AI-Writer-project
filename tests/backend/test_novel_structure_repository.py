@@ -25,6 +25,7 @@ from aiwebnovel.novel_structure import (
     ChapterVolumeOwnershipMismatch,
     InvalidNovelStructureState,
     ManuscriptContent,
+    NovelStructureDataCorruption,
     NovelStructurePosition,
     NovelStructureProjectNotFound,
     NovelStructureRepositoryError,
@@ -382,3 +383,85 @@ def test_all_new_revision_tables_reject_update_and_delete(
             connection.exec_driver_sql(f"UPDATE {table} SET {column} = 'changed'")
         with database.engine.begin() as connection, pytest.raises(IntegrityError):
             connection.exec_driver_sql(f"DELETE FROM {table}")
+
+
+def test_book_order_listings_match_per_volume_reads_and_refuse_corruption(
+    tmp_path: Path,
+) -> None:
+    """P1-08: the whole-book listings skip prose but keep order and consistency checks."""
+    with repository_database(tmp_path) as database:
+        create_project(database, 1)
+        create_project(database, 2)
+        later_volume = volume_aggregate(1, project_value=1, position=2)
+        earlier_volume = volume_aggregate(2, project_value=1, position=1)
+        other_volume = volume_aggregate(3, project_value=2, position=1)
+        for item in (later_volume, earlier_volume, other_volume):
+            database.repository.create_volume(item)
+        moved = chapter_aggregate(earlier_volume, 1, position=1)
+        database.repository.create_chapter(moved)
+        database.repository.create_chapter(chapter_aggregate(earlier_volume, 2, position=2))
+        database.repository.create_chapter(chapter_aggregate(later_volume, 3, position=1))
+        database.repository.create_chapter(chapter_aggregate(other_volume, 4, position=1))
+        database.repository.append_chapter_revision(
+            moved.chapter.id,
+            expected_version=ConcurrencyVersion(1),
+            title=NovelStructureTitle("Moved chapter"),
+            summary=NovelStructureSummary(),
+            position=NovelStructurePosition(3),
+            clock=lambda: later(),
+            revision_id_factory=lambda: chapter_revision_id(20_401),
+        )
+        project = earlier_volume.volume.project_id
+        expected = [
+            chapter
+            for volume in (earlier_volume, later_volume)
+            for chapter in database.repository.list_chapters_for_volume(volume.volume.id)
+        ]
+        listings = database.repository.list_chapter_listings_for_project(project)
+        placements = database.repository.list_chapter_placements_for_project(project)
+        with database.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE chapters SET current_position = 9 WHERE id = ?", (str(moved.chapter.id),)
+            )
+        with pytest.raises(NovelStructureDataCorruption):
+            database.repository.list_chapter_listings_for_project(project)
+        with pytest.raises(NovelStructureDataCorruption):
+            database.repository.list_chapter_placements_for_project(project)
+        with pytest.raises(NovelStructureDataCorruption):
+            database.repository.list_chapters_for_volume(earlier_volume.volume.id)
+
+    assert [
+        (
+            item.chapter,
+            item.head,
+            item.revision_id,
+            item.revision_number,
+            item.title,
+            item.summary,
+            item.position,
+            item.revision_created_at,
+        )
+        for item in listings
+    ] == [
+        (
+            item.chapter,
+            item.head,
+            item.current_revision.id,
+            item.current_revision.revision_number,
+            item.current_revision.title,
+            item.current_revision.summary,
+            item.current_revision.position,
+            item.current_revision.created_at,
+        )
+        for item in expected
+    ]
+    assert [(p.chapter_id, p.volume_id, p.position, p.revision_id) for p in placements] == [
+        (
+            str(item.chapter.id),
+            str(item.chapter.volume_id),
+            int(item.current_revision.position),
+            str(item.current_revision.id),
+        )
+        for item in expected
+    ]
+    assert len(placements) == 3

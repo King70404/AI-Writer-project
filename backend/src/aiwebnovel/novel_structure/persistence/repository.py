@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session
 from aiwebnovel.domain.concurrency import ConcurrencyVersion, assert_expected_version
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.domain.time import Clock
-from aiwebnovel.novel_structure.entities import ChapterAggregate, OutlineAggregate, VolumeAggregate
+from aiwebnovel.novel_structure.entities import (
+    ChapterAggregate,
+    ChapterListing,
+    ChapterPlacement,
+    OutlineAggregate,
+    VolumeAggregate,
+)
 from aiwebnovel.novel_structure.errors import (
     ChapterAlreadyExists,
     ChapterNotFound,
@@ -36,8 +42,10 @@ from aiwebnovel.novel_structure.identifiers import (
     VolumeRevisionId,
 )
 from aiwebnovel.novel_structure.persistence.mappers import (
+    ChapterRevisionHeader,
     chapter_aggregate_from_records,
     chapter_aggregate_to_records,
+    chapter_listing_from_records,
     chapter_revision_to_record,
     outline_aggregate_from_records,
     outline_aggregate_to_records,
@@ -54,6 +62,8 @@ from aiwebnovel.novel_structure.persistence.models import (
 from aiwebnovel.novel_structure.persistence.queries import (
     chapter_head_compare_and_swap,
     chapter_identity_query,
+    chapter_listings_for_project_query,
+    chapter_placements_for_project_query,
     chapter_position_query,
     chapters_for_volume_query,
     current_chapter_query,
@@ -347,6 +357,42 @@ class SqlAlchemyNovelStructureRepository(NovelStructureRepository):
             )
         )
 
+    def list_chapter_listings_for_project(
+        self, project_id: ProjectId
+    ) -> tuple[ChapterListing, ...]:
+        if type(project_id) is not ProjectId:
+            raise InvalidNovelStructureState
+        return self._read_many(
+            lambda session: tuple(
+                self._listing_from_row(row)
+                for row in session.execute(chapter_listings_for_project_query(project_id)).all()
+            )
+        )
+
+    def list_chapter_placements_for_project(
+        self, project_id: ProjectId
+    ) -> tuple[ChapterPlacement, ...]:
+        if type(project_id) is not ProjectId:
+            raise InvalidNovelStructureState
+        owner = str(project_id)
+
+        def placements(session: Session) -> tuple[ChapterPlacement, ...]:
+            result = []
+            rows = session.execute(chapter_placements_for_project_query(project_id)).all()
+            for chapter, project, volume_project, volume, position, revision, owner_of, at in rows:
+                if (
+                    project != owner
+                    or volume_project != owner
+                    or revision is None
+                    or owner_of != chapter
+                    or at != position
+                ):
+                    raise NovelStructureDataCorruption
+                result.append(ChapterPlacement(chapter, volume, int(position), revision))
+            return tuple(result)
+
+        return self._read_many(placements)
+
     def append_chapter_revision(
         self,
         chapter_id: ChapterId,
@@ -543,6 +589,20 @@ class SqlAlchemyNovelStructureRepository(NovelStructureRepository):
         ):
             raise NovelStructureDataCorruption
         return chapter_aggregate_from_records(stable, head, revision)
+
+    @staticmethod
+    def _listing_from_row(row: Any) -> ChapterListing:
+        stable, project_id, volume_project_id, head, *revision = row
+        if (
+            project_id is None
+            or volume_project_id is None
+            or project_id != stable.project_id
+            or volume_project_id != stable.project_id
+            or head is None
+            or revision[0] is None
+        ):
+            raise NovelStructureDataCorruption
+        return chapter_listing_from_records(stable, head, ChapterRevisionHeader(*revision))
 
     @staticmethod
     def _validate_initial(

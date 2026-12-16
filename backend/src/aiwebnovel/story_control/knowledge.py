@@ -38,7 +38,7 @@ from aiwebnovel.story_control.knowledge_models import (
     StanceView,
 )
 from aiwebnovel.story_control.models import Event
-from aiwebnovel.story_control.service import Layout, StoryControlService
+from aiwebnovel.story_control.service import AnyLayout, BookLayout, StoryControlService
 from aiwebnovel.story_control.story_time import StoryOrder
 
 
@@ -175,7 +175,7 @@ class KnowledgeService:
     ) -> None:
         control = self._control
         project_id = stance.project_id
-        layout = control._layout(project_id)
+        layout = control._places(project_id)
         propositions = {item.id: item for item in _of(items, Proposition)}
         proposition = propositions.get(stance.proposition_id)
         if proposition is None or (stance.status == "active" and proposition.status != "active"):
@@ -246,7 +246,7 @@ class KnowledgeService:
         )
 
     @staticmethod
-    def _evidence_views(layout: Layout, stance: Stance) -> list[EvidenceView]:
+    def _evidence_views(layout: BookLayout, stance: Stance) -> list[EvidenceView]:
         views = []
         for evidence in stance.evidence:
             chapter = layout.chapter(evidence.chapter_id)
@@ -444,7 +444,7 @@ class KnowledgeService:
 
     @staticmethod
     def _reader_timing(
-        layout: Layout,
+        layout: AnyLayout,
         stance: Stance,
         query: KnowledgeAtQuery,
         cutoff: Event | None,

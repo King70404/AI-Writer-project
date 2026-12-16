@@ -1,8 +1,9 @@
 """Deterministic SQLAlchemy statements for novel-structure persistence."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import Select, Update, and_, select, update
+from sqlalchemy import Select, String, Update, and_, select, type_coerce, update
 
 from aiwebnovel.domain.concurrency import ConcurrencyVersion
 from aiwebnovel.novel_structure.identifiers import ChapterId, OutlineId, VolumeId
@@ -192,6 +193,83 @@ def chapters_for_volume_query(
         )
         .where(ChapterRecord.volume_id == volume_id)
         .order_by(ChapterRecord.current_position, ChapterRecord.id)
+    )
+
+
+def chapter_listings_for_project_query(project_id: ProjectId) -> Select[Any]:
+    """Every chapter of a Project in book order, without the manuscript column (P1-08).
+
+    Volumes order by their current position and chapters by theirs, the same order the
+    per-volume snapshot listings give once each stable position matches its revision.
+    """
+    return (
+        select(
+            ChapterRecord,
+            ProjectRecord.id,
+            VolumeRecord.project_id,
+            ChapterHeadRecord,
+            ChapterRevisionRecord.id,
+            ChapterRevisionRecord.chapter_id,
+            ChapterRevisionRecord.revision_number,
+            ChapterRevisionRecord.title,
+            ChapterRevisionRecord.summary,
+            ChapterRevisionRecord.position,
+            ChapterRevisionRecord.created_at,
+        )
+        .outerjoin(ProjectRecord, ProjectRecord.id == ChapterRecord.project_id)
+        .outerjoin(VolumeRecord, VolumeRecord.id == ChapterRecord.volume_id)
+        .outerjoin(ChapterHeadRecord, ChapterHeadRecord.chapter_id == ChapterRecord.id)
+        .outerjoin(
+            ChapterRevisionRecord,
+            and_(
+                ChapterRevisionRecord.chapter_id == ChapterHeadRecord.chapter_id,
+                ChapterRevisionRecord.id == ChapterHeadRecord.revision_id,
+            ),
+        )
+        .where(ChapterRecord.project_id == project_id)
+        .order_by(
+            VolumeRecord.current_position,
+            VolumeRecord.id,
+            ChapterRecord.current_position,
+            ChapterRecord.id,
+        )
+    )
+
+
+def chapter_placements_for_project_query(project_id: ProjectId) -> Select[Any]:
+    """Identifiers and positions of every chapter of a Project in book order (P1-08).
+
+    Identifier columns are read as their stored strings (no per-row identifier decoding)
+    and only the revision's owner and position are read for the consistency check.
+    """
+    text = String()
+    return (
+        select(
+            type_coerce(ChapterRecord.id, text).label("chapter_id"),
+            type_coerce(ChapterRecord.project_id, text).label("project_id"),
+            type_coerce(VolumeRecord.project_id, text).label("volume_project_id"),
+            type_coerce(ChapterRecord.volume_id, text).label("volume_id"),
+            ChapterRecord.current_position.label("position"),
+            type_coerce(ChapterHeadRecord.revision_id, text).label("revision_id"),
+            type_coerce(ChapterRevisionRecord.chapter_id, text).label("revision_owner"),
+            ChapterRevisionRecord.position.label("revision_position"),
+        )
+        .outerjoin(VolumeRecord, VolumeRecord.id == ChapterRecord.volume_id)
+        .outerjoin(ChapterHeadRecord, ChapterHeadRecord.chapter_id == ChapterRecord.id)
+        .outerjoin(
+            ChapterRevisionRecord,
+            and_(
+                ChapterRevisionRecord.chapter_id == ChapterHeadRecord.chapter_id,
+                ChapterRevisionRecord.id == ChapterHeadRecord.revision_id,
+            ),
+        )
+        .where(ChapterRecord.project_id == project_id)
+        .order_by(
+            VolumeRecord.current_position,
+            VolumeRecord.id,
+            ChapterRecord.current_position,
+            ChapterRecord.id,
+        )
     )
 
 

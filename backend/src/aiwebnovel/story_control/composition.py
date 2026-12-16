@@ -34,7 +34,7 @@ def compose_story_control(
     index_store = SqlAlchemyRecordIndexStore(sessions, projects)
     repository.after_write = index_store.after_write
     memory.observe_writes(index_store.after_write)  # type: ignore[arg-type]
-    service.record_index = RecordIndexService(index_store, service._layout)
+    service.record_index = RecordIndexService(index_store, service._places)
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.knowledge_persistence import SqlAlchemyKnowledgeRepository
 

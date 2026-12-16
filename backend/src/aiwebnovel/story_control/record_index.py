@@ -1,8 +1,11 @@
 """P1-08 paged point-in-time record queries, source lookup and index maintenance.
 
-Every query has two equivalent paths. A verified, caught-up index answers from its summary
-rows; otherwise the same entries are recomputed from the authoritative revisions. Both feed
-one filter implementation, so the answer never depends on which path ran, only the cost.
+Every query has two equivalent paths. A verified, caught-up index filters, counts and pages
+in SQL over its summary rows, reading only the requested page; otherwise the same entries
+are recomputed from the authoritative revisions and filtered here. Both apply the same
+verdicts (pinned against each other by tests and the large-book check), so the answer
+never depends on which path ran, only the cost. Book order comes from chapter places
+(identifiers and positions, no prose).
 Item contents always come from the authoritative revision named by the summary. Nothing
 here causes a model request; saving a chapter changes nothing in the index (staleness is a
 revision comparison made when a page is read).
@@ -22,6 +25,7 @@ from aiwebnovel.story_control.record_index_models import (
     IndexAction,
     IndexActionInput,
     IndexInfo,
+    IndexPageQuery,
     IndexState,
     IndexStatus,
     RecordItem,
@@ -34,7 +38,7 @@ from aiwebnovel.story_control.record_index_models import (
     SourceQuery,
     SourceRef,
 )
-from aiwebnovel.story_control.service import Layout
+from aiwebnovel.story_control.service import AnyLayout
 from aiwebnovel.story_control.story_time import StoryOrder
 from aiwebnovel.story_memory.models import Fact
 
@@ -63,6 +67,14 @@ class RecordIndexStore(Protocol):
     def citing(
         self, project_id: str, target_type: str, target_ids: list[str]
     ) -> list[tuple[str, str, SourceRef]]: ...
+
+    def summaries(
+        self, project_id: str, keys: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], Entry]: ...
+
+    def page(self, project_id: str, query: IndexPageQuery) -> tuple[list[Entry], int, int]: ...
+
+    def order_events(self, project_id: str) -> list[Entry]: ...
 
     def usable(self, project_id: str) -> tuple[bool, IndexStatus]: ...
 
@@ -165,7 +177,7 @@ def _targets(entry: Entry, target_type: str, role: str | None = None) -> list[st
 
 
 class RecordIndexService:
-    def __init__(self, store: RecordIndexStore, layout: Callable[[str], Layout]) -> None:
+    def __init__(self, store: RecordIndexStore, layout: Callable[[str], AnyLayout]) -> None:
         self._store = store
         self._layout = layout
 
@@ -201,30 +213,96 @@ class RecordIndexService:
                 raise RecordQueryInvalid
             after = int(seq)
 
-        events: dict[str, Entry] = (
-            {item.entity_id: item for item in data.of("event")}
-            if kind == "state" or query.at_event_id is not None
-            else {}
-        )
-        order: StoryOrder | None = None
+        relations: dict[str, str] | None = None
         if query.at_event_id is not None:
-            if kind != "event":
-                events = {item.entity_id: item for item in data.of("event")}
-            active = [item for item in events.values() if not item.archived]
-            if query.at_event_id not in {item.entity_id for item in active}:
+            # Story time needs every active event's order relative to the cutoff; the
+            # index path reads only the ordering columns of the events.
+            ordering = self._store.order_events(project_id) if data.usable else data.of("event")
+            active_events = [item for item in ordering if not item.archived]
+            if query.at_event_id not in {item.entity_id for item in active_events}:
                 raise RecordQueryInvalid
-            order = StoryOrder(
-                _OrderEvent(
-                    id=item.entity_id,
-                    after_event_ids=_targets(item, "event", "after"),
-                    before_event_ids=_targets(item, "event", "before"),
-                    simultaneous_event_ids=_targets(item, "event", "simultaneous"),
-                    chapter_id=item.chapter_id,
-                    scene_key=item.scene_key,
-                    scene_step=item.scene_step,
-                )
-                for item in active
+            relations = dict(
+                StoryOrder(
+                    _OrderEvent(
+                        id=item.entity_id,
+                        after_event_ids=_targets(item, "event", "after"),
+                        before_event_ids=_targets(item, "event", "before"),
+                        simultaneous_event_ids=_targets(item, "event", "simultaneous"),
+                        chapter_id=item.chapter_id,
+                        scene_key=item.scene_key,
+                        scene_step=item.scene_step,
+                    )
+                    for item in active_events
+                ).relations_to(query.at_event_id)
             )
+
+        if data.usable:
+            # P1-08: filter, count and page in SQL; only this page's summaries are read.
+            found, total, unknown = self._store.page(
+                project_id,
+                IndexPageQuery(
+                    kind=kind,
+                    positions=position,
+                    limit=query.limit,
+                    after=after,
+                    status=query.status,
+                    archived=query.archived,
+                    character_id=query.character_id,
+                    low=low if ranged else None,
+                    high=high if ranged else None,
+                    point=None if query.at_chapter_id is None else position[query.at_chapter_id],
+                    volume_id=None
+                    if query.at_chapter_id is None
+                    else volume_of[query.at_chapter_id],
+                    relations=relations,
+                ),
+            )
+            page, more = found[: query.limit], len(found) > query.limit
+        else:
+            page, total, unknown, more = self._recompute(
+                data, kind, query, position, volume_of, in_range, ranged, relations, after
+            )
+        payloads = self._store.payloads(
+            project_id, kind, [(entry.entity_id, entry.version) for entry in page]
+        )
+        revisions = {chapter.chapter_id: chapter.current_revision_id for chapter in layout.chapters}
+        items: list[RecordItem] = []
+        for entry in page:
+            payload = payloads.get(entry.entity_id)
+            if payload is None:
+                raise RecordQueryInvalid
+            record = parse_record(kind, payload)
+            if isinstance(record, Fact):
+                record = record.model_copy(
+                    update={"stale": revisions.get(record.chapter_id) != record.source_revision}
+                )
+            items.append(self._item(entry, record))
+        return RecordPage(
+            kind=kind,
+            items=items,
+            total=total,
+            unknown_total=unknown,
+            limit=query.limit,
+            next_cursor=_encode(kind, page[-1].seq) if more else None,
+            index=data.info,
+        )
+
+    @staticmethod
+    def _recompute(
+        data: _Data,
+        kind: RecordKind,
+        query: RecordQuery,
+        position: dict[str, int],
+        volume_of: dict[str, str],
+        in_range: set[str],
+        ranged: bool,
+        relations: dict[str, str] | None,
+        after: int,
+    ) -> tuple[list[Entry], int, int, bool]:
+        """The same filter over entries recomputed from the authoritative revisions."""
+        events: dict[str, Entry] = (
+            {item.entity_id: item for item in data.of("event")} if kind == "state" else {}
+        )
 
         def narrated(event_id: str | None) -> int | None:
             event = events.get(event_id or "")
@@ -267,29 +345,32 @@ class RecordIndexService:
             return entry.volume_id is None or entry.volume_id == volume_of[query.at_chapter_id]
 
         def at_event(entry: Entry) -> bool | None:
-            assert order is not None and query.at_event_id is not None
-            cutoff = query.at_event_id
-            active = {item.entity_id for item in events.values() if not item.archived}
+            # ``relations`` holds compare(event, cutoff) for every active event only.
+            assert relations is not None
+
+            def relation(event_id: str) -> str:
+                return relations.get(event_id, "unknown")
+
             if kind == "event":
                 if entry.archived:
                     return False
-                relation = order.compare(entry.entity_id, cutoff)
-                return None if relation == "unknown" else relation in ("before", "same")
+                found = relation(entry.entity_id)
+                return None if found == "unknown" else found in ("before", "same")
             start, end = entry.start_event_id, entry.end_event_id
-            if end is not None and end in active and order.at_or_before(end, cutoff):
+            if end is not None and end in relations and relation(end) in ("before", "same"):
                 return False
-            if start is None or start not in active:
+            if start is None or start not in relations:
                 return None
-            relation = order.compare(start, cutoff)
-            if relation == "after":
+            found = relation(start)
+            if found == "after":
                 return False
-            if relation == "unknown":
+            if found == "unknown":
                 return None
             if end is None:
                 return True
-            if end not in active:
+            if end not in relations:
                 return None
-            return True if order.compare(end, cutoff) == "after" else None
+            return True if relation(end) == "after" else None
 
         matched: list[Entry] = []
         unknown = 0
@@ -311,7 +392,7 @@ class RecordIndexService:
             verdict: bool | None = True
             if query.at_chapter_id is not None:
                 verdict = at_chapter(entry)
-            elif query.at_event_id is not None:
+            elif relations is not None:
                 verdict = at_event(entry)
             if verdict is None:
                 unknown += 1
@@ -320,30 +401,7 @@ class RecordIndexService:
                 matched.append(entry)
         remaining = [entry for entry in matched if entry.seq > after]
         page = remaining[: query.limit]
-        payloads = self._store.payloads(
-            project_id, kind, [(entry.entity_id, entry.version) for entry in page]
-        )
-        revisions = {chapter.chapter_id: chapter.current_revision_id for chapter in layout.chapters}
-        items: list[RecordItem] = []
-        for entry in page:
-            payload = payloads.get(entry.entity_id)
-            if payload is None:
-                raise RecordQueryInvalid
-            record = parse_record(kind, payload)
-            if isinstance(record, Fact):
-                record = record.model_copy(
-                    update={"stale": revisions.get(record.chapter_id) != record.source_revision}
-                )
-            items.append(self._item(entry, record))
-        return RecordPage(
-            kind=kind,
-            items=items,
-            total=len(matched),
-            unknown_total=unknown,
-            limit=query.limit,
-            next_cursor=_encode(kind, page[-1].seq) if len(remaining) > len(page) else None,
-            index=data.info,
-        )
+        return page, len(matched), unknown, len(remaining) > len(page)
 
     @staticmethod
     def _item(entry: Entry, record: Fact | Goal | Thread | Event | State) -> RecordItem:
@@ -376,8 +434,15 @@ class RecordIndexService:
             ]
         if query.revision_id is not None:
             hits = [hit for hit in hits if hit[2].revision_id == query.revision_id]
-        kinds = sorted({hit[0] for hit in hits})
-        summaries = {(kind, entry.entity_id): entry for kind in kinds for entry in data.of(kind)}
+        summaries: dict[tuple[str, str], Entry]
+        if data.usable:
+            # P1-08: only the cited records' summaries, not every summary of their kinds.
+            summaries = self._store.summaries(project_id, [(hit[0], hit[1]) for hit in hits])
+        else:
+            kinds = sorted({hit[0] for hit in hits})
+            summaries = {
+                (kind, entry.entity_id): entry for kind in kinds for entry in data.of(kind)
+            }
         rank: dict[str, int] = {kind: index for index, kind in enumerate(RECORD_KINDS)}
 
         def key(hit: tuple[str, str, SourceRef]) -> tuple[int, int, str, str]:

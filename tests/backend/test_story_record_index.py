@@ -317,6 +317,110 @@ def test_index_builds_in_batches_pauses_resumes_verifies_and_matches_raw(book):
     assert act(w, "step", expect=409)["error"]["code"] == "STORY_INDEX_CONFLICT"
 
 
+def _matrix(w):
+    """Every filter, point and cursor combination the book can answer (P1-08 parity)."""
+    queries: list[dict[str, str | int]] = []
+    kinds = ("fact", "event", "state", "thread", "goal")
+    for kind in kinds:
+        queries += [{"kind": kind}, {"kind": kind, "limit": 1}]
+        queries += [{"kind": kind, "archived": value} for value in ("exclude", "only")]
+        for low in range(3):
+            for high in range(low, 3):
+                queries.append({"kind": kind, "chapter_from": w.ch[low], "chapter_to": w.ch[high]})
+            queries.append({"kind": kind, "at_chapter_id": w.ch[low]})
+            queries.append({"kind": kind, "at_chapter_id": w.ch[low], "chapter_from": w.ch[low]})
+    for status in ("pending", "confirmed", "rejected"):
+        queries.append({"kind": "fact", "status": status})
+    queries.append({"kind": "thread", "status": "planted"})
+    for character_id in (w.hero, w.other):
+        for kind in ("event", "state", "thread"):
+            queries.append({"kind": kind, "character_id": character_id})
+            queries.append({"kind": kind, "character_id": character_id, "at_chapter_id": w.ch[1]})
+    for event_id in [item["id"] for item in w.events.values()]:
+        for kind in ("event", "state"):
+            queries.append({"kind": kind, "at_event_id": event_id})
+            queries.append({"kind": kind, "at_event_id": event_id, "chapter_to": w.ch[1]})
+            queries.append({"kind": kind, "at_event_id": event_id, "limit": 1})
+    return queries
+
+
+def _pages(w, query):
+    """Every page of one query, following cursors."""
+    pages, cursor = [], None
+    while True:
+        page = records(w, **query, **({"cursor": cursor} if cursor else {}))
+        pages.append({**page, "index": None})
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return pages
+
+
+def test_sql_paged_index_answers_equal_recomputed_answers(book):
+    """P1-08: the index filters, counts and pages in SQL; every answer equals the
+    recomputing path's, including unknown counts, cursors and source pages."""
+    w = book
+    # Edge cases: an event no chapter narrates, a state starting there (place unknown),
+    # a state ending at an unordered event and a thread whose payoff is cited.
+    floating = event(w, title="无章节", character_ids=[w.other])
+    w.events["floating"] = floating
+    state(
+        w,
+        character_id=w.other,
+        attribute="knowledge",
+        label="心绪",
+        value="不安",
+        start_event_id=floating["id"],
+    )
+    state(
+        w,
+        character_id=w.hero,
+        attribute="injury",
+        label="在渡口",
+        value="渡口",
+        start_event_id=w.events["first"]["id"],
+        end_event_id=w.events["loose"]["id"],
+    )
+    thread(
+        w,
+        title="回忆",
+        character_ids=[w.other],
+        status="advancing",
+        anchors=[
+            {
+                "role": "setup",
+                "chapter_id": w.ch[0],
+                "chapter_revision_id": revision(w, w.ch[0]),
+                "quote": "收桨",
+            },
+            {
+                "role": "payoff",
+                "chapter_id": w.ch[2],
+                "chapter_revision_id": revision(w, w.ch[2]),
+                "quote": "回忆旧事",
+            },
+        ],
+    )
+    queries = _matrix(w)
+    targets = [("chapter", chapter) for chapter in w.ch]
+    targets += [("character", w.hero), ("character", w.other)]
+    targets += [("event", item["id"]) for item in w.events.values()]
+    targets += [("goal", w.goals[0]["id"]), ("fact", w.facts[0]["id"])]
+    raw = [_pages(w, query) for query in queries]
+    raw_sources = [sources(w, target_type=kind, target_id=target) for kind, target in targets]
+    assert records(w, kind="fact")["index"]["source"] == "raw"
+    assert build(w)["status"] == "ready"
+    assert records(w, kind="fact")["index"] == {"source": "index", "status": "ready"}
+    for query, expected in zip(queries, raw, strict=True):
+        assert _pages(w, query) == expected, query
+    for (kind, target), expected in zip(targets, raw_sources, strict=True):
+        found = sources(w, target_type=kind, target_id=target)
+        assert found["index"]["source"] == "index"
+        assert {**found, "index": None} == {**expected, "index": None}, (kind, target)
+    # Non-trivial coverage: unknown places and multi-page answers both occurred.
+    assert any(page["unknown_total"] for pages in raw for page in pages)
+    assert any(len(pages) > 1 for pages in raw)
+
+
 def test_ready_index_follows_writes_and_detects_and_repairs_damage(book, monkeypatch):
     w = book
     build(w)

@@ -151,3 +151,28 @@ def test_topological_groups_calls_key_once_per_node() -> None:
     # Old code called ``key`` for every ready item on every step; now each group's key is
     # computed once on top of the per-group member sort.
     assert calls <= 2 * len(events)
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_relations_to_matches_pairwise_compare(seed: int) -> None:
+    """P1-08: one cutoff against every event gives exactly ``compare``'s answers."""
+    rng = random.Random(1000 + seed)
+    events = _random_events(rng, rng.randint(1, 60))
+    ids = [event.id for event in events]
+    # Extra ``before`` relations and shared scenes; some seeds make cycles on purpose.
+    events = [
+        _Event(
+            id=event.id,
+            after_event_ids=event.after_event_ids,
+            before_event_ids=rng.sample(ids, k=1) if rng.random() < 0.15 else [],
+            simultaneous_event_ids=event.simultaneous_event_ids,
+            chapter_id=event.chapter_id,
+            scene_key=rng.choice([None, "s1", "s2"]),
+            scene_step=event.scene_step,
+        )
+        for event in events
+    ]
+    order = StoryOrder(events)
+    for cutoff in [*rng.sample(ids, k=min(len(ids), 8)), "missing"]:
+        relations = order.relations_to(cutoff)
+        assert relations == {event_id: order.compare(event_id, cutoff) for event_id in ids}

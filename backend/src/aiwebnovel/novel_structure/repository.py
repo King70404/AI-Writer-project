@@ -7,6 +7,8 @@ from aiwebnovel.domain.concurrency import ConcurrencyVersion
 from aiwebnovel.domain.time import Clock
 from aiwebnovel.novel_structure.entities import (
     ChapterAggregate,
+    ChapterListing,
+    ChapterPlacement,
     OutlineAggregate,
     VolumeAggregate,
 )
@@ -70,6 +72,14 @@ class NovelStructureRepository(Protocol):
     def get_chapter(self, chapter_id: ChapterId) -> ChapterAggregate | None: ...
 
     def list_chapters_for_volume(self, volume_id: VolumeId) -> tuple[ChapterAggregate, ...]: ...
+
+    def list_chapter_listings_for_project(
+        self, project_id: ProjectId
+    ) -> tuple[ChapterListing, ...]: ...
+
+    def list_chapter_placements_for_project(
+        self, project_id: ProjectId
+    ) -> tuple[ChapterPlacement, ...]: ...
 
     def append_chapter_revision(
         self,

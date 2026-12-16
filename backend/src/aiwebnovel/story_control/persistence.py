@@ -5,7 +5,7 @@ history instead of deleting rows, so the revision history stays append-only whil
 entity disappears from every read. A retracted id is never reused.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -89,8 +89,15 @@ class SqlAlchemyStoryControlRepository:
         return identifier
 
     @staticmethod
-    def _latest(session: Session, project_id: ProjectId) -> tuple[ControlItem, ...]:
+    def _latest(
+        session: Session, project_id: ProjectId, kinds: Collection[str] | None = None
+    ) -> tuple[ControlItem, ...]:
         record = StoryControlRevisionRecord
+        scope = [record.project_id == project_id]
+        if kinds is not None:
+            # P1-08: a save validates against its own kind only; reading every kind of a
+            # large book (and re-validating each payload) dominated the save.
+            scope.append(record.kind.in_(sorted(kinds)))
         latest = (
             select(
                 record.kind,
@@ -99,12 +106,13 @@ class SqlAlchemyStoryControlRepository:
                 # Creation order: the first revision's SQLite rowid, independent of clocks.
                 func.min(literal_column("story_control_revisions.rowid")).label("first"),
             )
-            .where(record.project_id == project_id)
+            .where(*scope)
             .group_by(record.kind, record.entity_id)
             .subquery()
         )
-        rows = session.scalars(
-            select(record)
+        rows = session.execute(
+            # Only the kind and payload are read (not the whole row with its project).
+            select(record.kind, record.payload)
             .join(
                 latest,
                 and_(
@@ -116,23 +124,29 @@ class SqlAlchemyStoryControlRepository:
             .where(func.json_extract(record.payload, "$.retracted").is_(None))
             .order_by(record.kind, latest.c.first)
         )
-        return tuple(_KINDS[row.kind].model_validate(row.payload) for row in rows)
+        return tuple(_KINDS[kind].model_validate(payload) for kind, payload in rows)
 
-    def list(self, project_id: str) -> tuple[ControlItem, ...]:
+    def list(
+        self, project_id: str, kinds: Collection[str] | None = None
+    ) -> tuple[ControlItem, ...]:
         identifier = self._require_project(project_id)
         with self._sessions() as session:
-            return self._latest(session, identifier)
+            return self._latest(session, identifier, kinds)
 
     def save(
         self,
         item: ControlItem,
         expected_version: int,
         validate: Callable[[tuple[ControlItem, ...]], None],
+        kinds: Collection[str] | None = None,
     ) -> ControlItem:
+        """Append a revision at the expected version; ``kinds`` limits what is validated."""
         with self._sessions() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             identifier = self._require_project(item.project_id)
-            current_items = self._latest(session, identifier)
+            current_items = self._latest(
+                session, identifier, None if kinds is None else {item.kind, *kinds}
+            )
             entity_id = item.chapter_id if isinstance(item, RecallPolicy) else item.id
             current = next(
                 (

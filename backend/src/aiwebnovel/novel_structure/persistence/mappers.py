@@ -1,10 +1,15 @@
 """Explicit mappings between novel-structure domain values and records."""
 
+from datetime import datetime
+from typing import NamedTuple
+
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.revisions import RevisionNumber
 from aiwebnovel.novel_structure.entities import (
     Chapter,
     ChapterAggregate,
     ChapterHead,
+    ChapterListing,
     ChapterRevision,
     Outline,
     OutlineAggregate,
@@ -19,6 +24,7 @@ from aiwebnovel.novel_structure.errors import (
     InvalidNovelStructureState,
     NovelStructureDataCorruption,
 )
+from aiwebnovel.novel_structure.identifiers import ChapterId, ChapterRevisionId
 from aiwebnovel.novel_structure.persistence.models import (
     ChapterHeadRecord,
     ChapterRecord,
@@ -269,9 +275,63 @@ def chapter_aggregate_from_records(
         raise NovelStructureDataCorruption from exc
 
 
+class ChapterRevisionHeader(NamedTuple):
+    """A chapter revision row's structure columns; the manuscript column is not read."""
+
+    id: ChapterRevisionId
+    chapter_id: ChapterId
+    revision_number: RevisionNumber
+    title: str
+    summary: str
+    position: int
+    created_at: datetime
+
+
+def chapter_listing_from_records(
+    stable: ChapterRecord,
+    head: ChapterHeadRecord,
+    revision: ChapterRevisionHeader,
+) -> ChapterListing:
+    """Map a chapter row whose revision columns exclude the manuscript (P1-08)."""
+    if (
+        type(stable) is not ChapterRecord
+        or type(head) is not ChapterHeadRecord
+        or type(revision) is not ChapterRevisionHeader
+        or revision.chapter_id != head.chapter_id
+        or stable.current_position != revision.position
+    ):
+        raise NovelStructureDataCorruption
+    try:
+        return ChapterListing(
+            chapter=Chapter(
+                id=stable.id,
+                project_id=stable.project_id,
+                volume_id=stable.volume_id,
+                concurrency_version=stable.concurrency_version,
+                created_at=stable.created_at,
+                updated_at=stable.updated_at,
+            ),
+            head=ChapterHead(
+                chapter_id=head.chapter_id,
+                revision_id=head.revision_id,
+                updated_at=head.updated_at,
+            ),
+            revision_id=revision.id,
+            revision_number=revision.revision_number,
+            title=NovelStructureTitle(revision.title),
+            summary=NovelStructureSummary(revision.summary),
+            position=NovelStructurePosition(revision.position),
+            revision_created_at=revision.created_at,
+        )
+    except (DomainError, TypeError, ValueError) as exc:
+        raise NovelStructureDataCorruption from exc
+
+
 __all__ = [
+    "ChapterRevisionHeader",
     "chapter_aggregate_from_records",
     "chapter_aggregate_to_records",
+    "chapter_listing_from_records",
     "chapter_revision_to_record",
     "outline_aggregate_from_records",
     "outline_aggregate_to_records",

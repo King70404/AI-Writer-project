@@ -10,6 +10,7 @@ same transaction, so a ready index never lags; reads still check the watermarks 
 back to recomputing from revisions if it ever does.
 """
 
+import json
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -50,6 +51,7 @@ from aiwebnovel.story_control.record_extract import (
 from aiwebnovel.story_control.record_index_models import (
     Entry,
     IndexAction,
+    IndexPageQuery,
     IndexState,
     IndexStatus,
     RecordIndexConflict,
@@ -141,6 +143,120 @@ _MEMORY = StoryMemoryRevisionRecord
 _CONTROL = StoryControlRevisionRecord
 _MEMORY_ROWID: ColumnClause[int] = literal_column("story_memory_revisions.rowid")
 _CONTROL_ROWID: ColumnClause[int] = literal_column("story_control_revisions.rowid")
+
+# Every summary column except the project (not needed by readers; decoding it per row cost
+# more than the rest of the row on large books).
+_ENTRY_COLUMNS = [column for column in _INDEX.c if column.name != "project_id"]
+_SOURCE_COLUMNS = [column for column in _SOURCES.c if column.name != "project_id"]
+_PAGE_COLUMNS = (
+    *("entity_id", "version", "revision_id", "seq"),
+    *("chapter_id", "status", "archived", "title"),
+)
+_CHUNK = 500
+
+
+def _cited(role: str | None, condition: str) -> str:
+    """EXISTS: the record cites a chapter (optionally in one role) satisfying ``condition``."""
+    role_sql = "" if role is None else f" AND s.role = '{role}'"
+    return (
+        "EXISTS (SELECT 1 FROM story_record_sources s JOIN pos q ON q.chapter_id = s.target_id "
+        "WHERE s.project_id = i.project_id AND s.kind = i.kind AND s.entity_id = i.entity_id "
+        f"AND s.target_type = 'chapter'{role_sql} AND {condition})"
+    )
+
+
+def _page_sql(query: IndexPageQuery) -> tuple[str, str, str, dict[str, Any]]:
+    """Joins, filters and the verdict (1 match, 0 no, NULL unknown) for one page query.
+
+    Mirrors ``RecordIndexService.records``: chapter places come from the book order
+    (``pos``), a state's narrated time from its start/end events' chapters, a thread's
+    from its setup/payoff citations, and story time from the precomputed ``rel`` codes.
+    Only fixed SQL fragments are interpolated; every value is a bound parameter.
+    """
+    kind = query.kind
+    params: dict[str, Any] = {
+        "chapters": json.dumps(query.positions),
+        "relations": json.dumps(query.relations or {}),
+        "low": query.low,
+        "high": query.high,
+        "point": query.point,
+        "volume": query.volume_id,
+        "status": query.status,
+        "character": query.character_id,
+    }
+    joins = ["LEFT JOIN pos p ON p.chapter_id = i.chapter_id"]
+    if kind == "state":
+        joins += [
+            "LEFT JOIN story_record_index se ON se.project_id = i.project_id "
+            "AND se.kind = 'event' AND se.entity_id = i.start_event_id",
+            "LEFT JOIN pos sp ON sp.chapter_id = se.chapter_id",
+            "LEFT JOIN story_record_index ee ON ee.project_id = i.project_id "
+            "AND ee.kind = 'event' AND ee.entity_id = i.end_event_id",
+            "LEFT JOIN pos ep ON ep.chapter_id = ee.chapter_id",
+        ]
+    if query.relations is not None:
+        if kind == "event":
+            joins.append("LEFT JOIN rel r ON r.event_id = i.entity_id")
+        else:
+            joins += [
+                "LEFT JOIN rel sr ON sr.event_id = i.start_event_id",
+                "LEFT JOIN rel er ON er.event_id = i.end_event_id",
+            ]
+    where: list[str] = []
+    if query.status is not None:
+        where.append("i.status = :status")
+    if query.archived == "exclude":
+        where.append("i.archived = 0")
+    elif query.archived == "only":
+        where.append("i.archived = 1")
+    if query.character_id is not None:
+        where.append(
+            "i.character_id = :character"
+            if kind == "state"
+            else "EXISTS (SELECT 1 FROM story_record_sources c WHERE c.project_id = i.project_id "
+            "AND c.kind = i.kind AND c.entity_id = i.entity_id AND c.target_type = 'character' "
+            "AND c.target_id = :character)"
+        )
+    if query.low is not None:
+        between = "BETWEEN :low AND :high"
+        if kind in ("fact", "event"):
+            where.append(f"p.idx {between}")
+        elif kind == "state":
+            where.append(f"sp.idx {between}")
+        else:
+            where.append(_cited(None, f"q.idx {between}"))
+    verdict = "1"
+    if query.point is not None:
+        if kind in ("fact", "event"):
+            verdict = "CASE WHEN p.idx IS NULL THEN NULL WHEN p.idx <= :point THEN 1 ELSE 0 END"
+        elif kind == "state":
+            verdict = (
+                "CASE WHEN sp.idx IS NULL THEN NULL WHEN sp.idx > :point THEN 0 "
+                "WHEN i.end_event_id IS NULL THEN 1 WHEN ep.idx IS NULL THEN NULL "
+                "WHEN ep.idx > :point THEN 1 ELSE 0 END"
+            )
+        elif kind == "thread":
+            verdict = (
+                f"CASE WHEN {_cited('setup', 'q.idx <= :point')} "
+                f"AND NOT {_cited('payoff', 'q.idx <= :point')} THEN 1 ELSE 0 END"
+            )
+        else:
+            verdict = "CASE WHEN i.volume_id IS NULL OR i.volume_id = :volume THEN 1 ELSE 0 END"
+    elif query.relations is not None:
+        if kind == "event":
+            verdict = (
+                "CASE WHEN i.archived THEN 0 WHEN r.code IS NULL OR r.code = 'unknown' THEN NULL "
+                "WHEN r.code IN ('before', 'same') THEN 1 ELSE 0 END"
+            )
+        else:
+            verdict = (
+                "CASE WHEN er.code IN ('before', 'same') THEN 0 "
+                "WHEN sr.code IS NULL OR sr.code = 'unknown' THEN NULL "
+                "WHEN sr.code = 'after' THEN 0 WHEN i.end_event_id IS NULL THEN 1 "
+                "WHEN er.code = 'after' THEN 1 ELSE NULL END"
+            )
+    return " ".join(joins), "".join(f" AND {item}" for item in where), verdict, params
+
 
 # A raw revision row: (table, rowid, kind, entity_id, version, payload).
 RawRow = tuple[str, int, str, str, int, dict[str, Any]]
@@ -371,19 +487,21 @@ class SqlAlchemyRecordIndexStore:
         project = self._require_project(project_id)
         with self._sessions() as session:
             rows = session.execute(
-                select(_INDEX)
+                select(*_ENTRY_COLUMNS)
                 .where(_INDEX.c.project_id == project, _INDEX.c.kind == kind)
                 .order_by(_INDEX.c.seq)
             ).all()
         return [_entry_from_row(row) for row in rows]
 
     def sources(
-        self, project_id: str, kind: RecordKind | None = None
+        self, project_id: str, kind: RecordKind | None = None, target_type: str | None = None
     ) -> dict[tuple[str, str], tuple[SourceRef, ...]]:
         project = self._require_project(project_id)
-        query = select(_SOURCES).where(_SOURCES.c.project_id == project)
+        query = select(*_SOURCE_COLUMNS).where(_SOURCES.c.project_id == project)
         if kind is not None:
             query = query.where(_SOURCES.c.kind == kind)
+        if target_type is not None:
+            query = query.where(_SOURCES.c.target_type == target_type)
         grouped: dict[tuple[str, str], list[SourceRef]] = {}
         with self._sessions() as session:
             for row in session.execute(query.order_by(_SOURCES.c.id)):
@@ -391,6 +509,110 @@ class SqlAlchemyRecordIndexStore:
                     SourceRef(row.target_type, row.target_id, row.revision_id, row.role)
                 )
         return {key: tuple(value) for key, value in grouped.items()}
+
+    def summaries(
+        self, project_id: str, keys: Iterable[tuple[str, str]]
+    ) -> dict[tuple[str, str], Entry]:
+        """Index summaries of the given (kind, entity) records only (P1-08 source pages)."""
+        project = self._require_project(project_id)
+        by_kind: dict[str, list[str]] = {}
+        for kind, entity in sorted(set(keys)):
+            by_kind.setdefault(kind, []).append(entity)
+        result: dict[tuple[str, str], Entry] = {}
+        with self._sessions() as session:
+            for kind, entities in by_kind.items():
+                for start in range(0, len(entities), _CHUNK):
+                    rows = session.execute(
+                        select(*_ENTRY_COLUMNS).where(
+                            _INDEX.c.project_id == project,
+                            _INDEX.c.kind == kind,
+                            _INDEX.c.entity_id.in_(entities[start : start + _CHUNK]),
+                        )
+                    )
+                    for row in rows:
+                        result[(row.kind, row.entity_id)] = _entry_from_row(row)
+        return result
+
+    def page(self, project_id: str, query: IndexPageQuery) -> tuple[list[Entry], int, int]:
+        """Filter, count and page one record kind in SQL (P1-08).
+
+        Returns at most ``limit + 1`` matching summaries after the cursor in ``seq``
+        order (the extra one tells the caller there is a next page), the number of
+        matches and the number whose place relative to the point is unknown. The
+        verdicts mirror ``RecordIndexService``'s recomputing path exactly.
+        """
+        project = self._require_project(project_id)
+        joins, where, verdict, params = _page_sql(query)
+        params.update(project=str(project), kind=query.kind)
+        base = (
+            "WITH pos(chapter_id, idx) AS MATERIALIZED ("
+            "SELECT key, value FROM json_each(:chapters)), "
+            "rel(event_id, code) AS MATERIALIZED (SELECT key, value FROM json_each(:relations)) "
+            f"SELECT {{columns}} FROM story_record_index i {joins} "
+            f"WHERE i.project_id = :project AND i.kind = :kind {where}"
+        )
+        counts = base.format(
+            columns=f"COALESCE(SUM(({verdict}) = 1), 0), COALESCE(SUM(({verdict}) IS NULL), 0)"
+        )
+        rows = (
+            base.format(columns=", ".join(f"i.{name}" for name in _PAGE_COLUMNS))
+            + f" AND ({verdict}) = 1 AND i.seq > :after ORDER BY i.seq LIMIT :limit"
+        )
+        with self._sessions() as session:
+            total, unknown = session.execute(text(counts), params).one()
+            page = session.execute(
+                text(rows), {**params, "after": query.after, "limit": query.limit + 1}
+            ).all()
+        entries = [
+            Entry(
+                kind=query.kind,
+                entity_id=row.entity_id,
+                version=row.version,
+                revision_id=row.revision_id,
+                seq=row.seq,
+                chapter_id=row.chapter_id,
+                status=row.status,
+                archived=bool(row.archived),
+                title=row.title,
+            )
+            for row in page
+        ]
+        return entries, int(total), int(unknown)
+
+    def order_events(self, project_id: str) -> list[Entry]:
+        """Every indexed event with only what story-time ordering reads (P1-08)."""
+        project = self._require_project(project_id)
+        references = self.sources(project_id, "event", "event")
+        with self._sessions() as session:
+            rows = session.execute(
+                select(
+                    _INDEX.c.entity_id,
+                    _INDEX.c.version,
+                    _INDEX.c.revision_id,
+                    _INDEX.c.seq,
+                    _INDEX.c.chapter_id,
+                    _INDEX.c.archived,
+                    _INDEX.c.scene_key,
+                    _INDEX.c.scene_step,
+                )
+                .where(_INDEX.c.project_id == project, _INDEX.c.kind == "event")
+                .order_by(_INDEX.c.seq)
+            ).all()
+        return [
+            Entry(
+                kind="event",
+                entity_id=row.entity_id,
+                version=row.version,
+                revision_id=row.revision_id,
+                seq=row.seq,
+                chapter_id=row.chapter_id,
+                archived=bool(row.archived),
+                scene_key=row.scene_key,
+                scene_step=row.scene_step,
+                sources=references.get(("event", row.entity_id), ()),
+            )
+            for row in rows
+        ]
 
     def citing(
         self, project_id: str, target_type: str, target_ids: Iterable[str]

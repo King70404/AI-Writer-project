@@ -74,6 +74,31 @@ class Entry:
     sources: tuple[SourceRef, ...] = field(default=())
 
 
+@dataclass(frozen=True, slots=True)
+class IndexPageQuery:
+    """One paged record query, resolved against the book order, for the index (P1-08).
+
+    ``positions`` maps each chapter to its place in book order. ``low``/``high`` bound a
+    chapter range, ``point`` is the narrative point, ``volume_id`` its volume, and
+    ``relations`` maps every active event to its story-time relation with the cutoff
+    event. The store filters, counts and pages in SQL, so only one page of summaries is
+    read; the verdicts are the same as the recomputing path's.
+    """
+
+    kind: RecordKind
+    positions: dict[str, int]
+    limit: int
+    after: int = -1
+    status: str | None = None
+    archived: str = "include"
+    character_id: str | None = None
+    low: int | None = None
+    high: int | None = None
+    point: int | None = None
+    volume_id: str | None = None
+    relations: dict[str, str] | None = None
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 

@@ -6,7 +6,7 @@ review instead of rewriting it. Relations are checked for cycles inside the writ
 """
 
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -20,11 +20,12 @@ from aiwebnovel.character.application.queries import (
 )
 from aiwebnovel.character.application.services import CharacterQueryService
 from aiwebnovel.domain.errors import DomainError
-from aiwebnovel.novel_structure.application.models import ChapterSnapshot
+from aiwebnovel.novel_structure.application.models import ChapterPlace, ChapterSnapshot
 from aiwebnovel.novel_structure.application.queries import (
     GetChapterContentQuery,
     GetChapterQuery,
-    ListChaptersQuery,
+    ListChapterPlacesQuery,
+    ListProjectChaptersQuery,
     ListVolumesQuery,
 )
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
@@ -80,18 +81,22 @@ if TYPE_CHECKING:
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
 GUIDE_CHARACTER_LIMIT = 4_000
+_KIND_NAMES: dict[type, str] = {Goal: "goal", Thread: "thread", Event: "event", State: "state"}
 MAX_CHARACTER_OPTIONS = 500
 OPEN_THREAD_STATUSES: frozenset[ThreadStatus] = frozenset({"planned", "planted", "advancing"})
 
 
 class StoryControlRepository(Protocol):
-    def list(self, project_id: str) -> tuple[ControlItem, ...]: ...
+    def list(
+        self, project_id: str, kinds: Collection[str] | None = None
+    ) -> tuple[ControlItem, ...]: ...
 
     def save(
         self,
         item: ControlItem,
         expected_version: int,
         validate: Callable[[tuple[ControlItem, ...]], None],
+        kinds: Collection[str] | None = None,
     ) -> ControlItem: ...
 
     def retract(
@@ -104,11 +109,34 @@ class StoryControlRepository(Protocol):
     ) -> None: ...
 
 
+class ChapterPlaceLike(Protocol):
+    """What book-order decisions read from a chapter (a place or a full snapshot)."""
+
+    @property
+    def chapter_id(self) -> str: ...
+
+    @property
+    def volume_id(self) -> str: ...
+
+    @property
+    def position(self) -> int: ...
+
+    @property
+    def current_revision_id(self) -> str: ...
+
+
 @dataclass(frozen=True, slots=True)
-class Layout:
+class Layout[C: ChapterPlaceLike]:
+    """Book order of a project's chapters.
+
+    ``Layout[ChapterSnapshot]`` (``_layout``) also carries titles for views;
+    ``Layout[ChapterPlace]`` (``_places``) carries only what order, volume membership and
+    point-in-time decisions need (P1-08).
+    """
+
     project_id: str
     volume_ids: tuple[str, ...]
-    chapters: tuple[ChapterSnapshot, ...]
+    chapters: tuple[C, ...]
     # Lookup tables built once per layout; ``chapter``/``index`` used to scan ``chapters``
     # linearly, which made whole-book timelines quadratic on large books (P1-08).
     _index_of: dict[str, int] = field(init=False, repr=False, compare=False)
@@ -124,7 +152,7 @@ class Layout:
         object.__setattr__(self, "_index_of", index_of)
         object.__setattr__(self, "_volume_of", volume_of)
 
-    def chapter(self, chapter_id: str | None) -> ChapterSnapshot | None:
+    def chapter(self, chapter_id: str | None) -> C | None:
         if chapter_id is None:
             return None
         position = self._index_of.get(chapter_id)
@@ -141,6 +169,11 @@ class Layout:
         if position is None:
             raise ValueError(f"{volume_id!r} is not in volume_ids")
         return position
+
+
+type PlaceLayout = Layout[ChapterPlace]
+type BookLayout = Layout[ChapterSnapshot]
+type AnyLayout = Layout[ChapterPlaceLike]
 
 
 def _now() -> str:
@@ -203,29 +236,52 @@ class StoryControlService:
 
     # ------------------------------------------------------------------ helpers
 
-    def _layout(self, project_id: str) -> Layout:
+    def _places(self, project_id: str) -> PlaceLayout:
+        """Book order from identifiers and positions only (P1-08).
+
+        Used where only order, volume membership or the current revision id matter: the
+        paged record queries and the validation of a plan, event or state save. No prose,
+        title or summary is read. Evidence quotes are still checked against the chapter's
+        content, read and validated in full by ``_require_evidence``.
+        """
         volumes = self._structure.list_volumes(ListVolumesQuery(project_id))
+        by_volume: dict[str, list[ChapterPlace]] = {}
+        for chapter in self._structure.list_chapter_places(ListChapterPlacesQuery(project_id)):
+            by_volume.setdefault(chapter.volume_id, []).append(chapter)
         return Layout(
             project_id,
             tuple(volume.volume_id for volume in volumes),
-            tuple(
-                chapter
-                for volume in volumes
-                for chapter in self._structure.list_chapters(ListChaptersQuery(volume.volume_id))
-            ),
+            tuple(chapter for volume in volumes for chapter in by_volume.get(volume.volume_id, ())),
+        )
+
+    def _layout(self, project_id: str) -> BookLayout:
+        # P1-08: one structure-only read for the whole book. Layout decisions (order,
+        # volume membership, current revision ids) never read prose, so the manuscripts
+        # are neither loaded nor re-validated here; evidence checks read the chapter
+        # content itself (``_require_evidence``), which validates it in full.
+        volumes = self._structure.list_volumes(ListVolumesQuery(project_id))
+        by_volume: dict[str, list[ChapterSnapshot]] = {}
+        for chapter in self._structure.list_project_chapters(ListProjectChaptersQuery(project_id)):
+            by_volume.setdefault(chapter.volume_id, []).append(chapter)
+        return Layout(
+            project_id,
+            tuple(volume.volume_id for volume in volumes),
+            tuple(chapter for volume in volumes for chapter in by_volume.get(volume.volume_id, ())),
         )
 
     def _chapter_project(self, chapter_id: str) -> str:
         return self._structure.get_chapter(GetChapterQuery(chapter_id)).project_id
 
-    def _items(self, project_id: str) -> tuple[ControlItem, ...]:
-        return self._repository.list(project_id)
+    def _items(
+        self, project_id: str, kinds: Collection[str] | None = None
+    ) -> tuple[ControlItem, ...]:
+        return self._repository.list(project_id, kinds)
 
     @staticmethod
     def _of[T](items: Iterable[ControlItem], kind: type[T]) -> list[T]:
         return [item for item in items if isinstance(item, kind)]
 
-    def _require_chapter(self, layout: Layout, chapter_id: str | None) -> None:
+    def _require_chapter(self, layout: AnyLayout, chapter_id: str | None) -> None:
         if chapter_id is not None and layout.chapter(chapter_id) is None:
             raise StoryControlInvalid
 
@@ -239,7 +295,7 @@ class StoryControlService:
                 raise StoryControlInvalid
 
     def _require_evidence(
-        self, layout: Layout, chapter_id: str, revision_id: str, quote: str
+        self, layout: AnyLayout, chapter_id: str, revision_id: str, quote: str
     ) -> None:
         chapter = layout.chapter(chapter_id)
         if chapter is None or chapter.current_revision_id != revision_id:
@@ -255,7 +311,7 @@ class StoryControlService:
         kind: type[T],
         expected_version: int,
         document: dict[str, object],
-        validate: Callable[[Layout, list[T], T | None, T], None],
+        validate: Callable[[AnyLayout, list[T], T | None, T], None],
         create_id: str | None = None,
     ) -> T:
         def previous_of(items: Iterable[ControlItem]) -> T | None:
@@ -267,7 +323,11 @@ class StoryControlService:
                 raise StoryControlNotFound
             return current
 
-        previous = previous_of(self._items(project_id))
+        # P1-08: a plan, event or state save only reads and validates its own kind, and
+        # the pre-check outside the writer lock reuses one read (it used to read twice).
+        kinds = (_KIND_NAMES[kind],)
+        items = self._items(project_id, kinds)
+        previous = previous_of(items)
         if entity_id is None and expected_version != 0:
             raise StoryControlInvalid
         now = _now()
@@ -287,17 +347,17 @@ class StoryControlService:
             # P1-08: no whole-book total; each request stays bounded by its own document
             # limits (relations, links, anchors and text lengths per record).
             current = previous_of(items)
-            validate(self._layout(project_id), self._of(items, kind), current, item)
+            validate(self._places(project_id), self._of(items, kind), current, item)
 
-        checked(self._items(project_id))
-        saved = self._repository.save(item, expected_version, checked)
+        checked(items)
+        saved = self._repository.save(item, expected_version, checked, kinds)
         assert isinstance(saved, kind)
         return saved
 
     # ------------------------------------------------------------------ goals
 
     def _validate_goal(
-        self, layout: Layout, goals: list[Goal], previous: Goal | None, goal: Goal
+        self, layout: AnyLayout, goals: list[Goal], previous: Goal | None, goal: Goal
     ) -> None:
         if goal.volume_id is not None and goal.volume_id not in layout.volume_ids:
             raise StoryControlInvalid
@@ -368,7 +428,7 @@ class StoryControlService:
         self._repository.retract(project_id, "goal", goal_id, expected_version, checked)
 
     @staticmethod
-    def _link_view(layout: Layout, link: GoalLink) -> LinkView:
+    def _link_view(layout: BookLayout, link: GoalLink) -> LinkView:
         chapter = layout.chapter(link.chapter_id)
         problem: Literal["missing", "evidence_stale"] | None = (
             "missing"
@@ -388,7 +448,7 @@ class StoryControlService:
             problem=problem,
         )
 
-    def _goal_views(self, layout: Layout, goals: list[Goal]) -> list[GoalView]:
+    def _goal_views(self, layout: BookLayout, goals: list[Goal]) -> list[GoalView]:
         views = []
         # Repository order is creation order; the sort is stable within one scope.
         ordered = sorted(
@@ -460,7 +520,7 @@ class StoryControlService:
     # ------------------------------------------------------------------ threads
 
     def _validate_thread(
-        self, layout: Layout, _threads: list[Thread], previous: Thread | None, thread: Thread
+        self, layout: AnyLayout, _threads: list[Thread], previous: Thread | None, thread: Thread
     ) -> None:
         self._require_characters(layout.project_id, thread.character_ids)
         self._require_chapter(layout, thread.planned_setup_chapter_id)
@@ -510,7 +570,7 @@ class StoryControlService:
         self._repository.retract(project_id, "thread", thread_id, expected_version, lambda _: None)
 
     def list_threads(self, project_id: str) -> list[Thread]:
-        return self._of(self._items(project_id), Thread)
+        return self._of(self._items(project_id, ("thread",)), Thread)
 
     def chapter_revisions(self, project_id: str) -> dict[str, str]:
         """Current saved revision of every chapter in the project, in book order."""
@@ -546,8 +606,8 @@ class StoryControlService:
             )
         return result
 
-    def _payoff_reached(self, layout: Layout, thread: Thread) -> str | None:
-        target: ChapterSnapshot | None = None
+    def _payoff_reached(self, layout: AnyLayout, thread: Thread) -> str | None:
+        target: ChapterPlaceLike | None = None
         if thread.planned_payoff_chapter_id is not None:
             target = layout.chapter(thread.planned_payoff_chapter_id)
             reason = "预计兑现章已有正文，请兑现、延期、改计划或放弃"
@@ -564,7 +624,7 @@ class StoryControlService:
         content = self._structure.get_chapter_content(GetChapterContentQuery(target.chapter_id))
         return reason if _has_text(content.content) else None
 
-    def _thread_view(self, layout: Layout, thread: Thread) -> ThreadView:
+    def _thread_view(self, layout: BookLayout, thread: Thread) -> ThreadView:
         anchors = []
         for anchor in thread.anchors:
             chapter = layout.chapter(anchor.chapter_id)
@@ -593,7 +653,7 @@ class StoryControlService:
     # ------------------------------------------------------------------ events and states
 
     def _validate_event(
-        self, layout: Layout, events: list[Event], _previous: Event | None, event: Event
+        self, layout: AnyLayout, events: list[Event], _previous: Event | None, event: Event
     ) -> None:
         self._require_chapter(layout, event.chapter_id)
         self._require_characters(
@@ -645,16 +705,16 @@ class StoryControlService:
         )
 
     def list_events(self, project_id: str) -> list[Event]:
-        return self._of(self._items(project_id), Event)
+        return self._of(self._items(project_id, ("event",)), Event)
 
     def list_states(self, project_id: str) -> list[State]:
-        return self._of(self._items(project_id), State)
+        return self._of(self._items(project_id, ("state",)), State)
 
     def _validate_state(
-        self, layout: Layout, _states: list[State], _previous: State | None, state: State
+        self, layout: AnyLayout, _states: list[State], _previous: State | None, state: State
     ) -> None:
         self._require_characters(layout.project_id, (state.character_id,))
-        events = self._of(self._items(layout.project_id), Event)
+        events = self._of(self._items(layout.project_id, ("event",)), Event)
         known = {item.id for item in events}
         if state.start_event_id not in known or (
             state.end_event_id is not None and state.end_event_id not in known
@@ -694,7 +754,7 @@ class StoryControlService:
         )
 
     @staticmethod
-    def _event_views(layout: Layout, events: list[Event]) -> list[EventView]:
+    def _event_views(layout: BookLayout, events: list[Event]) -> list[EventView]:
         active = [item for item in events if not item.archived]
         by_id = {item.id: item for item in active}
         order = StoryOrder(active)
