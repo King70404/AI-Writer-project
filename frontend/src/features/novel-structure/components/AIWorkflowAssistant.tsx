@@ -60,6 +60,7 @@ import {
   RecallControl,
 } from "../../story-control/components/ChapterStoryControl";
 import type { StoryControlClient } from "../../story-control/api/storyControl";
+import { StorySimulationPanel } from "../../story-control/components/StorySimulationPanel";
 
 const STATUS: Record<WorkflowRun["status"], string> = {
   ready: "可以生成下一段",
@@ -153,6 +154,8 @@ export function AIWorkflowAssistant({
   const [formError, setFormError] = useState("");
   const [preparationMounted, setPreparationMounted] = useState(false);
   const [planningDirty, setPlanningDirty] = useState(false);
+  // P1-05: an adopted simulation option rewrites the scene goal; reload the plan.
+  const [planRefresh, setPlanRefresh] = useState(0);
   const [memoryMounted, setMemoryMounted] = useState(false);
   const [storyControlOpen, setStoryControlOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -454,13 +457,21 @@ export function AIWorkflowAssistant({
           client={preparationClient}
           value={sceneGoal}
           onChange={setSceneGoal}
-          refreshKey={planningDirty}
+          refreshKey={`${planningDirty}:${planRefresh}`}
           activeTarget={run?.scene_target ?? null}
           progress={
             jobMatches ? (job?.scene_progress[job.current_index] ?? null) : null
           }
           progressBusy={jobBusy}
           onMark={jobMatches ? (...args) => void markScene(...args) : undefined}
+        />
+      ) : null}
+      {!ai.upgradeRequired ? (
+        <StorySimulationPanel
+          projectId={writing.state.snapshot.resource.project_id}
+          chapterId={chapterId}
+          scene={sceneGoal}
+          onAdopted={() => setPlanRefresh((value) => value + 1)}
         />
       ) : null}
       <div
