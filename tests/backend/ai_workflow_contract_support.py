@@ -159,6 +159,13 @@ STORY_CONTROL_OPERATIONS = {
     ("PUT", "/api/v1/projects/{project_id}/story-entities/{entity_id}"),
     ("GET", "/api/v1/projects/{project_id}/story-entities/{entity_id}/revisions"),
     ("POST", "/api/v1/chapters/{chapter_id}/material-selection/preview"),
+    ("GET", "/api/v1/projects/{project_id}/story-simulations"),
+    ("POST", "/api/v1/projects/{project_id}/story-simulations"),
+    ("GET", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}"),
+    ("GET", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/estimate"),
+    ("POST", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/send"),
+    ("PUT", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/review"),
+    ("POST", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/adopt"),
 }
 
 IMPORT_OPERATIONS = {
