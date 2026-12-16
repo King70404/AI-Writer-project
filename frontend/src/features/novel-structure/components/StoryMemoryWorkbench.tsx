@@ -16,6 +16,7 @@ import {
   type SuggestedFact,
 } from "../api/story-memory";
 import { SemanticIndexPanel } from "./SemanticIndexPanel";
+import { MaterialSelectionList } from "./MaterialSelectionList";
 
 const FACT_STATUS = {
   pending: "待确认",
@@ -394,6 +395,11 @@ export function StoryMemoryWorkbench({
             ) : (
               <p>此评审准备于评审使用召回设置之前，没有记录召回说明。</p>
             )}
+            <section aria-label="评审选材清单">
+              <MaterialSelectionList
+                selection={selected.material_selection ?? null}
+              />
+            </section>
             <pre>{JSON.stringify(selected.facts, null, 2)}</pre>
           </details>
           {selected.model.kind === "cloud" ? (

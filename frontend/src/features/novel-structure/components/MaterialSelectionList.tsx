@@ -63,8 +63,8 @@ export function MaterialSelectionList({
     return (
       <li key={`${item.decision}-${item.key}`}>
         <p>
-          <strong>{item.title}</strong>
-          （{SELECTION_SOURCE_LABELS[item.source] ?? item.source}
+          <strong>{item.title}</strong>（
+          {SELECTION_SOURCE_LABELS[item.source] ?? item.source}
           {marks.length ? ` · ${marks.join(" · ")}` : ""}）
         </p>
         <p>

@@ -1498,36 +1498,17 @@ class MaterialSelectionService:
         request = SelectionRequest(
             chapter_id, data.purpose, scene, data.story_event_id, data.branch_id
         )
-        problem: str | None = None
         try:
             result = self.select(request)
         except (AISelectionBudgetConflict, AISelectionBlocked) as error:
             problem = str(error.details.get("suggestion") or error.details.get("reason") or "")
-            problem = problem or error.message
-            return SelectionPreview(
-                chapter_id=chapter_id,
-                purpose=data.purpose,
-                branch_id=data.branch_id,
-                at_event_id=data.story_event_id,
-                at_event_title=None,
-                time_note="",
-                viewpoint_character_id=None if scene is None else scene.pov_character_id,
-                viewpoint_name=None if scene is None else scene.pov_character_name,
-                policy_version=0,
-                retrieval_mode="deterministic",
-                retrieval_note=None,
-                items=[],
-                notes=[],
-                blocked=True,
-                problem=problem,
-                used_characters=0,
-                character_limit=SELECTION_CHARACTER_LIMIT,
-            )
+            return self._blocked_preview(chapter_id, data, scene, problem or error.message)
         except RecallPinsInvalid:
-            problem = "固定的事实已失效或超出事实召回预算，请调整召回设置"
-            result = None
-        if result is None:
-            raise AISelectionBlocked({"reason": problem})
+            # A pinned fact that is withdrawn, stale or over the fact budget blocks the
+            # preparation; the preview reports it as a blocked state instead of an error.
+            return self._blocked_preview(
+                chapter_id, data, scene, "固定的事实已失效或超出事实召回预算，请调整召回设置"
+            )
         manifest = result.manifest
         return SelectionPreview(
             chapter_id=chapter_id,
@@ -1566,6 +1547,30 @@ class MaterialSelectionService:
                 for item in manifest.items
                 if item.decision == "included" and item.source != "story_memory"
             ),
+            character_limit=SELECTION_CHARACTER_LIMIT,
+        )
+
+    @staticmethod
+    def _blocked_preview(
+        chapter_id: str, data: SelectionPreviewInput, scene: SceneTarget | None, problem: str
+    ) -> SelectionPreview:
+        return SelectionPreview(
+            chapter_id=chapter_id,
+            purpose=data.purpose,
+            branch_id=data.branch_id,
+            at_event_id=data.story_event_id,
+            at_event_title=None,
+            time_note="",
+            viewpoint_character_id=None if scene is None else scene.pov_character_id,
+            viewpoint_name=None if scene is None else scene.pov_character_name,
+            policy_version=0,
+            retrieval_mode="deterministic",
+            retrieval_note=None,
+            items=[],
+            notes=[],
+            blocked=True,
+            problem=problem,
+            used_characters=0,
             character_limit=SELECTION_CHARACTER_LIMIT,
         )
 

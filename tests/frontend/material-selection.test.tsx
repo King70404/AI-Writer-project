@@ -10,7 +10,23 @@ import {
 } from "../../frontend/src/features/novel-structure/api/material-selection";
 import { parseWorkflowRun } from "../../frontend/src/features/novel-structure/api/ai-workflow";
 import { MaterialSelectionList } from "../../frontend/src/features/novel-structure/components/MaterialSelectionList";
-import { chapterId } from "./novel-structure-support";
+import { parseMemoryReview } from "../../frontend/src/features/novel-structure/api/story-memory";
+import { StoryMemoryWorkbench } from "../../frontend/src/features/novel-structure/components/StoryMemoryWorkbench";
+import { MemoryRouter } from "react-router";
+import { chapterId, structureProjectId } from "./novel-structure-support";
+import {
+  memoryClient,
+  memoryReview,
+  memoryWorkspace,
+} from "./story-memory-support";
+import { allowFakeAnalysisEstimates } from "./analysis-estimate-support";
+import { studyModel } from "./writing-preparation-support";
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
 
 beforeEach(() => {
   vi.spyOn(securitySession, "getValidSession").mockResolvedValue({
@@ -220,15 +236,13 @@ describe("P1-04 选材清单解析", () => {
       pinned_items: [],
       excluded_items: ["source:outline"],
     };
-    fetcher
-      .mockResolvedValueOnce(Response.json(current))
-      .mockResolvedValueOnce(
-        Response.json({
-          ...current,
-          version: 5,
-          excluded_items: ["source:outline", "source:story_bible"],
-        }),
-      );
+    fetcher.mockResolvedValueOnce(Response.json(current)).mockResolvedValueOnce(
+      Response.json({
+        ...current,
+        version: 5,
+        excluded_items: ["source:outline", "source:story_bible"],
+      }),
+    );
     const saved = await materialSelectionClient.change(
       chapterId,
       "source:story_bible",
@@ -236,35 +250,33 @@ describe("P1-04 选材清单解析", () => {
     );
     expect(saved.version).toBe(5);
     const [url, options] = fetcher.mock.calls[1];
-    expect(String(url)).toContain(`/chapters/${chapterId}/recall-policy`);
+    expect(requestUrl(url)).toContain(`/chapters/${chapterId}/recall-policy`);
     expect(options?.method).toBe("PUT");
     expect(new Headers(options?.headers).get("X-CSRF-Token")).toBe(
       "fake-csrf-proof".repeat(3),
     );
-    expect(JSON.parse(String(options?.body))).toEqual({
+    expect(JSON.parse(options?.body as string)).toEqual({
       pinned_fact_ids: [],
       excluded_fact_ids: [],
       pinned_items: [],
       excluded_items: ["source:outline", "source:story_bible"],
       expected_version: 4,
     });
-    fetcher
-      .mockResolvedValueOnce(Response.json(current))
-      .mockResolvedValueOnce(
-        Response.json(
-          {
-            error: {
-              code: "STORY_CONTROL_CONFLICT",
-              message: "x",
-              details: {},
-              retryable: false,
-              suggested_action: null,
-            },
-            request_id: "r",
+    fetcher.mockResolvedValueOnce(Response.json(current)).mockResolvedValueOnce(
+      Response.json(
+        {
+          error: {
+            code: "STORY_CONTROL_CONFLICT",
+            message: "x",
+            details: {},
+            retryable: false,
+            suggested_action: null,
           },
-          { status: 409 },
-        ),
-      );
+          request_id: "r",
+        },
+        { status: 409 },
+      ),
+    );
     await expect(
       materialSelectionClient.change(chapterId, "event:a", "pin"),
     ).rejects.toThrow("本章选材设置已在别处修改");
@@ -330,12 +342,107 @@ describe("P1-04 MaterialSelectionList（写作助手预览）", () => {
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith("fact:weather", "pin"),
     );
-    onChange.mockRejectedValueOnce(new Error("选材设置未保存，已准备的任务不受影响。"));
+    onChange.mockRejectedValueOnce(
+      new Error("选材设置未保存，已准备的任务不受影响。"),
+    );
     fireEvent.click(pins[0]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("选材设置未保存");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "选材设置未保存",
+    );
     expect(onChange).toHaveBeenLastCalledWith(
       "source:previous_chapter",
       "exclude",
     );
+  });
+});
+
+describe("P1-04 评审面板只读选材清单", () => {
+  const reviewerSelection: SelectionManifest = {
+    ...selection,
+    purpose: "reviewer",
+  };
+  function rawReview(material: unknown) {
+    return {
+      ...memoryReview(),
+      project_id: structureProjectId,
+      kind: "review",
+      revision_id: "review-revision",
+      updated_at: "Sat 2026-10-17 8:00 AM CST (UTC+08:00)",
+      ...(material === undefined ? {} : { material }),
+    };
+  }
+
+  it("解析评审冻结的选材清单；旧评审不补造，格式错误拒绝", () => {
+    const parsed = parseMemoryReview(
+      rawReview({ text: "材料", selection: reviewerSelection }),
+      structureProjectId,
+      chapterId,
+    );
+    expect(parsed.material_selection?.purpose).toBe("reviewer");
+    expect(parsed.material_selection?.items).toHaveLength(
+      reviewerSelection.items.length,
+    );
+    expect(
+      parseMemoryReview(rawReview(undefined), structureProjectId, chapterId)
+        .material_selection,
+    ).toBeUndefined();
+    expect(
+      parseMemoryReview(rawReview(null), structureProjectId, chapterId)
+        .material_selection,
+    ).toBeNull();
+    expect(() =>
+      parseMemoryReview(
+        rawReview({ text: "材料", selection: { purpose: "x" } }),
+        structureProjectId,
+        chapterId,
+      ),
+    ).toThrow();
+  });
+
+  it("评审面板只读显示选材清单，没有固定或排除按钮", async () => {
+    allowFakeAnalysisEstimates();
+    const client = memoryClient({
+      workspace: vi.fn().mockResolvedValue(
+        memoryWorkspace({
+          reviews: [memoryReview({ material_selection: reviewerSelection })],
+        }),
+      ),
+    });
+    render(
+      <MemoryRouter>
+        <StoryMemoryWorkbench
+          projectId={structureProjectId}
+          chapterId={chapterId}
+          sourceRevision="chapter-revision-one"
+          profile={studyModel}
+          disabled={false}
+          onRewrite={vi.fn()}
+          client={client}
+        />
+      </MemoryRouter>,
+    );
+    const region = await screen.findByRole("region", { name: "评审选材清单" });
+    expect(region).toHaveTextContent("玉玦背面");
+    expect(region).toHaveTextContent("弟弟相信");
+    expect(region.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("旧评审在评审面板显示未记录", async () => {
+    allowFakeAnalysisEstimates();
+    render(
+      <MemoryRouter>
+        <StoryMemoryWorkbench
+          projectId={structureProjectId}
+          chapterId={chapterId}
+          sourceRevision="chapter-revision-one"
+          profile={studyModel}
+          disabled={false}
+          onRewrite={vi.fn()}
+          client={memoryClient()}
+        />
+      </MemoryRouter>,
+    );
+    const region = await screen.findByRole("region", { name: "评审选材清单" });
+    expect(region).toHaveTextContent("未记录（未知）");
   });
 });

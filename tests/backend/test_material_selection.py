@@ -716,3 +716,27 @@ def test_retrieval_terms_are_versioned_append_only_and_validated(jade):
     shown = preview(w, j.c3)
     assert shown["blocked"] is False and shown["character_limit"] == 8000
     assert any(row["key"] == f"fact:{j.clue['id']}" for row in shown["items"])
+
+
+def test_preview_reports_invalid_pinned_fact_as_blocked_instead_of_error(jade):
+    j, w = jade, jade.w
+    policy(w, j.c3, pinned_fact_ids=[j.weather[0]["id"]])
+    assert preview(w, j.c3)["blocked"] is False
+    # The pinned fact is later rejected: preparing would refuse, the preview says so.
+    base = f"/api/v1/chapters/{j.c2}/memory/facts/{j.weather[0]['id']}"
+    data = {
+        "expected_version": j.weather[0]["version"],
+        "source_revision": j.weather[0]["source_revision"],
+        "title": j.weather[0]["title"],
+        "text": j.weather[0]["text"],
+        "quote": j.weather[0]["quote"],
+        "status": "rejected",
+    }
+    rejected = w.client.put(base, headers=w.headers, json=data)
+    assert rejected.status_code == 200, rejected.text
+    shown = preview(w, j.c3)
+    assert shown["blocked"] is True and "固定的事实" in shown["problem"]
+    assert shown["items"] == [] and shown["used_characters"] == 0
+    refused = prepare_run(w, j.c3, expect=409)["error"]
+    assert refused["code"] == "AI_RECALL_PINS_INVALID"
+    assert w.calls == []

@@ -12,6 +12,10 @@ import {
   type RecallMode,
 } from "../../story-control/api/storyControl";
 import { AIWritingError } from "./ai-writing";
+import {
+  parseSelectionManifest,
+  type SelectionManifest,
+} from "./material-selection";
 import { workflowFailureMessage } from "./ai-workflow";
 
 export interface MemoryFact {
@@ -90,6 +94,8 @@ export interface MemoryReview {
   readonly stale: boolean;
   /** P1-03：本次评审依据的本步目标；未选择时为 null。 */
   readonly scene_target?: SceneTarget | null;
+  /** P1-04：评审准备时冻结的选材清单；旧评审为 null（未记录），只读展示。 */
+  readonly material_selection?: SelectionManifest | null;
   readonly result: null | {
     readonly summary: string;
     readonly facts: readonly SuggestedFact[];
@@ -295,11 +301,27 @@ export function parseMemoryReview(
     ...(item.scene_target === undefined
       ? {}
       : { scene_target: parseSceneTarget(item.scene_target, invalid) }),
+    ...(item.material === undefined
+      ? {}
+      : { material_selection: parseReviewMaterial(item.material, invalid) }),
     result:
       result === null
         ? null
         : { summary: str(result.summary), facts: suggestions, findings },
   };
+}
+/** P1-04：评审的 material 字段；缺失或 null 表示旧评审，不补造。 */
+function parseReviewMaterial(
+  value: unknown,
+  invalid: () => never,
+): SelectionManifest | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) invalid();
+  try {
+    return parseSelectionManifest((value as { selection?: unknown }).selection);
+  } catch {
+    return invalid();
+  }
 }
 export function parseMemoryWorkspace(
   value: unknown,
