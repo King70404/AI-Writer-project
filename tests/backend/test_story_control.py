@@ -484,6 +484,7 @@ def test_events_story_order_reverse_narration_cycles_and_state_warnings(workflow
     )
     assert archived["archived"] is True
     assert loose["id"] not in [e["event"]["id"] for e in timeline(w)["events"]]
+    # P1-02: withdrawing (archiving) a state records why.
     state(
         w,
         state_id=unknown["id"],
@@ -491,6 +492,16 @@ def test_events_story_order_reverse_narration_cycles_and_state_warnings(workflow
         **{**base, "value": "骨折"},
         start_event_id=loose["id"],
         archived=True,
+        expect=422,
+    )
+    state(
+        w,
+        state_id=unknown["id"],
+        expected_version=1,
+        **{**base, "value": "骨折"},
+        start_event_id=loose["id"],
+        archived=True,
+        withdraw_reason="改设定",
         expect=200,
     )
     assert [item["kind"] for item in timeline(w)["warnings"]] == []
