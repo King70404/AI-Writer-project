@@ -572,3 +572,49 @@ def test_withdrawal_branches_legacy_states_and_knowledge_summary(story):
     situation(w, 422, character_id="chr_01ARZ3NDEKTSV4RRFFQ69G5FAV", at_event_id=s.lend)
     situation(w, 422, character_id=s.a, at_event_id=s.lend, extra="1")
     assert w.calls == []
+
+
+def test_state_interval_update_accepts_if_match_and_keeps_expected_version(story):
+    s, w = story, story.w
+    body = {
+        "character_id": s.a,
+        "attribute": "injury",
+        "label": "左臂",
+        "value": "中箭",
+        "start_event_id": s.hurt,
+    }
+    url = f"/api/v1{project_path(w)}/state-intervals"
+    created = w.client.post(url, headers=w.headers, json={"expected_version": 0, **body})
+    assert created.status_code == 201 and created.headers["etag"] == '"1"'
+    item = url + "/" + created.json()["id"]
+
+    def put(headers=None, **changes):
+        return w.client.put(
+            item, headers={**w.headers, **(headers or {})}, json={**body, **changes}
+        )
+
+    # If-Match alone is enough; the response carries the new strong ETag.
+    by_header = put({"If-Match": '"1"'}, value="箭伤化脓")
+    assert by_header.status_code == 200 and by_header.headers["etag"] == '"2"'
+    assert by_header.json()["version"] == 2
+    # A stale If-Match is a failed precondition, not a silent overwrite.
+    stale = put({"If-Match": '"1"'}, value="不该写入")
+    assert stale.status_code == 412
+    assert stale.json()["error"]["code"] == "STATE_INTERVAL_VERSION_CONFLICT"
+    # The legacy body field still works, with its original 409 on a stale version.
+    legacy = put(expected_version=2, value="伤口结痂")
+    assert legacy.status_code == 200 and legacy.headers["etag"] == '"3"'
+    assert put(expected_version=2).json()["error"]["code"] == "STORY_CONTROL_CONFLICT"
+    # Both together must agree; neither is a missing precondition; a malformed ETag is refused.
+    assert put({"If-Match": '"3"'}, expected_version=3, value="痊愈前夕").status_code == 200
+    disagree = put({"If-Match": '"4"'}, expected_version=3)
+    assert disagree.status_code == 400 and disagree.json()["error"]["code"] == "INVALID_IF_MATCH"
+    assert put().status_code == 428
+    assert put({"If-Match": 'W/"4"'}).status_code == 400
+    assert put({"If-Match": "4"}).status_code == 400
+    assert w.client.put(item, headers={"If-Match": '"4"'}, json=body).status_code == 403
+    [saved] = [
+        x["state"] for x in timeline(w)["states"] if x["state"]["id"] == created.json()["id"]
+    ]
+    assert saved["value"] == "痊愈前夕" and saved["version"] == 4
+    assert w.calls == []

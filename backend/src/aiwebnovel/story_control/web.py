@@ -72,6 +72,7 @@ from aiwebnovel.story_control.models import (
     SaveState,
     SaveThread,
     State,
+    StateDocument,
     StoryControlConflict,
     StoryControlCycle,
     StoryControlInvalid,
@@ -79,6 +80,7 @@ from aiwebnovel.story_control.models import (
     Thread,
     ThreadStatus,
     Timeline,
+    UpdateState,
 )
 from aiwebnovel.story_control.proposal_models import (
     AdoptCards,
@@ -323,6 +325,36 @@ def get_if_match_version(request: Request) -> int:
         raise AppError(
             code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400
         ) from None
+
+
+def get_optional_if_match_version(request: Request) -> int | None:
+    """Accept an optional strong ETag; a present but malformed one is still rejected."""
+    if not request.headers.getlist("If-Match"):
+        return None
+    return get_if_match_version(request)
+
+
+def _state_update(payload: UpdateState, header_version: int | None) -> tuple[SaveState, bool]:
+    """Resolve the expected version from ``If-Match`` or the legacy ``expected_version``."""
+    body_version = payload.expected_version
+    if header_version is None and body_version is None:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if header_version is not None and body_version is not None and header_version != body_version:
+        raise AppError(
+            code="INVALID_IF_MATCH",
+            message="If-Match and expected_version disagree.",
+            status_code=400,
+        )
+    version = header_version if header_version is not None else body_version
+    assert version is not None
+    # The document fields were already validated as ``UpdateState``; reuse them as-is.
+    document = {name: getattr(payload, name) for name in StateDocument.model_fields}
+    data = SaveState.model_construct(**document, expected_version=version)
+    return data, header_version is not None
 
 
 _HOLDERS = frozenset(get_args(HolderKind))
@@ -790,22 +822,37 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
     def create_state(
         project_id: str, payload: SaveState, response: Response, service: Service, _json: Json
     ) -> State:
-        return _invoke(
+        saved = _invoke(
             response, lambda: service.save_state(project_id, None, payload), project=True
         )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.put(project + "/state-intervals/{state_id}", response_model=State)
     def update_state(
         project_id: str,
         state_id: str,
-        payload: SaveState,
+        payload: UpdateState,
         response: Response,
         service: Service,
         _json: Json,
+        if_match: Annotated[int | None, Depends(get_optional_if_match_version)],
     ) -> State:
-        return _invoke(
-            response, lambda: service.save_state(project_id, state_id, payload), project=True
-        )
+        data, conditional = _state_update(payload, if_match)
+        try:
+            saved = _invoke(
+                response, lambda: service.save_state(project_id, state_id, data), project=True
+            )
+        except AppError as error:
+            if conditional and error.code == "STORY_CONTROL_CONFLICT":
+                raise AppError(
+                    code="STATE_INTERVAL_VERSION_CONFLICT",
+                    message="The state interval changed; reload it before saving.",
+                    status_code=412,
+                ) from None
+            raise
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.get(project + "/facts/search", response_model=FactSearchPage)
     def search_facts(

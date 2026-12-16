@@ -301,6 +301,12 @@ class SaveState(StateDocument):
     expected_version: int = Field(ge=0)
 
 
+class UpdateState(StateDocument):
+    """PUT body: the version may come from ``If-Match`` instead of the legacy body field."""
+
+    expected_version: int | None = Field(default=None, ge=0)
+
+
 class RecallPolicyDocument(ControlModel):
     pinned_fact_ids: list[Identifier] = Field(default_factory=list, max_length=MAX_PINNED)
     excluded_fact_ids: list[Identifier] = Field(default_factory=list, max_length=MAX_EXCLUDED)
