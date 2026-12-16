@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -51,6 +51,21 @@ RecallMode = Literal["deterministic", "semantic", "fallback"]
 
 
 @dataclass(frozen=True, slots=True)
+class RecallFocus:
+    """P1-04: what the new chapter/scene asks about, for ranking facts before recency.
+
+    ``fact_matches`` maps a fact id to (score, matched words): 2 when the fact is linked to a
+    retrieval term found in the request, 1 when it spells such a word. ``query_text`` adds
+    the chapter title, summary, plan and scene goal to the manuscript tail for the n-gram
+    overlap, so an empty chapter still has something to match. Pins and exclusions still
+    win; nothing here needs a semantic index.
+    """
+
+    fact_matches: Mapping[str, tuple[int, tuple[str, ...]]]
+    query_text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class SemanticRanking:
     """C-4: similarity per recallable fact id, or why semantic ranking is unavailable.
 
@@ -79,6 +94,8 @@ class RecallOutcome:
     mode: RecallMode = "deterministic"
     semantic_note: str | None = None
     similarity: Mapping[str, float] | None = None
+    # P1-04: matched words for facts chosen because the request names them.
+    matched: Mapping[str, tuple[str, ...]] | None = None
 
 
 class Document(BaseModel):
@@ -135,6 +152,9 @@ class PrepareReview(Document):
     # P1-03: optional "本步目标" scene and the version the author reviewed.
     scene_id: Identifier | None = None
     scene_version: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    # P1-04: optional story time point (event) and branch for the reviewer's material.
+    story_event_id: Identifier | None = None
+    branch_id: Identifier | None = None
 
 
 class SendReview(Document):
@@ -168,6 +188,8 @@ class ReviewRecallChoice(Document):
     characters: int = Field(ge=0)
     # C-4: cosine similarity when the review was ranked semantically.
     similarity: float | None = Field(default=None, ge=-1, le=1)
+    # P1-04: the request's words (title, plan, scene goal, aliases) that point at this fact.
+    matched_terms: list[str] = Field(default_factory=list, max_length=40)
 
 
 class ReviewRecallOmission(Document):
@@ -196,6 +218,17 @@ class ReviewRecall(Document):
     semantic_note: str | None = Field(default=None, max_length=200)
 
 
+class ReviewMaterial(Document):
+    """P1-04: the reviewer's selected material, frozen with the review.
+
+    ``selection`` is the selection manifest (purpose, time point, viewpoint, every included
+    and omitted item with its reason and source version), stored as plain JSON.
+    """
+
+    text: str = Field(max_length=20_000)
+    selection: dict[str, Any]
+
+
 class Review(Document):
     id: Identifier
     revision_id: Identifier
@@ -219,6 +252,8 @@ class Review(Document):
     stale: bool = False
     # P1-03: the scene goal used as this review's basis; None when none was selected.
     scene_target: SceneTargetRecord | None = None
+    # P1-04: selected material; None for reviews prepared before it existed.
+    material: ReviewMaterial | None = None
 
 
 class Impact(Document):

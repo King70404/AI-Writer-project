@@ -155,12 +155,89 @@ class MethodSource(ContextSource):
 
 
 @dataclass(frozen=True, slots=True)
+class SelectionItem:
+    """P1-04: one candidate material and what happened to it in this request.
+
+    ``key`` is ``kind:id`` (``fact:…``, ``event:…``, ``stance:…``, ``state:…``,
+    ``thread:…``, ``goal:…``, ``entity:…``, ``chapter:…``, ``source:…``). ``references``
+    are the exact source versions the included text was read from. ``visibility`` says
+    whose view the text is written for: ``narrative`` (already in the manuscript),
+    ``character`` (one character's belief, not objective fact), ``reader_known`` (the
+    reader knows, the characters do not), ``truth`` (reviewer only, marked as truth),
+    ``plan`` (author plan).
+    """
+
+    key: str
+    kind: str
+    title: str
+    decision: str  # "included" | "omitted"
+    reason: str
+    source: str
+    required: bool = False
+    pinned: bool = False
+    characters: int = 0
+    visibility: str = "narrative"
+    references: tuple[tuple[str, str], ...] = ()
+    matched_terms: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SelectionItem":
+        return cls(
+            **{
+                **data,
+                "references": tuple(tuple(item) for item in data.get("references") or ()),
+                "matched_terms": tuple(data.get("matched_terms") or ()),
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionManifest:
+    """P1-04: the material selection frozen with one prepared request.
+
+    It records the request's filters (purpose, branch, story time point, viewpoint), the
+    retrieval mode actually used, the author's pin/exclude policy version and every
+    included and omitted item with its reason, so the preview can explain the request and
+    the send can re-check each included source version.
+    """
+
+    purpose: str  # "writer" | "reviewer"
+    branch_id: str | None
+    at_event_id: str | None
+    at_event_title: str | None
+    time_note: str
+    viewpoint_character_id: str | None
+    viewpoint_name: str | None
+    policy_version: int
+    retrieval_mode: str
+    retrieval_note: str | None
+    items: tuple[SelectionItem, ...] = ()
+    notes: tuple[str, ...] = ()
+    checked: tuple[str, ...] = ()
+
+    @classmethod
+    def from_payload(cls, data: Mapping[str, Any]) -> "SelectionManifest":
+        return cls(
+            **{
+                **data,
+                "items": tuple(
+                    SelectionItem.from_payload(item) for item in data.get("items") or ()
+                ),
+                "notes": tuple(data.get("notes") or ()),
+                "checked": tuple(data.get("checked") or ()),
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ContextManifest:
     included_sources: tuple[str, ...]
     omitted_sources: tuple[str, ...]
     truncated: bool
     character_count: int
     sources: tuple[ContextSource, ...] = ()
+    # P1-04: the material selection; None for requests prepared before it existed.
+    selection: SelectionManifest | None = None
 
 
 @dataclass(frozen=True, slots=True)

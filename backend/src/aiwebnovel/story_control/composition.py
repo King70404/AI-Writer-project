@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from aiwebnovel.ai_writing.application.models import ContextSource, SceneTarget
+from aiwebnovel.ai_writing.application.selection import PlanReader
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
 from aiwebnovel.character.application.services import CharacterQueryService
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
@@ -23,6 +25,10 @@ def compose_story_control(
     provider: WorkflowProvider | None = None,
     model_reader: Callable[[str | None], ModelSnapshot] | None = None,
     budgets: UsageBudgetService | None = None,
+    plan_reader: PlanReader | None = None,
+    scene_goal_reader: (
+        Callable[[str, str, str | None], tuple[ContextSource, SceneTarget]] | None
+    ) = None,
 ) -> StoryControlService:
     from aiwebnovel.story_control.persistence import SqlAlchemyStoryControlRepository
 
@@ -42,6 +48,15 @@ def compose_story_control(
 
     service.situation_service = CharacterSituationService(
         SqlAlchemyCharacterTraitsRepository(sessions, projects), service
+    )
+    from aiwebnovel.story_control.retrieval_persistence import SqlAlchemyStoryEntityRepository
+    from aiwebnovel.story_control.selection import MaterialSelectionService
+
+    service.material_service = MaterialSelectionService(
+        SqlAlchemyStoryEntityRepository(sessions, projects),
+        service,
+        plan_reader,
+        scene_goal_reader,
     )
     if provider is not None and model_reader is not None and budgets is not None:
         from aiwebnovel.story_control.proposal_persistence import SqlAlchemyPlanProposalStore

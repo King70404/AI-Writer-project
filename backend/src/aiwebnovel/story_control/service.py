@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
+    from aiwebnovel.story_control.selection import MaterialSelectionService
     from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 
 GUIDE_CHARACTER_LIMIT = 4_000
@@ -181,6 +182,8 @@ class StoryControlService:
         self.knowledge_service: KnowledgeService | None = None
         # P1-02 character traits and the "situation at a story event" query.
         self.situation_service: CharacterSituationService | None = None
+        # P1-04 retrieval terms and the material selection for new chapters/scenes.
+        self.material_service: MaterialSelectionService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -1005,6 +1008,16 @@ class StoryControlService:
             updated_at=now,
             pinned_fact_ids=data.pinned_fact_ids,
             excluded_fact_ids=data.excluded_fact_ids,
+            pinned_items=(
+                data.pinned_items
+                if data.pinned_items is not None
+                else ([] if previous is None else previous.pinned_items)
+            ),
+            excluded_items=(
+                data.excluded_items
+                if data.excluded_items is not None
+                else ([] if previous is None else previous.excluded_items)
+            ),
         )
 
         def validate(_items: tuple[ControlItem, ...]) -> None:
@@ -1019,6 +1032,12 @@ class StoryControlService:
             ]
             if invalid_pins or any(item not in facts for item in data.excluded_fact_ids):
                 raise StoryControlInvalid
+            if set(policy.pinned_items) & set(policy.excluded_items):
+                raise StoryControlInvalid
+            if self.material_service is not None:
+                self.material_service.validate_keys(
+                    project_id, (*policy.pinned_items, *policy.excluded_items)
+                )
 
         validate(())
         saved = self._repository.save(policy, data.expected_version, validate)

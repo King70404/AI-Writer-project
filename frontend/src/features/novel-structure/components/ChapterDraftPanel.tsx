@@ -1,3 +1,4 @@
+import { MaterialSelectionList } from "./MaterialSelectionList";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { OperationSendGuard } from "../../usage/components/SendEstimatePanel";
@@ -351,6 +352,7 @@ export function ChapterDraftPanel({
           <details>
             <summary>下一段将发送的内容</summary>
             <p>来源：{draft.included_sources.join("、") || "无"}</p>
+            <MaterialSelectionList selection={draft.selection ?? null} />
             {draft.method_notes?.map((note, index) => (
               <p key={index}>{note}</p>
             ))}

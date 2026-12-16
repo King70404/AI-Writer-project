@@ -22,6 +22,10 @@ from aiwebnovel.ai_writing.errors import (
     AIProviderUnavailable,
     AIRequiredMethodsOverflow,
     AISceneGoalChanged,
+    AISelectionBlocked,
+    AISelectionBudgetConflict,
+    AISelectionChanged,
+    AISelectionSecretLeak,
     InvalidAIInput,
 )
 from aiwebnovel.core.errors import AppError
@@ -160,6 +164,21 @@ def map_error(error: DomainError) -> AppError:
         BudgetRefused: (409, "AI_BUDGET_REFUSED", BudgetRefused.message),
         RecallPinsInvalid: (409, "AI_RECALL_PINS_INVALID", RecallPinsInvalid.message),
     }
+    selection: dict[type[DomainError], str] = {
+        AISelectionBudgetConflict: "AI_SELECTION_BUDGET_CONFLICT",
+        AISelectionSecretLeak: "AI_SELECTION_SECRET_LEAK",
+        AISelectionBlocked: "AI_SELECTION_BLOCKED",
+        AISelectionChanged: "AI_SELECTION_CHANGED",
+    }
+    if type(error) in selection:
+        details = getattr(error, "details", {})
+        return AppError(
+            code=selection[type(error)],
+            message=error.message,
+            status_code=409,
+            details=details,
+            suggested_action=str(details.get("suggestion") or "") or None,
+        )
     status, code, message = statuses.get(
         type(error), (503, "AI_CONTEXT_UNAVAILABLE", "AI writing context is unavailable.")
     )

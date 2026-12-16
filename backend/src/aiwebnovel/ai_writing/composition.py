@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
 from aiwebnovel.ai_writing.application.models import ContextSource, GeneratedText, GenerationMessage
+from aiwebnovel.ai_writing.application.selection import PlanBrief, PlannedSceneBrief
 from aiwebnovel.ai_writing.application.services import AIWritingService
 from aiwebnovel.ai_writing.application.workflow import AIWorkflowService
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot
@@ -132,6 +133,7 @@ def compose_ai_workflow(
         "timeline_proposals",
         "story_knowledge_revisions",
         "character_trait_revisions",
+        "story_entity_revisions",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -287,6 +289,39 @@ def compose_ai_workflow(
             embed,
             budgets.estimate_embedding,
         )
+
+        def plan_brief(chapter_id: str) -> PlanBrief | None:
+            plan = planning.get(chapter_id)
+            if plan is None:
+                return None
+            from aiwebnovel.chapter_planning.models import ChapterPlanDocument
+
+            document = ChapterPlanDocument.model_validate(
+                plan.model_dump(
+                    exclude={
+                        "chapter_id",
+                        "project_id",
+                        "version",
+                        "revision_id",
+                        "updated_at",
+                        "scene_versions",
+                    }
+                )
+            )
+            return PlanBrief(
+                plan.revision_id,
+                document.prompt_document(),
+                tuple(
+                    PlannedSceneBrief(
+                        scene.id,
+                        scene.title,
+                        tuple(scene.character_ids),
+                        "" if scene.goal is None else scene.goal.open_questions,
+                    )
+                    for scene in plan.scenes
+                ),
+            )
+
         control = compose_story_control(
             session_factory,
             projects,
@@ -296,26 +331,39 @@ def compose_ai_workflow(
             provider=generate,
             model_reader=read_model,
             budgets=budgets,
+            plan_reader=plan_brief,
+            scene_goal_reader=planning.scene_goal,
         )
+        material = control.material_service
+        assert material is not None
+        # P1-04: every recall (preview, workspace, review) and every prepared request uses
+        # the same request focus, material selection and pre-send version check.
+        memory.focus_reader = material.focus
+        memory.material_reader = material.select
+        memory.material_verifier = material.verify
 
         def extra_sources(chapter_id: str) -> tuple[ContextSource, ...]:
-            # Author plans are labelled guidance; confirmed facts follow the recall policy.
-            return (
-                planning.context_sources(chapter_id)
-                + control.guide_sources(chapter_id)
-                + memory.context_sources(chapter_id)
-            )
+            # Author plans are labelled guidance; confirmed facts arrive through the
+            # P1-04 selection (same recall policy, plus the request focus).
+            return planning.context_sources(chapter_id) + control.guide_sources(chapter_id)
 
         service = AIWorkflowService(
             SqlAlchemyWorkflowRepository(session_factory),
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources, planning.scene_goal
+                structure,
+                projects,
+                story_bibles,
+                characters,
+                extra_sources,
+                planning.scene_goal,
+                material.select,
             ),
             structure,
             generate,
             read_model,
             budgets.estimate,
         )
+        service.selection_verifier = material.verify
         service.recover_interrupted()
         from aiwebnovel.ai_writing.chapter_draft import ChapterDraftService
         from aiwebnovel.ai_writing.persistence.chapter_drafts import SqlAlchemyChapterDraftStore
@@ -327,13 +375,20 @@ def compose_ai_workflow(
         service.chapter_drafts = ChapterDraftService(
             drafts,
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources, planning.scene_goal
+                structure,
+                projects,
+                story_bibles,
+                characters,
+                extra_sources,
+                planning.scene_goal,
+                material.select,
             ),
             structure,
             generate,
             read_model,
             budgets.estimate,
         )
+        service.chapter_drafts.selection_verifier = material.verify
         return (
             service,
             gateway,

@@ -15,6 +15,7 @@ from aiwebnovel.ai_writing.application.models import (
     ContextSource,
     GeneratedText,
     SceneTarget,
+    SelectionManifest,
 )
 from aiwebnovel.ai_writing.application.workflow_models import (
     MAX_CANDIDATE_EDITS,
@@ -105,6 +106,10 @@ class SqlAlchemyWorkflowRepository:
                 **{**source, "references": tuple(tuple(ref) for ref in source["references"])}
             )
             for source in manifest.get("sources", ())
+        )
+        selection = manifest.get("selection")
+        manifest["selection"] = (
+            SelectionManifest.from_payload(selection) if selection is not None else None
         )
         latest: dict[str, AICandidateEditRecord] = {}
         for edit in session.scalars(

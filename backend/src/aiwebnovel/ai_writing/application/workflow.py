@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
 from aiwebnovel.ai_writing.application.models import GeneratedText, GenerationMessage, validate_text
+from aiwebnovel.ai_writing.application.selection import SelectionVerifier
 from aiwebnovel.ai_writing.application.services import (
     CONTINUE_PROMPT,
     DATA_BOUNDARY,
@@ -72,6 +73,8 @@ class AIWorkflowService:
         self._estimator = estimator
         # Composed only with the metered provider and budgets; None leaves drafts off.
         self.chapter_drafts: ChapterDraftService | None = None
+        # P1-04: re-checks each selected record's version right before a send.
+        self.selection_verifier: SelectionVerifier | None = None
 
     def create(
         self,
@@ -89,6 +92,8 @@ class AIWorkflowService:
         protected_text: str = "",
         scene_id: str | None = None,
         scene_version: str | None = None,
+        story_event_id: str | None = None,
+        branch_id: str | None = None,
     ) -> WorkflowRun:
         chapter_id = str(ChapterId.parse(chapter_id))
         if (scene_id is None) != (scene_version is None):
@@ -118,7 +123,13 @@ class AIWorkflowService:
         ):
             raise InvalidAIInput
         before = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
-        context = self._context_builder.build(chapter_id, scene_id, scene_version)
+        context = self._context_builder.build(
+            chapter_id,
+            scene_id,
+            scene_version,
+            story_event_id=story_event_id,
+            branch_id=branch_id,
+        )
         after = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         if before.current_revision_id != after.current_revision_id:
             raise AIContextChanged
@@ -252,6 +263,9 @@ class AIWorkflowService:
 
     def generate(self, chapter_id: str, run_id: str) -> WorkflowRun:
         chapter_id = str(ChapterId.parse(chapter_id))
+        if self.selection_verifier is not None:
+            frozen = self._repository.get(chapter_id, run_id)
+            self.selection_verifier(chapter_id, frozen.context.manifest.selection)
         run = self._repository.claim(chapter_id, run_id)
         limit = self._step_limit(run)
         try:

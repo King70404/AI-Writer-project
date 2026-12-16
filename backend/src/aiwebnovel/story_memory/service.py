@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
@@ -13,9 +14,15 @@ from aiwebnovel.ai_writing.application.models import (
     ContextSource,
     GenerationMessage,
     SceneTarget,
+    SelectionManifest,
+)
+from aiwebnovel.ai_writing.application.selection import (
+    SelectionReader,
+    SelectionRequest,
+    SelectionVerifier,
 )
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
-from aiwebnovel.ai_writing.errors import AIProviderUnavailable
+from aiwebnovel.ai_writing.errors import AIProviderUnavailable, AISelectionBudgetConflict
 from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.application.models import ChapterContentSnapshot, ChapterSnapshot
@@ -39,11 +46,13 @@ from aiwebnovel.story_memory.models import (
     MemoryItem,
     MemoryNotFound,
     MemoryRepository,
+    RecallFocus,
     RecallMode,
     RecallOutcome,
     RecallPinsInvalid,
     RecallSelectionPolicy,
     Review,
+    ReviewMaterial,
     ReviewRecall,
     ReviewRecallChoice,
     ReviewRecallOmission,
@@ -69,6 +78,14 @@ REVIEW_SCENE_PROMPT = """
 另给出 scene_goal 时，它是作者为本场设定的评审依据(计划，不是已发生事实):
 另查视角是否偏离视角人物、行动目的是否推进、是否越过结束条件，以及正文是否揭示或暗示禁露事项;
 发现问题同样写入 findings 并引用原句。标为未记录的字段不作为依据。"""
+
+REVIEW_MATERIAL_PROMPT = """
+另给出 story_material 时，它是按本场时点与披露边界选出的资料(作者记录，不是正文):
+[人物认知] 是人物所信，可能与【客观真相】相反;[读者已知] 是读者已获知而人物未知;
+[真相·读者尚未获知] 是不得在正文泄露的真实情况;[故事前因] 是故事时间上的前因;
+[previous_chapter] 只是叙述上文。据此区分误信、谎言与意外泄露:人物按自己的认知行动不算矛盾，
+正文让人物或叙述提前说出未披露真相才算泄露;倒叙中人物不得知道时点之后的事。"""
+MAX_REVIEW_MATERIAL = 20_000
 
 SemanticRanker = Callable[[ChapterContentSnapshot, tuple[Fact, ...]], SemanticRanking]
 SceneGoalReader = Callable[[str, str, str | None], tuple[ContextSource, SceneTarget]]
@@ -110,6 +127,11 @@ class StoryMemoryService:
         self._scene_goal_reader = scene_goal_reader
         # C-4: the composed semantic index service (Search), attached at composition.
         self.semantic_index: object | None = None
+        # P1-04: request focus (terms, aliases, plan) and reviewer material, attached at
+        # composition once story control exists; None keeps the original behaviour.
+        self.focus_reader: Callable[[str, SceneTarget | None], RecallFocus] | None = None
+        self.material_reader: SelectionReader | None = None
+        self.material_verifier: SelectionVerifier | None = None
 
     def _chapter(self, chapter_id: str) -> ChapterContentSnapshot:
         return self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
@@ -190,6 +212,7 @@ class StoryMemoryService:
         chapter: ChapterContentSnapshot,
         items: tuple[MemoryItem, ...],
         policy: RecallSelectionPolicy | None,
+        focus: RecallFocus | None = None,
     ) -> RecallOutcome:
         """Select confirmed, unchanged earlier facts within 24 items / 10,000 characters.
 
@@ -224,9 +247,21 @@ class StoryMemoryService:
         related = [item for item in eligible if item.id not in excluded and item.id not in pinned]
         # Character n-gram overlap is deterministic and inspectable. Recency breaks ties;
         # explicit author confirmation remains the eligibility requirement.
-        query = set(re.findall(_BIGRAM, chapter.content[-8000:]))
+        query = set(
+            re.findall(
+                _BIGRAM, chapter.content[-8000:] + ("\n" + focus.query_text if focus else "")
+            )
+        )
         overlap = {
             item.id: len(query & set(re.findall(_BIGRAM, item.title + item.text)))
+            for item in related
+        }
+        # P1-04: facts the request names (a term, an alias or a linked fact) come before
+        # mere overlap or similarity, so an empty new chapter still finds its clue.
+        named = {
+            item.id: (
+                focus.fact_matches[item.id][0] if focus and item.id in focus.fact_matches else 0
+            )
             for item in related
         }
         # C-4: with a valid, author-built index the order blends stored-vector similarity
@@ -244,6 +279,7 @@ class StoryMemoryService:
         if similarity is None:
             related.sort(
                 key=lambda item: (
+                    named[item.id],
                     overlap[item.id],
                     order[item.chapter_id],
                     item.updated_at,
@@ -256,6 +292,7 @@ class StoryMemoryService:
             top = max(overlap.values(), default=0) or 1
             related.sort(
                 key=lambda item: (
+                    named[item.id],
                     round(
                         SEMANTIC_WEIGHT * max(scores[item.id], 0.0)
                         + LEXICAL_WEIGHT * overlap[item.id] / top,
@@ -337,13 +374,31 @@ class StoryMemoryService:
             mode=mode,
             semantic_note=note,
             similarity=similarity,
+            matched=(
+                None
+                if focus is None
+                else {
+                    item.id: focus.fact_matches[item.id][1]
+                    for item in selected
+                    if item.id in focus.fact_matches
+                }
+            ),
         )
 
     def recall_for_chapter(
-        self, chapter_id: str, policy: RecallSelectionPolicy | None
+        self,
+        chapter_id: str,
+        policy: RecallSelectionPolicy | None,
+        focus: RecallFocus | None = None,
     ) -> tuple[ChapterContentSnapshot, RecallOutcome]:
         chapter, items = self._list(chapter_id)
-        return chapter, self.recall(chapter, items, policy)
+        if focus is None:
+            focus = self._focus(chapter_id, None)
+        return chapter, self.recall(chapter, items, policy, focus)
+
+    def _focus(self, chapter_id: str, scene_target: SceneTarget | None) -> RecallFocus | None:
+        """P1-04 request focus for chapter-level recall; None until composition attaches it."""
+        return None if self.focus_reader is None else self.focus_reader(chapter_id, scene_target)
 
     def project_facts(
         self, project_id: str
@@ -397,7 +452,7 @@ class StoryMemoryService:
     def workspace(self, chapter_id: str) -> Workspace:
         chapter, items = self._list(chapter_id)
         policy = self._read_policy(chapter_id)
-        outcome = self.recall(chapter, items, policy)
+        outcome = self.recall(chapter, items, policy, self._focus(chapter_id, None))
         facts, recalled, omitted = (
             list(outcome.facts),
             list(outcome.selected),
@@ -476,9 +531,20 @@ class StoryMemoryService:
         )
 
     def context_sources(self, chapter_id: str) -> tuple[ContextSource, ...]:
+        source, _ = self.focused_source(
+            chapter_id, self._read_policy(chapter_id), self._focus(chapter_id, None)
+        )
+        return (source,)
+
+    def focused_source(
+        self,
+        chapter_id: str,
+        policy: RecallSelectionPolicy | None,
+        focus: RecallFocus | None,
+    ) -> tuple[ContextSource, RecallOutcome]:
+        """The ``story_memory`` source for one request; an invalid pin refuses, never drops."""
         chapter, items = self._list(chapter_id)
-        policy = self._read_policy(chapter_id)
-        outcome = self.recall(chapter, items, policy)
+        outcome = self.recall(chapter, items, policy, focus)
         if outcome.blocked:
             raise RecallPinsInvalid
         facts = outcome.selected
@@ -492,6 +558,9 @@ class StoryMemoryService:
             + (f"({outcome.semantic_note})" if outcome.semantic_note else "")
             + f"，另省略 {omitted} 项"
         )
+        named = sum(1 for item in facts if (outcome.matched or {}).get(item.id))
+        if named:
+            reason += f";其中 {named} 项由本次请求的名物、别名或规划提及而优先"
         if policy is not None:
             pinned = sum(value == "pinned" for value in outcome.reasons.values())
             reason += (
@@ -507,6 +576,7 @@ class StoryMemoryService:
                 None if facts else "没有可用的已确认前文事实",
                 omitted > 0,
             ),
+            outcome,
         )
 
     def prepare(
@@ -516,24 +586,48 @@ class StoryMemoryService:
         profile_id: str,
         scene_id: str | None = None,
         scene_version: str | None = None,
+        story_event_id: str | None = None,
+        branch_id: str | None = None,
     ) -> Review:
         chapter, items = self._list(chapter_id)
         if not chapter.content.strip() or chapter.current_revision_id != revision:
             raise MemoryConflict
         if (scene_id is None) != (scene_version is None):
             raise MemoryInvalid
-        scene_target = SceneTargetRecord.of(
-            None if scene_id is None else self._scene_goal(chapter_id, scene_id, scene_version)
-        )
+        target = None if scene_id is None else self._scene_goal(chapter_id, scene_id, scene_version)
+        scene_target = SceneTargetRecord.of(target)
         if sum(isinstance(item, Review) and item.chapter_id == chapter_id for item in items) >= 100:
             raise MemoryInvalid
         # The review follows the same per-chapter recall policy as generation: excluded
         # facts are never sent, pinned facts come first, and an invalid or over-budget
         # pin refuses preparation instead of being dropped. No model is called here.
         policy = self._read_policy(chapter_id)
-        outcome = self.recall(chapter, items, policy)
+        outcome = self.recall(chapter, items, policy, self._focus(chapter_id, target))
         if outcome.blocked:
             raise RecallPinsInvalid
+        # P1-04: the reviewer's material (beliefs with marked truths, causes, previous
+        # ending, unfinished actions) is frozen with the review and re-checked before send.
+        material = None
+        if self.material_reader is not None:
+            selected = self.material_reader(
+                SelectionRequest(chapter_id, "reviewer", target, story_event_id, branch_id)
+            )
+            text = "".join(
+                f"\n[{source.source}]\n{source.text}"
+                for source in selected.lead_sources
+                if source.text and source.omitted_reason is None
+            )
+            if len(text) > MAX_REVIEW_MATERIAL:
+                raise AISelectionBudgetConflict(
+                    {
+                        "needed_characters": len(text),
+                        "limit_characters": MAX_REVIEW_MATERIAL,
+                        "suggestion": "评审资料超出上限，请拆分场景或排除部分资料后重新准备。",
+                    }
+                )
+            material = ReviewMaterial(text=text, selection=asdict(selected.manifest))
+        elif story_event_id is not None or branch_id is not None:
+            raise MemoryInvalid
         review = Review(
             id=str(uuid4()),
             revision_id=str(uuid4()),
@@ -553,6 +647,7 @@ class StoryMemoryService:
             last_error=None,
             updated_at=_now(),
             scene_target=scene_target,
+            material=material,
         )
 
         def validate() -> None:
@@ -591,6 +686,7 @@ class StoryMemoryService:
                         if outcome.similarity is None or item.id not in outcome.similarity
                         else max(-1.0, min(1.0, round(outcome.similarity[item.id], 6)))
                     ),
+                    matched_terms=list((outcome.matched or {}).get(item.id, ()))[:40],
                 )
                 for item in outcome.selected
             ],
@@ -618,10 +714,19 @@ class StoryMemoryService:
         # Reviews prepared without a scene goal keep their exact original request.
         if review.scene_target is not None:
             data["scene_goal"] = review.scene_target.target().prompt_text()
+        # Reviews prepared before P1-04 (or without any material) keep their exact request.
+        if review.material is not None and review.material.text:
+            data["story_material"] = review.material.text
         return (
             GenerationMessage(
                 "system",
-                REVIEW_PROMPT + (REVIEW_SCENE_PROMPT if review.scene_target is not None else ""),
+                REVIEW_PROMPT
+                + (REVIEW_SCENE_PROMPT if review.scene_target is not None else "")
+                + (
+                    REVIEW_MATERIAL_PROMPT
+                    if review.material is not None and review.material.text
+                    else ""
+                ),
             ),
             GenerationMessage("user", json.dumps(data, ensure_ascii=False)),
         )
@@ -660,6 +765,11 @@ class StoryMemoryService:
         workspace = self.workspace(chapter_id)
         if next(item for item in workspace.reviews if item.id == review.id).stale:
             raise MemoryConflict
+        if review.material is not None and self.material_verifier is not None:
+            # P1-04: every selected record must still be the version that was frozen.
+            self.material_verifier(
+                chapter_id, SelectionManifest.from_payload(review.material.selection)
+            )
 
         # Compare sources again while holding the repository writer lock.
         def validate() -> None:

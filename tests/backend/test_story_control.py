@@ -545,6 +545,8 @@ def test_fact_search_recall_policy_preview_and_frozen_generation_context(workflo
         "pinned_fact_ids": [],
         "excluded_fact_ids": [],
         "updated_at": None,
+        "pinned_items": [],
+        "excluded_items": [],
     }
     # The preview never saves and never calls a model.
     preview = api(

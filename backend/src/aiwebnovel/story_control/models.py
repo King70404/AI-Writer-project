@@ -57,6 +57,16 @@ Holding = Literal["owns", "holds", "lent_out", "borrowed"]
 MEASURED_ATTRIBUTES: frozenset[str] = frozenset({"relation", "resource"})
 MAX_STATE_EVIDENCE = 10
 ControlKind = Literal["goal", "thread", "event", "state", "recall_policy"]
+# P1-04: material keys an author can pin or exclude for one chapter beside fact pins.
+SELECTION_KEY_PATTERN = (
+    r"^(event|stance|state|thread|goal|entity|proposition):[A-Za-z0-9_-]{1,60}$"
+    r"|^source:(story_bible|outline|volume|project|characters|previous_chapter)$"
+)
+SelectionKey = Annotated[str, StringConstraints(pattern=SELECTION_KEY_PATTERN)]
+EXCLUDABLE_SOURCES = frozenset(
+    {"story_bible", "outline", "volume", "project", "characters", "previous_chapter"}
+)
+MAX_SELECTION_KEYS = 200
 
 
 class StoryControlConflict(DomainError):
@@ -310,6 +320,10 @@ class UpdateState(StateDocument):
 class RecallPolicyDocument(ControlModel):
     pinned_fact_ids: list[Identifier] = Field(default_factory=list, max_length=MAX_PINNED)
     excluded_fact_ids: list[Identifier] = Field(default_factory=list, max_length=MAX_EXCLUDED)
+    # P1-04: other selected material (events, stances, states, threads, goals, terms) and
+    # broad sources. Policies saved before P1-04 read back with both lists empty.
+    pinned_items: list[SelectionKey] = Field(default_factory=list, max_length=MAX_PINNED)
+    excluded_items: list[SelectionKey] = Field(default_factory=list, max_length=MAX_SELECTION_KEYS)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -319,11 +333,27 @@ class RecallPolicyDocument(ControlModel):
             or set(self.pinned_fact_ids) & set(self.excluded_fact_ids)
         ):
             raise ValueError("A fact is either pinned or excluded, once.")
+        pinned, excluded = self.pinned_items or [], self.excluded_items or []
+        if (
+            not _unique(pinned)
+            or not _unique(excluded)
+            or set(pinned) & set(excluded)
+            or any(item.startswith("source:") for item in pinned)
+        ):
+            raise ValueError("A material is either pinned or excluded, once.")
         return self
 
 
 class SaveRecallPolicy(RecallPolicyDocument):
     expected_version: int = Field(ge=0)
+    # Omitted (None) keeps the saved P1-04 material choices, so a client that only edits
+    # fact pins never silently drops them.
+    pinned_items: list[SelectionKey] | None = Field(  # type: ignore[assignment]
+        default=None, max_length=MAX_PINNED
+    )
+    excluded_items: list[SelectionKey] | None = Field(  # type: ignore[assignment]
+        default=None, max_length=MAX_SELECTION_KEYS
+    )
 
 
 class Stored(ControlModel):
@@ -540,3 +570,5 @@ class RecallPolicyState(ControlModel):
     pinned_fact_ids: list[str]
     excluded_fact_ids: list[str]
     updated_at: str | None
+    pinned_items: list[str] = Field(default_factory=list)
+    excluded_items: list[str] = Field(default_factory=list)

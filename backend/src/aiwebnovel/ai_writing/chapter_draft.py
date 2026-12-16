@@ -16,7 +16,8 @@ from typing import Protocol
 from uuid import uuid4
 
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
-from aiwebnovel.ai_writing.application.models import GeneratedText
+from aiwebnovel.ai_writing.application.models import GeneratedText, SelectionManifest
+from aiwebnovel.ai_writing.application.selection import SelectionVerifier
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
 from aiwebnovel.ai_writing.chapter_draft_editor import layout, segment_hash
 from aiwebnovel.ai_writing.chapter_draft_messages import messages, thaw
@@ -121,6 +122,7 @@ def _view(draft: ChapterDraft, version: int) -> ChapterDraftView:
             "omitted_sources": draft.context.omitted_sources,
             "method_notes": draft.context.method_notes,
             "context_truncated": draft.context.truncated,
+            "selection": draft.context.selection,
             "next_request_preview": "\n\n".join(
                 f"[{item.role}]\n{item.content}" for item in messages(draft)
             ),
@@ -160,6 +162,7 @@ class ChapterDraftService:
         self._provider = provider
         self._models = model_reader
         self._estimator = estimator
+        self.selection_verifier: SelectionVerifier | None = None
 
     # ------------------------------------------------------------------ preparation
 
@@ -174,6 +177,8 @@ class ChapterDraftService:
         writing_job_id: str | None = None,
         scene_id: str | None = None,
         scene_version: str | None = None,
+        story_event_id: str | None = None,
+        branch_id: str | None = None,
     ) -> ChapterDraftView:
         """Freeze the chapter's saved revision, context and quota; never calls a model."""
         chapter_id = str(ChapterId.parse(chapter_id))
@@ -182,7 +187,13 @@ class ChapterDraftService:
         ):
             raise ChapterDraftInvalid
         before = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
-        context = self._context_builder.build(chapter_id, scene_id, scene_version)
+        context = self._context_builder.build(
+            chapter_id,
+            scene_id,
+            scene_version,
+            story_event_id=story_event_id,
+            branch_id=branch_id,
+        )
         after = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         if before.current_revision_id != after.current_revision_id:
             raise AIContextChanged
@@ -222,6 +233,7 @@ class ChapterDraftService:
                 ],
                 truncated=bool(manifest["truncated"]),
                 character_count=int(manifest["character_count"]),
+                selection=manifest.get("selection"),
             ),
             writing_job_id=writing_job_id,
             scene_target=SceneTargetRecord.of(context.scene_target),
@@ -333,6 +345,11 @@ class ChapterDraftService:
             raise ChapterDraftConsentRequired
         if draft.rewrite_index is not None and segments != 1:
             raise ChapterDraftInvalid
+        if self.selection_verifier is not None and draft.context.selection is not None:
+            # P1-04: each selected record must still be the frozen version.
+            self.selection_verifier(
+                chapter_id, SelectionManifest.from_payload(draft.context.selection)
+            )
         produced = 0
         expected = expected_version
         while produced < segments:

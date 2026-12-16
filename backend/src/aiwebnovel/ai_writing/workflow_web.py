@@ -67,6 +67,13 @@ class CreateRunRequest(EmptyRequest):
         default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
     )
     scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # P1-04: optional story time point (event) and branch for material selection.
+    story_event_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    branch_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
 
 
 class AdoptRequest(EmptyRequest):

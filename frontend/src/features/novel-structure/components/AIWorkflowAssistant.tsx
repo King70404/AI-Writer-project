@@ -30,6 +30,11 @@ import {
   type WritingPreparationClient,
 } from "../api/writing-preparation";
 import { SceneGoalPicker } from "./SceneGoalPicker";
+import { MaterialSelectionList } from "./MaterialSelectionList";
+import {
+  materialSelectionClient,
+  type MaterialSelectionClient,
+} from "../api/material-selection";
 import type { SelectionSnapshot } from "../hooks/useAIWriting";
 import type { useChapterWriting } from "../hooks/useChapterWriting";
 import {
@@ -83,6 +88,12 @@ const SOURCE_LABELS: Record<string, string> = {
   story_memory: "已确认的前文事实",
   story_guide: "全书/卷目标与伏笔计划（计划，非已发生事实）",
   scene_goal: "本步目标场景（作者计划，非已发生事实）",
+  open_actions: "未完行动",
+  due_threads: "到期伏笔",
+  story_causes: "故事前因（故事时间在本场之前）",
+  character_knowledge: "人物认知（人物所信，非客观事实）",
+  character_situation: "人物此刻的处境",
+  story_terms: "名物与别名",
 };
 
 export function AIWorkflowAssistant({
@@ -98,8 +109,11 @@ export function AIWorkflowAssistant({
   storyControlClient,
   chapterDraftClient = defaultChapterDraftClient,
   preparationClient = writingPreparationClient,
+  materialClient = materialSelectionClient,
 }: {
   readonly chapterId: string;
+  /** P1-04：选材清单的固定与排除（写入本章选材设置）。 */
+  readonly materialClient?: Pick<MaterialSelectionClient, "change">;
   readonly preparationClient?: Pick<WritingPreparationClient, "plan">;
   readonly chapterDraftClient?: ChapterDraftClient;
   readonly jobId?: string;
@@ -857,6 +871,12 @@ export function AIWorkflowAssistant({
                   />
                 </>
               ) : null}
+              <MaterialSelectionList
+                selection={run.context.manifest.selection ?? null}
+                onChange={async (key, change) => {
+                  await materialClient.change(chapterId, key, change);
+                }}
+              />
               <details>
                 <summary>查看各项来源与取舍原因</summary>
                 <ol>

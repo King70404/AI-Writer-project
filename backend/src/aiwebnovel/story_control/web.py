@@ -100,6 +100,18 @@ from aiwebnovel.story_control.proposal_models import (
     UndoAdoption,
 )
 from aiwebnovel.story_control.proposals import PlanProposalService
+from aiwebnovel.story_control.retrieval_models import (
+    EntityHistory,
+    EntityList,
+    SaveEntity,
+    SelectionPreview,
+    SelectionPreviewInput,
+    StoryEntity,
+    StoryEntityInvalid,
+    StoryEntityNotFound,
+    StoryEntityVersionConflict,
+)
+from aiwebnovel.story_control.selection import MaterialSelectionService
 from aiwebnovel.story_control.service import StoryControlService
 from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 from aiwebnovel.story_control.timeline_extraction_models import (
@@ -149,6 +161,9 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     TimelineNotFound: (404, "TIMELINE_EXTRACTION_NOT_FOUND"),
     TimelineConsentRequired: (403, "TIMELINE_EXTRACTION_CONSENT_REQUIRED"),
     TimelineOutputInvalid: (422, "TIMELINE_EXTRACTION_OUTPUT_INVALID"),
+    StoryEntityInvalid: (422, "STORY_ENTITY_INVALID"),
+    StoryEntityNotFound: (404, "STORY_ENTITY_NOT_FOUND"),
+    StoryEntityVersionConflict: (412, "STORY_ENTITY_VERSION_CONFLICT"),
     KnowledgeInvalid: (422, "STORY_KNOWLEDGE_INVALID"),
     KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
     KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
@@ -407,7 +422,19 @@ def get_situation_query(request: Request) -> SituationQuery:
         raise _invalid_query() from None
 
 
+def get_material_service(request: Request) -> MaterialSelectionService:
+    material = get_story_control_service(request).material_service
+    if not isinstance(material, MaterialSelectionService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return material
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
+Materials = Annotated[MaterialSelectionService, Depends(get_material_service)]
 Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
 Json = Annotated[None, Depends(require_json)]
 Proposals = Annotated[PlanProposalService, Depends(get_plan_proposal_service)]
@@ -881,6 +908,8 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
             pinned_fact_ids=[] if policy is None else policy.pinned_fact_ids,
             excluded_fact_ids=[] if policy is None else policy.excluded_fact_ids,
             updated_at=None if policy is None else policy.updated_at,
+            pinned_items=[] if policy is None else policy.pinned_items,
+            excluded_items=[] if policy is None else policy.excluded_items,
         )
 
     @router.get(chapter + "/recall-policy", response_model=RecallPolicyState)
@@ -1095,5 +1124,65 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         return _invoke(
             response, lambda: service.traits_history(project_id, character_id), project=True
         )
+
+    # ------------------------------------------------------------ P1-04 retrieval terms
+
+    entities = project + "/story-entities"
+
+    @router.get(entities, response_model=EntityList)
+    def story_entities(project_id: str, response: Response, service: Materials) -> EntityList:
+        return _invoke(response, lambda: service.list_entities(project_id), project=True)
+
+    @router.post(entities, response_model=StoryEntity, status_code=201)
+    def create_story_entity(
+        project_id: str,
+        payload: SaveEntity,
+        response: Response,
+        service: Materials,
+        _json: Json,
+    ) -> StoryEntity:
+        saved = _invoke(
+            response, lambda: service.save_entity(project_id, None, payload, 0), project=True
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(entities + "/{entity_id}", response_model=StoryEntity)
+    def update_story_entity(
+        project_id: str,
+        entity_id: str,
+        payload: SaveEntity,
+        response: Response,
+        service: Materials,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> StoryEntity:
+        saved = _invoke(
+            response,
+            lambda: service.save_entity(project_id, entity_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(entities + "/{entity_id}/revisions", response_model=EntityHistory)
+    def story_entity_history(
+        project_id: str, entity_id: str, response: Response, service: Materials
+    ) -> EntityHistory:
+        return _invoke(
+            response, lambda: service.entity_history(project_id, entity_id), project=True
+        )
+
+    @router.post(chapter + "/material-selection/preview", response_model=SelectionPreview)
+    def material_selection_preview(
+        chapter_id: str,
+        payload: SelectionPreviewInput,
+        response: Response,
+        service: Materials,
+        _json: Json,
+    ) -> SelectionPreview:
+        # Read-only and model-free: the selection a preparation would freeze, and why a
+        # preparation would be refused (budget conflict, blocked pin).
+        return _invoke(response, lambda: service.preview(chapter_id, payload))
 
     return router

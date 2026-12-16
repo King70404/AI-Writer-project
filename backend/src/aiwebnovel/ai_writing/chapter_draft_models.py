@@ -22,7 +22,7 @@ discarded segment. These changes never call a model, never return quota already 
 touch chapter text.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -174,6 +174,8 @@ class FrozenContext(Strict):
     method_notes: list[str] = Field(default_factory=list)
     truncated: bool
     character_count: int
+    # P1-04: the frozen material selection (plain JSON); None for older drafts.
+    selection: dict[str, Any] | None = None
 
 
 class ChapterDraft(Strict):
@@ -250,6 +252,8 @@ class ChapterDraftView(Strict):
     # The exact messages the next segment request would transmit, for the author's preview.
     next_request_preview: str
     request_context: str
+    # P1-04: the frozen material selection (included/omitted with reasons); None if older.
+    selection: dict[str, Any] | None = None
 
 
 class ChapterDraftSummary(Strict):
@@ -285,6 +289,13 @@ class PrepareChapterDraft(Strict):
         default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
     )
     scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # P1-04: optional story time point (event) and branch for material selection.
+    story_event_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    branch_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
 
 
 class SendChapterDraft(Strict):

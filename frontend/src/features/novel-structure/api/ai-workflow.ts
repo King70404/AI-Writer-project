@@ -1,5 +1,9 @@
 import { parseSceneTarget, type SceneTarget } from "./scene-goal";
 import { getJson, postJson, putJson } from "../../../api/client";
+import {
+  parseSelectionManifest,
+  type SelectionManifest,
+} from "./material-selection";
 import { ApiError } from "../../../api/errors";
 import { securitySession } from "../../../api/security-session";
 import { isManuscript } from "./content";
@@ -99,6 +103,8 @@ export interface WorkflowRun extends RewriteSettings {
       readonly truncated: boolean;
       readonly character_count: number;
       readonly sources: readonly WorkflowContextSource[];
+      /** P1-04：冻结的选材清单；旧任务为 null（未记录）。 */
+      readonly selection?: SelectionManifest | null;
     };
   };
   readonly candidates: readonly WorkflowCandidate[];
@@ -364,6 +370,13 @@ export function parseWorkflowRun(
         truncated: value.context.manifest.truncated,
         character_count: value.context.manifest.character_count,
         sources: value.context.manifest.sources.map(parseContextSource),
+        ...(value.context.manifest.selection == null
+          ? {}
+          : {
+              selection: parseSelectionManifest(
+                value.context.manifest.selection,
+              ),
+            }),
       },
     },
     ...(value.rewrite_mode
@@ -424,6 +437,14 @@ const WORKFLOW_ERRORS: Record<string, string> = {
     "按保守预估，本次发送可能超出你设定的严格预算，已拒绝发送，未调用模型、未计费。可调整预算或价格后再确认发送。",
   AI_RECALL_PINS_INVALID:
     "本章召回设置里有固定事实已失效（来源正文修改、未确认或不在本章之前）或超出召回预算。请在“准备”中调整依据后再准备任务；未调用模型。",
+  AI_SELECTION_BUDGET_CONFLICT:
+    "本场必需或固定的选材放不进上下文预算，尚未发送。请把本场拆为两个场景分别准备，或取消部分固定、排除不需要的资料。",
+  AI_SELECTION_SECRET_LEAK:
+    "有尚未向读者披露、本场人物也不知道的秘密会经由其他资料（如设定或章节摘要）进入请求，已拒绝准备。请在选材清单中排除该来源或改用不含秘密的片段。",
+  AI_SELECTION_BLOCKED:
+    "本章固定的选材不能用于这次请求（例如在本场时点之后或已撤销），请取消固定后重新准备。",
+  AI_SELECTION_CHANGED:
+    "准备之后，选材所依据的人物认知、处境、事件或伏笔已修改，尚未发送。请重新准备任务。",
   AI_CANDIDATE_EDIT_INVALID:
     "修改未保存：修改后的文本须有改动，且为 1–3000 个非空白字符；每个候选最多保存 50 版。",
 };
@@ -500,7 +521,13 @@ async function request<T>(
           );
       }
       if (WORKFLOW_ERRORS[error.code])
-        throw new AIWritingError(WORKFLOW_ERRORS[error.code], error.code);
+        throw new AIWritingError(
+          WORKFLOW_ERRORS[error.code] +
+            (error.code.startsWith("AI_SELECTION_") && error.suggestedAction
+              ? `（${error.suggestedAction}）`
+              : ""),
+          error.code,
+        );
       const messages: Record<number, string> = {
         401: "页面会话已失效，请刷新页面后重新确认发送。",
         403: "当前页面无法发送请求，请刷新应用页面后重新确认发送。",
