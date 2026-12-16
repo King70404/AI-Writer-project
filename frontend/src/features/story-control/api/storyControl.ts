@@ -14,7 +14,21 @@ export type ThreadStatus =
 export type ThreadPriority = "high" | "normal" | "low";
 export type AnchorRole = "setup" | "advance" | "payoff";
 export type StateAttribute =
-  "identity" | "injury" | "possession" | "knowledge" | "other";
+  | "identity"
+  | "injury"
+  | "possession"
+  | "knowledge"
+  | "other"
+  | "relation"
+  | "status"
+  | "promise"
+  | "ability_cost"
+  | "location"
+  | "resource"
+  | "choice"
+  | "stance";
+/** P1-02：仅物品归属使用；借出/借入需写明对方人物。 */
+export type Holding = "owns" | "holds" | "lent_out" | "borrowed";
 export type OmitReason =
   | "excluded"
   | "budget"
@@ -48,6 +62,20 @@ export const ATTRIBUTE_LABELS: Record<StateAttribute, string> = {
   possession: "持有物",
   knowledge: "知情范围",
   other: "其他",
+  relation: "单向关系",
+  status: "地位",
+  promise: "承诺",
+  ability_cost: "能力代价",
+  location: "所在地点",
+  resource: "资源余量",
+  choice: "最近选择",
+  stance: "立场",
+};
+export const HOLDING_LABELS: Record<Holding, string> = {
+  owns: "拥有",
+  holds: "持有（非本人所有）",
+  lent_out: "已借出给",
+  borrowed: "借自",
 };
 export const OMIT_LABELS: Record<OmitReason, string> = {
   excluded: "作者排除",
@@ -181,15 +209,29 @@ export interface EventView {
   /** false：没有任何前后关系，列表位置只是排列，不代表故事先后。 */
   readonly order_known?: boolean;
 }
+export interface StateEvidence {
+  readonly chapter_id: string;
+  readonly chapter_revision_id: string;
+  readonly quote: string;
+}
 export interface StateDocument {
   readonly character_id: string;
   readonly attribute: StateAttribute;
   readonly label: string;
   readonly value: string;
-  readonly start_event_id: string;
+  /** P1-02：null 表示开始时点未知。 */
+  readonly start_event_id: string | null;
   readonly end_event_id: string | null;
   readonly fact_ids: readonly string[];
   readonly archived: boolean;
+  /** P1-02 可选字段；旧版状态没有这些字段，界面按“未知/无”显示，不补造。 */
+  readonly target_character_id?: string | null;
+  readonly measure?: number | null;
+  readonly holding?: Holding | null;
+  readonly branch_id?: string | null;
+  readonly evidence?: readonly StateEvidence[];
+  readonly note?: string;
+  readonly withdraw_reason?: string;
 }
 export type CharacterState = StateDocument & Stored;
 export interface TimelineWarning {
@@ -357,6 +399,19 @@ const linkStatus = oneOf(LINK_LABELS);
 const threadStatus = oneOf(THREAD_LABELS);
 const priority = oneOf(PRIORITY_LABELS);
 const attribute = oneOf(ATTRIBUTE_LABELS);
+const holding = oneOf(HOLDING_LABELS);
+function signedInt(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) invalid();
+  return value;
+}
+export function parseStateEvidence(value: unknown): StateEvidence {
+  const item = obj(value);
+  return {
+    chapter_id: id(item.chapter_id),
+    chapter_revision_id: id(item.chapter_revision_id),
+    quote: str(item.quote),
+  };
+}
 const omitReason = oneOf(OMIT_LABELS);
 const anchorRole = oneOf<AnchorRole>({
   setup: "",
@@ -541,10 +596,19 @@ export function parseState(value: unknown): CharacterState {
     attribute: attribute(item.attribute),
     label: str(item.label),
     value: str(item.value),
-    start_event_id: id(item.start_event_id),
+    start_event_id: nullable(item.start_event_id, id),
     end_event_id: nullable(item.end_event_id, id),
     fact_ids: list(item.fact_ids, id),
     archived: bool(item.archived),
+    target_character_id: optional(item.target_character_id, (v) =>
+      nullable(v, id),
+    ),
+    measure: optional(item.measure, (v) => nullable(v, signedInt)),
+    holding: optional(item.holding, (v) => nullable(v, holding)),
+    branch_id: optional(item.branch_id, (v) => nullable(v, id)),
+    evidence: optional(item.evidence, (v) => list(v, parseStateEvidence)),
+    note: optional(item.note, str),
+    withdraw_reason: optional(item.withdraw_reason, str),
   };
 }
 export function parseTimeline(value: unknown, project: string): Timeline {
@@ -681,6 +745,8 @@ const MESSAGES: Record<string, string> = {
   STORY_KNOWLEDGE_INVALID:
     "认知记录无效：人物、事件、章节或命题已不存在或已撤销，或起止先后颠倒。",
   STORY_KNOWLEDGE_NOT_FOUND: "该认知记录已不存在，请刷新。",
+  CHARACTER_TRAITS_VERSION_CONFLICT:
+    "人物内在档案已在其他窗口修改。已保留你的输入，请刷新后再保存。",
   STORY_KNOWLEDGE_VERSION_CONFLICT:
     "该记录已在其他窗口修改。已保留你的输入，请刷新后再保存。",
   PRECONDITION_REQUIRED: "缺少版本信息，请刷新后再保存。",

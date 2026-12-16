@@ -33,7 +33,7 @@ from aiwebnovel.story_control.foreshadow_models import (
     _distinct,
     _safe,
 )
-from aiwebnovel.story_control.models import Identifier, StateAttribute
+from aiwebnovel.story_control.models import ExtractedStateAttribute, Identifier
 
 MAX_FROZEN_EVENTS = 100
 MAX_FROZEN_STATES = 100
@@ -115,7 +115,7 @@ class EventCard(Strict):
 class StateCard(Strict):
     kind: Literal["state"]
     character_id: Identifier
-    attribute: StateAttribute
+    attribute: ExtractedStateAttribute
     label: CardTitle
     value: StateValue
     chapter_id: Identifier

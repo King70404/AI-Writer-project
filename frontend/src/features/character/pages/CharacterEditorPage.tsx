@@ -15,6 +15,7 @@ import {
   projectCharactersPath,
 } from "../routing";
 import { NotFoundPage } from "../../../pages/NotFoundPage";
+import { CharacterSituationSection } from "../../story-control/components/CharacterSituationPanel";
 
 function CharacterEditorRoute({
   projectId,
@@ -83,6 +84,12 @@ function CharacterEditorRoute({
           <CharacterMetadata character={state.baseline.resource} />
           <CharacterEditor controller={controller} />
           <CharacterConflictPanel controller={controller} />
+          {projectId !== undefined && characterId !== undefined ? (
+            <CharacterSituationSection
+              projectId={projectId}
+              characterId={characterId}
+            />
+          ) : null}
         </>
       ) : null}
     </section>

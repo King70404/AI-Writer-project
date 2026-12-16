@@ -131,6 +131,7 @@ def compose_ai_workflow(
         "semantic_index_settings",
         "timeline_proposals",
         "story_knowledge_revisions",
+        "character_trait_revisions",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
