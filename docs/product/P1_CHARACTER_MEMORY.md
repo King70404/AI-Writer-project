@@ -165,3 +165,83 @@
 - 不按场景自动准备下一步，也不自动推进本步目标；已结束章节的场景回改未处理。
 - 0029 之前的旧“已完成”标记只显示“依据未记录”，没有提供批量重新核对的入口，需作者逐条恢复待写后重新标记。
 - 迁移的 `down_revision` 已在集成分支 `codex/p1-integ-a` 改接到 `0028_add_story_knowledge`；P1-02 的 0030 在 `codex/p1-integ-b` 中接在 0029 之后。
+
+<a id="p1-04"></a>
+
+## P1-04 开新章与跨卷选材
+
+2026-12-16 · 分支 `codex/p1-04-retrieval`，基线 `86fef72`（集成 B，PR #68，含 P1-01/P1-02/P1-03），迁移 `0032_add_story_entities`（`down_revision` `0030_add_character_traits`；P1-08 的 `0031` 集成时需改接，二者之一接在另一者之后）。未合并，未跑 Windows 门禁与 E2E。
+
+### 设计
+
+每次“准备”请求（逐段生成、整章候选稿、一致性评审）都经同一个 `MaterialSelectionService`（`backend/src/aiwebnovel/story_control/selection.py`）选材，按以下顺序：
+
+1. **过滤**：只取本书；主线加本请求的分支；只取故事时间在本场时点或之前的事件（时点取本章/本场关联事件中故事时间最早者，倒叙场景不会继承“未来”）；按用途决定可见范围（见信息边界）。
+2. **检索**：按本场目标、出场人物及其别名、地点、章节标题与规划、未完行动、到期伏笔取候选。新增追加式“名物与别名”词条（`story_entity_revisions`），词条与别名逐字匹配，不依赖任何语义服务；同名异物按词条区分，无法区分时在清单的说明里提示。事实召回新增 `RecallFocus`：被本次请求提及的事实先于“按新近”排序。
+3. **区分上文与前因**：叙述顺序上的上文结尾（阅读顺序中本章前一章，可跨卷）与故事时间上的前因（时点之前的事件）分别成为来源，不混用。
+4. **作者固定/排除 + 固定预算**：固定项总是优先，不能放入时拒绝而不是丢弃；排除项不进入；其余按固定字符预算（`SELECTION_CHARACTER_LIMIT` = 8000 字，不含事实召回自身的预算）取舍。
+
+产出的选材清单（`SelectionManifest`）记录用途、分支、时点、视角、检索方式、选材设置版本，以及每一项纳入或省略的理由、命中的词、字数和来源版本，随请求冻结（存于既有请求 JSON，不建第二套权威数据）。新增来源标签：未完行动、到期伏笔、故事前因、人物认知、人物此刻的处境、名物与别名。
+
+### 信息边界
+
+- **主笔（writer）**：视角人物及其他出场人物的认知，标为“某人相信……”（人物所信，非客观事实）；读者已知而人物不知的内容标为“读者已知·某人不知”，并要求不得作为该人物的行动理由；尚未向读者披露、在场人物也不持有的真相一律不进入。
+- **评审（reviewer）**：额外可见带标记的真相，用于检查一致性。
+- **秘密泄露检查**：对主笔请求，扫描将要发送的各来源（设定、摘要、事件、规划等）里是否逐字出现被扣留的秘密命题；出现则拒绝准备（409 `AI_SELECTION_SECRET_LEAK`），提示排除该来源或改用不含秘密的片段。
+
+### 预算拒绝与固定失效
+
+- 必需或固定的材料放不进预算：拒绝准备（409 `AI_SELECTION_BUDGET_CONFLICT`），细节列出放不下的项，并建议把本场拆成两个场景、取消部分固定或排除大范围背景；不静默截断。
+- 固定的选材不能用于本次请求（在本场时点之后、已撤销等）：409 `AI_SELECTION_BLOCKED`。固定的事实失效或超出事实召回预算：沿用 `AI_RECALL_PINS_INVALID`。
+- 准备之后、发送之前，所依据的记录被修改：发送前逐项核对来源版本，不符拒绝发送（409 `AI_SELECTION_CHANGED`），需重新准备；事实和上文章节由各请求原有的版本检查负责。
+- 选材预览遇到以上预算冲突、固定项失效或固定事实失效时，返回 `blocked: true` 与 `problem` 说明，而不是报错。
+
+### 降级
+
+- 不依赖语义服务：词条与别名逐字匹配始终可用。作者选择语义召回而语义索引不可用时，清单 `retrieval_mode` 记为实际使用的方式，`retrieval_note` 写明“语义索引不可用”，仍按词条匹配排序。
+- 0032 之前的请求、评审和选材设置没有选材清单或新字段：读回为 `null`，界面显示“未记录（未知），如需核对请重新准备”，不补造。
+
+### 固定与排除
+
+- 沿用每章召回设置（`story_control_revisions` 中的 recall policy，同一版本号与乐观并发）：原有 `pinned_fact_ids`/`excluded_fact_ids` 之外新增 `pinned_items`/`excluded_items`（键形如 `source:story_bible`、`event:…`、`stance:…`、`entity:…`）。同一项只能固定或排除其一。
+- 修改设置只影响之后新准备的请求；已准备的请求保持冻结的清单。
+
+### 接口
+
+新增 5 个（总数 182 → 187，故事规划 52 → 57），均不调用模型：
+
+- `GET/POST /api/v1/projects/{project_id}/story-entities`、`PUT /api/v1/projects/{project_id}/story-entities/{entity_id}`（需 `If-Match`，缺失 428、版本不符 412 `STORY_ENTITY_VERSION_CONFLICT`）、`GET …/story-entities/{entity_id}/revisions`：名物与别名词条，写入需 CSRF，响应带强 `ETag`。
+- `POST /api/v1/chapters/{chapter_id}/material-selection/preview`：只读预览本次准备将冻结的选材，以及会被拒绝的原因。
+- AI 工作流（逐段）与一致性评审的准备请求可选带 `story_event_id`、`branch_id`；任务与候选稿返回 `selection`，评审结果新增 `material`（评审材料与选材清单）。
+
+表 51 → 52（`story_entity_revisions`），触发器 48 → 50（禁改、禁删）。
+
+### 界面
+
+- 写作台 AI 助手“生成”页：任务预览下列出选材清单（时点、视角、检索方式、核查项、纳入与省略理由），每项可“固定纳入 / 排除 / 恢复默认”，写入本章选材设置，提示“将用于下次准备，本次请求不变”。
+- 章节候选稿“下一段将发送的内容”：只读显示选材清单。
+- 评审页“查看评审实际发送内容”：只读显示评审冻结的选材清单（无固定/排除按钮），旧评审显示“未记录（未知）”。
+- 新增中文错误提示：预算冲突、秘密泄露、固定项被阻止、选材已变化。
+
+### 验收覆盖（自动化）
+
+后端 `tests/backend/test_material_selection.py`（11 项）：
+
+- **E（人物认知与秘密）**：`test_e_belief_reaches_runs_drafts_and_reviews_by_viewpoint`（视角人物的认知以“相信”进入逐段、整章与评审）、`test_e_secret_never_leaks_through_settings_or_summaries`（未披露真相不经设定或摘要进入主笔请求，读者已知标注）。
+- **G（早期伏笔与同名物）**：`test_g_empty_chapter_finds_the_early_clue_through_title_plan_and_alias`（空白新章靠标题、规划与别名找回早期线索，被新近事实挤掉的问题消失）、`test_g_same_named_object_pin_exclude_and_semantic_fallback`（同名异物区分、作者固定/排除优先、语义不可用时降级）。
+- **K（跨卷与倒叙）**：`test_k_next_volume_empty_chapter_sees_previous_ending_and_open_action`（下一卷空白章看到上卷结尾与未完行动）、`test_k_flashback_keeps_narrative_ending_apart_from_lived_time`（倒叙场景区分叙述上文与故事时间前因，不取时点之后的事件）。
+- 其他：别名与歧义（无语义服务）、预算冲突拒绝并给拆分建议、固定/排除/选材设置版本与发送前核对、词条追加式版本与校验、预览遇固定事实失效返回 blocked。
+
+前端 `tests/frontend/material-selection.test.tsx`（10 项）：清单解析与旧请求为 null、任务解析保留清单、固定/排除/恢复的纯函数、带 CSRF 与版本写回设置、清单组件显示与操作、评审冻结清单的解析与评审面板只读显示/旧评审未记录。
+
+只在 Linux 跑了定向测试（假传输，未调用任何真实模型）：后端 `test_material_selection`、`test_ai_workflow_upgrade`、`test_novel_structure_migration`、`test_migrations`、OpenAPI/接口/表/触发器/持久化清单测试（`test_character_http_openapi`、`test_project_list_api_openapi`、`test_project_api_openapi`、`test_story_bible_http_openapi`、`test_*_persistence_models`、`test_novel_structure_http_contracts`）、`test_author_backup_service`/`test_author_backup_http`、`test_export_http`、`test_story_control`、`test_story_memory`、`test_chapter_drafts`、`test_ai_writing_*`，全部通过；ruff 通过，mypy 只有 Linux 上 `ctypes.WinDLL` 的 3 个已知基线错误。`tests/architecture` 258 项通过、78 项失败，失败集合与 main 基线一致（Linux 缺 `powershell.exe` 等），未处理。前端 tsc、prettier、eslint（改动文件）通过；vitest 定向 `ai-workflow`、`ai-workflow-upgrade`、`chapter-draft`、`novel-structure-workspace`、`scene-goal`、`story-control`、`story-memory-api`、`story-memory-workbench`、`writing-jobs`、`writing-jobs-client`、`material-selection` 共 11 个文件 184 项通过。
+
+### 未做与已知限制
+
+- 秘密泄露检查只做逐字匹配：改写、同义、拆分表述的泄露检测不到。
+- 词条允许单字名称/别名，逐字匹配时单字可能大量误命中；未做最小长度或分词限制。
+- 选材尚未接入外部交接（D2 handoff）与推演（P1-05）。
+- 界面不能指定故事时点或分支：默认时点由本章/本场关联事件推定；时点与分支只能经接口参数（AI 工作流与评审的准备请求、选材预览的 `story_event_id`/`branch_id`）传入，写作台没有对应选择器。
+- 名物与别名词条只有接口，没有专门的编辑界面。
+- 未新增或运行 Playwright E2E，未跑 Windows 门禁；未在真实模型上评价选材效果。
+- 迁移 0032 接在 0030 之后；与 P1-08 的 0031 集成时需改接 `down_revision`。
