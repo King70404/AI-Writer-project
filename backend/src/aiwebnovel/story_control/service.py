@@ -7,7 +7,7 @@ review instead of rewriting it. Relations are checked for cycles inside the writ
 
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import uuid4
@@ -109,15 +109,38 @@ class Layout:
     project_id: str
     volume_ids: tuple[str, ...]
     chapters: tuple[ChapterSnapshot, ...]
+    # Lookup tables built once per layout; ``chapter``/``index`` used to scan ``chapters``
+    # linearly, which made whole-book timelines quadratic on large books (P1-08).
+    _index_of: dict[str, int] = field(init=False, repr=False, compare=False)
+    _volume_of: dict[str, int] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        index_of: dict[str, int] = {}
+        for position, item in enumerate(self.chapters):
+            index_of.setdefault(item.chapter_id, position)
+        volume_of: dict[str, int] = {}
+        for position, volume_id in enumerate(self.volume_ids):
+            volume_of.setdefault(volume_id, position + 1)
+        object.__setattr__(self, "_index_of", index_of)
+        object.__setattr__(self, "_volume_of", volume_of)
 
     def chapter(self, chapter_id: str | None) -> ChapterSnapshot | None:
-        return next((item for item in self.chapters if item.chapter_id == chapter_id), None)
+        if chapter_id is None:
+            return None
+        position = self._index_of.get(chapter_id)
+        return None if position is None else self.chapters[position]
 
     def index(self, chapter_id: str) -> int:
-        return next(i for i, item in enumerate(self.chapters) if item.chapter_id == chapter_id)
+        position = self._index_of.get(chapter_id)
+        if position is None:
+            raise StopIteration
+        return position
 
     def volume_position(self, volume_id: str) -> int:
-        return self.volume_ids.index(volume_id) + 1
+        position = self._volume_of.get(volume_id)
+        if position is None:
+            raise ValueError(f"{volume_id!r} is not in volume_ids")
+        return position
 
 
 def _now() -> str:

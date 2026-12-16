@@ -13,6 +13,8 @@ infer story order, so a flashback told in a later chapter keeps its earlier stor
 
 from collections import deque
 from collections.abc import Callable, Iterable
+from heapq import heapify, heappop, heappush
+from itertools import count
 from typing import Literal, Protocol
 
 Comparison = Literal["before", "same", "after", "unknown"]
@@ -170,19 +172,21 @@ class StoryOrder:
                 if target != source:
                     incoming[target] += 1
 
-        def group_key(group: str) -> tuple[int, ...]:
-            return key(groups[group][0])
-
-        ready = sorted((g for g, count in incoming.items() if count == 0), key=group_key)
+        # Each group's tie-break key is computed once (``key`` can be costly) and the ready
+        # set is a heap ordered by (key, arrival); equal keys leave in arrival order, exactly
+        # as the former stable ``sort`` + ``pop(0)`` did.
+        keys = {group: key(members[0]) for group, members in groups.items()}
+        arrival = count()
+        ready = [(keys[g], next(arrival), g) for g, n in incoming.items() if n == 0]
+        heapify(ready)
         ordered: list[list[str]] = []
         while ready:
-            group = ready.pop(0)
+            group = heappop(ready)[2]
             ordered.append(groups[group])
             for target in self.edges.get(group, ()):
                 if target == group:
                     continue
                 incoming[target] -= 1
                 if incoming[target] == 0:
-                    ready.append(target)
-            ready.sort(key=group_key)
+                    heappush(ready, (keys[target], next(arrival), target))
         return ordered
