@@ -204,6 +204,19 @@ class VolumeSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class ChapterPlace:
+    """A chapter's place in its book: volume, position and current revision (P1-08).
+
+    Read for book-order decisions over a whole book; carries no title, summary or prose.
+    """
+
+    chapter_id: str
+    volume_id: str
+    position: int
+    current_revision_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChapterSnapshot:
     chapter_id: str
     project_id: str
@@ -335,4 +348,10 @@ def _set_common(
     object.__setattr__(snapshot, "revision_created_at", revision_created)
 
 
-__all__ = ["ChapterContentSnapshot", "ChapterSnapshot", "OutlineSnapshot", "VolumeSnapshot"]
+__all__ = [
+    "ChapterContentSnapshot",
+    "ChapterPlace",
+    "ChapterSnapshot",
+    "OutlineSnapshot",
+    "VolumeSnapshot",
+]

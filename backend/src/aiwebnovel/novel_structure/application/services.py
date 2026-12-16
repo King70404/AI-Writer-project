@@ -16,11 +16,13 @@ from aiwebnovel.novel_structure.application.commands import (
 from aiwebnovel.novel_structure.application.mappers import (
     chapter_content_snapshot_from_aggregate,
     chapter_snapshot_from_aggregate,
+    chapter_snapshot_from_listing,
     outline_snapshot_from_aggregate,
     volume_snapshot_from_aggregate,
 )
 from aiwebnovel.novel_structure.application.models import (
     ChapterContentSnapshot,
+    ChapterPlace,
     ChapterSnapshot,
     OutlineSnapshot,
     VolumeSnapshot,
@@ -31,7 +33,9 @@ from aiwebnovel.novel_structure.application.queries import (
     GetOutlineForProjectQuery,
     GetOutlineQuery,
     GetVolumeQuery,
+    ListChapterPlacesQuery,
     ListChaptersQuery,
+    ListProjectChaptersQuery,
     ListVolumesQuery,
 )
 from aiwebnovel.novel_structure.errors import (
@@ -372,6 +376,44 @@ class NovelStructureQueryService:
             for aggregate in self._repository.list_chapters_for_volume(volume_id)
         )
         return tuple(sorted(snapshots, key=lambda snapshot: snapshot.position))
+
+    def list_project_chapters(self, query: ListProjectChaptersQuery) -> tuple[ChapterSnapshot, ...]:
+        """Every chapter of the Project in book order (volume, then chapter position).
+
+        P1-08: chapter snapshots carry no manuscript, so this reads only the structure
+        columns instead of loading and re-validating every chapter's prose. Ownership,
+        head, version and position consistency are still checked per chapter; prose is
+        validated wherever it is read (``get_chapter_content``).
+        """
+        if type(query) is not ListProjectChaptersQuery:
+            raise TypeError("query must be a ListProjectChaptersQuery")
+        project_id = ProjectId.parse(query.project_id)
+        self._require_project(project_id)
+        return tuple(
+            chapter_snapshot_from_listing(listing)
+            for listing in self._repository.list_chapter_listings_for_project(project_id)
+        )
+
+    def list_chapter_places(self, query: ListChapterPlacesQuery) -> tuple[ChapterPlace, ...]:
+        """Each chapter's volume, position and current revision id, in book order.
+
+        P1-08: the lightest whole-book read, for order and point-in-time decisions. It
+        reads identifiers and positions only (no prose, titles or summaries) and still
+        refuses inconsistent ownership, heads, revisions or positions.
+        """
+        if type(query) is not ListChapterPlacesQuery:
+            raise TypeError("query must be a ListChapterPlacesQuery")
+        project_id = ProjectId.parse(query.project_id)
+        self._require_project(project_id)
+        return tuple(
+            ChapterPlace(
+                chapter_id=item.chapter_id,
+                volume_id=item.volume_id,
+                position=item.position,
+                current_revision_id=item.revision_id,
+            )
+            for item in self._repository.list_chapter_placements_for_project(project_id)
+        )
 
 
 __all__ = ["NovelStructureCommandService", "NovelStructureQueryService"]

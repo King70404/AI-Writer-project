@@ -303,6 +303,64 @@ class ChapterAggregate:
             raise InvalidNovelStructureState
 
 
+@dataclass(frozen=True, slots=True)
+class ChapterPlacement:
+    """Where one chapter sits in its book and which revision is current (P1-08).
+
+    The identifiers are the canonical strings stored by the structure tables. Read for
+    book-order decisions only (order, volume membership, current revision id), so neither
+    the manuscript nor the titles are read or re-validated; the reading query still checks
+    ownership, head, revision and position consistency for every chapter.
+    """
+
+    chapter_id: str
+    volume_id: str
+    position: int
+    revision_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChapterListing:
+    """A consistent current Chapter structure view without the manuscript (P1-08).
+
+    Book-order layouts (chapter order, volume membership, current revision id) never read
+    prose, so listing a whole book does not load or re-validate every manuscript. The
+    manuscript is still fully validated whenever it is read through ``ChapterAggregate``.
+    The same identity, ownership, head, version and position invariants are enforced.
+    """
+
+    chapter: Chapter
+    head: ChapterHead
+    revision_id: ChapterRevisionId
+    revision_number: RevisionNumber
+    title: NovelStructureTitle
+    summary: NovelStructureSummary
+    position: NovelStructurePosition
+    revision_created_at: datetime
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.chapter) is not Chapter
+            or type(self.head) is not ChapterHead
+            or type(self.revision_id) is not ChapterRevisionId
+            or type(self.revision_number) is not RevisionNumber
+            or type(self.title) is not NovelStructureTitle
+            or type(self.summary) is not NovelStructureSummary
+            or type(self.position) is not NovelStructurePosition
+        ):
+            raise InvalidNovelStructureState
+        created_at = normalize_novel_structure_time(self.revision_created_at)
+        object.__setattr__(self, "revision_created_at", created_at)
+        if (
+            self.head.chapter_id != self.chapter.id
+            or self.head.revision_id != self.revision_id
+            or self.chapter.concurrency_version.value != self.revision_number.value
+            or self.chapter.updated_at != self.head.updated_at
+            or self.chapter.updated_at != created_at
+        ):
+            raise InvalidNovelStructureState
+
+
 def assert_chapter_belongs_to_volume(chapter: Chapter, volume: Volume) -> None:
     """Require a Chapter and Volume to share both identity and Project ownership."""
     if (

@@ -8,6 +8,7 @@ from aiwebnovel.novel_structure.application.models import (
 )
 from aiwebnovel.novel_structure.entities import (
     ChapterAggregate,
+    ChapterListing,
     OutlineAggregate,
     VolumeAggregate,
 )
@@ -68,6 +69,25 @@ def chapter_snapshot_from_aggregate(aggregate: ChapterAggregate) -> ChapterSnaps
     )
 
 
+def chapter_snapshot_from_listing(listing: ChapterListing) -> ChapterSnapshot:
+    if type(listing) is not ChapterListing:
+        raise InvalidNovelStructureState
+    return ChapterSnapshot(
+        chapter_id=str(listing.chapter.id),
+        project_id=str(listing.chapter.project_id),
+        volume_id=str(listing.chapter.volume_id),
+        current_revision_id=str(listing.revision_id),
+        revision_number=int(listing.revision_number),
+        concurrency_version=int(listing.chapter.concurrency_version),
+        title=str(listing.title),
+        summary=str(listing.summary),
+        position=int(listing.position),
+        created_at=listing.chapter.created_at,
+        updated_at=listing.chapter.updated_at,
+        revision_created_at=listing.revision_created_at,
+    )
+
+
 def chapter_content_snapshot_from_aggregate(
     aggregate: ChapterAggregate,
 ) -> ChapterContentSnapshot:
@@ -89,6 +109,7 @@ def chapter_content_snapshot_from_aggregate(
 __all__ = [
     "chapter_content_snapshot_from_aggregate",
     "chapter_snapshot_from_aggregate",
+    "chapter_snapshot_from_listing",
     "outline_snapshot_from_aggregate",
     "volume_snapshot_from_aggregate",
 ]

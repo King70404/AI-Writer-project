@@ -12,11 +12,13 @@ from aiwebnovel.novel_structure.application.commands import (
 from aiwebnovel.novel_structure.application.mappers import (
     chapter_content_snapshot_from_aggregate,
     chapter_snapshot_from_aggregate,
+    chapter_snapshot_from_listing,
     outline_snapshot_from_aggregate,
     volume_snapshot_from_aggregate,
 )
 from aiwebnovel.novel_structure.application.models import (
     ChapterContentSnapshot,
+    ChapterPlace,
     ChapterSnapshot,
     OutlineSnapshot,
     VolumeSnapshot,
@@ -27,7 +29,9 @@ from aiwebnovel.novel_structure.application.queries import (
     GetOutlineForProjectQuery,
     GetOutlineQuery,
     GetVolumeQuery,
+    ListChapterPlacesQuery,
     ListChaptersQuery,
+    ListProjectChaptersQuery,
     ListVolumesQuery,
 )
 from aiwebnovel.novel_structure.application.services import (
@@ -37,6 +41,7 @@ from aiwebnovel.novel_structure.application.services import (
 
 __all__ = [
     "ChapterContentSnapshot",
+    "ChapterPlace",
     "ChapterSnapshot",
     "CreateChapterCommand",
     "CreateOutlineCommand",
@@ -46,7 +51,9 @@ __all__ = [
     "GetOutlineForProjectQuery",
     "GetOutlineQuery",
     "GetVolumeQuery",
+    "ListChapterPlacesQuery",
     "ListChaptersQuery",
+    "ListProjectChaptersQuery",
     "ListVolumesQuery",
     "NovelStructureCommandService",
     "NovelStructureQueryService",
@@ -58,6 +65,7 @@ __all__ = [
     "VolumeSnapshot",
     "chapter_content_snapshot_from_aggregate",
     "chapter_snapshot_from_aggregate",
+    "chapter_snapshot_from_listing",
     "outline_snapshot_from_aggregate",
     "volume_snapshot_from_aggregate",
 ]

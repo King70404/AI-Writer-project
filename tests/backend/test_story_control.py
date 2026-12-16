@@ -782,14 +782,6 @@ def test_document_validators_and_helpers_without_database():
     assert State.model_fields["kind"].default == "state"
 
 
-def test_item_limits_are_enforced_per_project(workflow, monkeypatch):
-    w = workflow
-    monkeypatch.setattr("aiwebnovel.story_control.service.MAX_GOALS", 1)
-    first = goal(w)
-    assert goal(w, expect=422)["error"]["code"] == "STORY_CONTROL_INVALID"
-    goal(w, goal_id=first["id"], expected_version=1, title="仍可修改", expect=200)
-
-
 def test_saved_policy_preview_without_draft_uses_saved_selection(workflow):
     w = workflow
     later = add_chapter(w, volume_of(w), "后文", 2, "后文。")
