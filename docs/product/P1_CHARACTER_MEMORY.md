@@ -623,3 +623,66 @@
 - 分页查询尚未接入生成、召回、评审或交接链路（上下文仍走原有召回）。
 - 语义索引与 P1-01 知情（命题/立场）复核未纳入本派生索引；命题与立场只移除了总量上限。
 - 未做 P4-02 要求的真实 Windows 设备测量、换卷与密集变更等系统评测。
+
+<a id="integ-c"></a>
+
+## 集成 C（P1-01..08，仅用于门禁）
+
+2026-12-20 · 分支 `codex/p1-integ-c`，从 `2b6663b`（P1-07 / PR #73，已含 P1-01..07，即 #64–#73 中除 #69 外的各分支）新建，以普通合并提交（不变基）并入 `origin/codex/p1-08-large-book`（PR #69，head `f2ca8d6`）。草稿 PR 仅用于 Windows 门禁，不直接合并。
+
+### 迁移链与改接
+
+- 迁移链：`0027_flexible_rewrites` → `0028_add_story_knowledge`（P1-01）→ `0029_add_scene_goal_progress_basis`（P1-03）→ `0030_add_character_traits`（P1-02）→ `0032_add_story_entities`（P1-04）→ `0033_add_story_simulations`（P1-05）→ `0034_add_book_plan`（P1-06）→ `0035_add_closure_review`（P1-07）→ `0036_add_story_record_index`（P1-08）。
+- P1-08 的 `0031_add_story_record_index` 改名为 `0036_add_story_record_index`，`down_revision` 由 `0028_add_story_knowledge` 改为 `0035_add_closure_review`；迁移内容未改（三张派生表，无触发器）。同步改了 `author_schema`（`CURRENT_REVISION`、新增 `CLOSURE_REVIEW_REVISION`，各历史版本的表集合都排除索引三表）、备份/升级/启动脚本测试中的当前版本号。`0031` 编号在链上空缺，不影响 Alembic。
+- P1-08 记录中的“放弃本功能”在集成链上应为 `alembic downgrade 0035_add_closure_review`（只删三张派生表，P1-02..07 的表和全部修订保留），对应测试已改为降到 0035 并断言 P1-07 等表仍在。
+- 单独分支上的 P1-08 旧库（版本号 `0031_add_story_record_index`）不在集成链上，无法直接升级；只在沙盒里为百万字检查把副本的空索引表删去、版本号置回 0028 后升级（见下）。正式库从未处于 0031。
+
+### 合并冲突的处理
+
+- 整书总量：P1-08 移除了事实、目标、伏笔、事件、状态、命题、立场的全书总量上限，P1-01..07 新增的 `create_id` 等参数保留，`_save` 不再带总量参数（P1-06 伏笔去向的保存同样去掉 `MAX_THREADS`）。
+- 章节顺序：P1-08 把 `Layout` 改为泛型（`BookLayout` 带标题等完整快照，`PlaceLayout` 只含顺序与修订）。P1-02/04/06 中的视图与选材代码改标注为 `BookLayout`（它们读 `_layout`）；保存校验仍用 P1-08 的 `_places`。P1-02 扩展后的人物状态校验（对方人物、分支、可缺省开始事件）保留，事件读取改为只读本类（`("event",)`）。
+- 服务装配、路由、错误码、清单测试：两边并存。
+
+### 计数（实数）
+
+- 生产 API 217 + 4 = **221**；故事规划操作 87 + 4 = **91**。
+- 业务表 58 + 3 = **61**；启动后 SQLite 触发器 **56**（P1-08 无新触发器）。
+
+### 派生索引与 P1-02..07 写入路径
+
+- 索引维护钩子（`after_write`）挂在故事规划仓库（`story_control_revisions` 的保存与撤回）和事实仓库（`story_memory_revisions`）上。P1-02..07 写入目标、伏笔、事件、状态的路径——人物状态保存（P1-02）、P1-06 全书构想采用（`create_goal_with_id`/`create_thread_with_id`/`save_goal`）、伏笔去向、P1-07 收场采用（事件、状态、伏笔与去向）、补铺垫建立的计划伏笔——全部经 `StoryControlService._save`/仓库 `save`/`retract`，因此 `ready` 索引在同一事务里跟随；P1-07 收场不写事实；P1-05 推演采用只写场景规划（不是索引的记录类型）。逐个搜索确认没有绕过仓库直接写这两张修订表的代码。
+- P1-02..07 新增的独立表（内在档案、名物、推演、配角行动、全书构想、收场候选、分层摘要、复核记录、命题与立场）不是索引的记录类型，不需要维护；索引也不覆盖它们（P1-08 原本未纳入命题与立场）。
+- 补维护：P1-08 的索引摘要从记录中提取引用时不认识 P1-02/P1-06 的新字段。集成 C 在 `record_extract.entry_of` 补上：状态的对方人物（`state_target`）和原文证据章节及修订（`state_evidence`）、目标阶段所需场景的章节（`stage_scene`）和阶段依赖中的目标/事件（`stage_depends`；伏笔、状态、阶段键没有对应来源类型，不入索引）。两条路径共用此函数，答案仍一致；因此“某章节区间内的目标”现在也包含只经阶段场景引用该章的目标。伏笔去向的证据本就写成伏笔锚点，已被覆盖。新增测试 `test_p1_02_and_p1_06_references_are_indexed_and_match_raw`（建索引前后对拍）。
+- 语义差异（未改，如实记录）：P1-08 分页时点查询没有分支参数，不区分主线与分支——P1-02 起状态也可挂分支，按故事时点查询时会一并计入分支上的状态与事件；开始事件缺省的状态（P1-02 起允许）按时点查询计为“未知”，与 P1-02 的处境查询一致。
+
+### 验证（只在 Linux）
+
+后端定向测试全部通过：`test_story_knowledge`（9）、`test_scene_goal`（8）、`test_character_situation`（8）、`test_material_selection`（11）、`test_story_simulation`（8）、`test_book_plan`（7）、`test_closure_review`（7）、`test_story_record_index`（9）、`test_story_control_layout`（53）、`test_novel_structure_repository`（16）、`test_story_control`（11），以及迁移/升级/备份/导出/OpenAPI/持久化清单：`test_ai_workflow_upgrade`（28）、`test_novel_structure_migration`、`test_migrations`、`test_author_backup_service`（72）、`test_author_backup_http`（25）、`test_export_http`、`test_export_application`、`test_ai_writing_http`（38）、`test_character_http_openapi`、`test_novel_structure_http_contracts`（56）、`test_project_list_api_openapi`、`test_project_api_openapi`、三个 `*_persistence_models`、三个 `*_migration`、两个 `*_unmigrated`、`test_story_bible_http_openapi`。ruff（format/check）与 `mypy --platform win32` 通过。`tests/architecture`：78 项失败、258 项通过、1 项跳过，失败清单与在 `2b6663b` 临时检出上重跑的结果逐项相同（均为需要 `powershell.exe`/Windows 进程的已知基线）。 前端无改动，仍跑了 `tsc -b`、prettier、eslint 与 11 个相关 vitest 文件（118 项）均通过。另跑了受 P1-08 改动波及的 `test_story_memory`（29）、`test_foreshadow_extraction`（21）、`test_timeline_extraction`（20）、`test_plan_proposals`（21）、`test_proposal_card_edit_undo`（8）、`test_review_recall_policy`（5）、`test_writing_method_selection`（6），全部通过。
+
+### 百万字检查（集成分支，参考值）
+
+把 `p1-08-largebook-pristine` 复制到沙盒 `/tmp`（原件未改），删去副本中为空的三张索引表、版本号置回 0028，经集成链升级到 0036（升级约 3 秒），再用 `scripts/large_book_check.py` 跑完整检查。10 卷 × 400 章、正文非空白字符 1,031,630，事实 6,400、事件 3,000、状态 4,000、伏笔 1,050、目标 518。14 项检查全部 PASS，全程零模型请求。
+
+| 项目 | 结果 |
+| --- | --- |
+| 无索引时总数、按卷区间、叙述时点、故事时点（含未知数）与 `truth.json` 一致，第二本书不串号 | PASS |
+| 分批构建（9 批，摘要 14,968 行、来源 36,742 行，11.6 秒）并校验通过（0 处不一致） | PASS |
+| 走索引时与 `truth.json` 一致；7 条典型路径各 30 次，索引答案与重算逐项相同 | PASS |
+| 越过原总量再新增/修订事实与事件各 10 次，总数正确，索引保持 `ready` 并跟随写入 | PASS |
+| 保存章节 30 次：零模型请求、索引不变、只改动目标章，该章引用显示为过期 | PASS |
+| 写入后再校验通过；重启后索引仍 `ready`、结果不变 | PASS |
+| 离线改坏 1 行摘要、删 1 行来源：校验发现 2 处不一致并置 `failed`，读取退回重算；清空重建（11.9 秒）后 `ready` | PASS |
+| 备份（4.3 MB，创建 1.8 秒、校验 0.7 秒、恢复 1.4 秒）有效，恢复副本查询结果相同 | PASS |
+| 全程零模型请求 | PASS |
+
+关键耗时（毫秒，p50 / p95，在空闲沙盒上的第二次完整运行；第一次与后端测试并发运行，同样 14 项 PASS，但耗时约慢 1.5–2 倍，不采用）：走索引的事实首页 24 / 25、深分页 24 / 25、卷区间事件 23 / 24、某章时点状态 30 / 31、故事时点状态 112 / 213、某章未回收伏笔 27 / 28、引用某章的记录 20 / 20；重算路径 63–642 / 157–703。写入：新增事件 245 / 432、修订事件 342 / 363、保存章节 7 / 8、新增事实 15 / 21、修订事实 383 / 483。旧整书接口：时间线 2,641 / 2,683、弧线规划 484 / 562、事实检索 649 / 756、章节记忆工作台 3,130 / 3,215。冷启动 3.7 秒，重启 1.0 秒，完整检查 176 秒，峰值内存约 247 MB，库 35 MB。与 P1-08 单独分支的“修后”值相比，走索引与重算路径基本持平；旧整书接口中章节记忆工作台（约 3.1 秒）和时间线（约 2.6 秒）比 P1-08 记录的 0.5–2.3 秒更慢，可能来自 P1-02..07 在这些整书接口上新增的读取，本次未定位。
+
+Linux 沙盒（aarch64，2 核）**不是目标 Windows 设备**，数值仅供参考，不能代替 P4-02 的设备测量。
+
+### 未覆盖与未做
+
+- 没有在 Windows 上跑门禁、E2E 或 Playwright；未跑后端全量（只跑上述定向测试与 `tests/architecture`）。
+- 百万字合成库只有 P1-08 的五类记录，不含 P1-02 新字段、P1-06 阶段、P1-07 摘要等，未测这些数据量下的影响查询、全书看板与选材耗时。
+- 分页时点查询不区分分支（见上）；索引不含命题/立场、名物、摘要等新表。
+- 前端仍没有索引管理界面；P1-08 的分页查询未接入 P1-04 选材、生成、评审或交接。
+- 单独分支上的 0031 旧库没有升级路径（只是开发分支数据，正式库不受影响）。
