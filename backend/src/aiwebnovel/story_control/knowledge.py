@@ -104,6 +104,7 @@ class KnowledgeService:
         document: dict[str, object],
         validate: Callable[[tuple[KnowledgeItem, ...], T | None, T], None],
         limit: int,
+        create_id: str | None = None,
     ) -> T:
         def previous_of(items: Iterable[KnowledgeItem]) -> T | None:
             current = next((item for item in _of(items, kind) if item.id == entity_id), None)
@@ -118,7 +119,7 @@ class KnowledgeService:
         item = kind.model_validate(
             {
                 **document,
-                "id": entity_id or str(uuid4()),
+                "id": entity_id or create_id or str(uuid4()),
                 "revision_id": str(uuid4()),
                 "project_id": project_id,
                 "version": expected_version + 1,
@@ -165,7 +166,12 @@ class KnowledgeService:
         proposition_id: str | None,
         data: PropositionDocument,
         expected_version: int,
+        create_id: str | None = None,
     ) -> Proposition:
+        # P1-07 closure adoption creates under a deterministic id, so a repeated adoption
+        # can never write the same record twice (the id is refused once taken).
+        if create_id is not None and proposition_id is not None:
+            raise KnowledgeInvalid
         return self._save(
             project_id,
             proposition_id,
@@ -174,6 +180,7 @@ class KnowledgeService:
             data.model_dump(),
             self._validate_proposition,
             MAX_PROPOSITIONS,
+            create_id,
         )
 
     def _validate_stance(
@@ -231,7 +238,12 @@ class KnowledgeService:
         stance_id: str | None,
         data: StanceDocument,
         expected_version: int,
+        create_id: str | None = None,
     ) -> Stance:
+        # P1-07 closure adoption creates under a deterministic id, so a repeated adoption
+        # can never write the same record twice (the id is refused once taken).
+        if create_id is not None and stance_id is not None:
+            raise KnowledgeInvalid
         return self._save(
             project_id,
             stance_id,
@@ -240,6 +252,7 @@ class KnowledgeService:
             data.model_dump(),
             self._validate_stance,
             MAX_STANCES,
+            create_id,
         )
 
     # ------------------------------------------------------------------ reads

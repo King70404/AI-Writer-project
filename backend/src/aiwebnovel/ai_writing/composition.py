@@ -137,6 +137,9 @@ def compose_ai_workflow(
         "story_simulations",
         "story_agenda_revisions",
         "book_blueprints",
+        "story_closures",
+        "story_summary_revisions",
+        "story_impact_reviews",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -347,6 +350,34 @@ def compose_ai_workflow(
         # P1-05: per-character material from the same selection, adoption into scene goals.
         control.simulation_service = SimulationService(
             simulations, control, material, planning, generate, read_model, budgets
+        )
+        from aiwebnovel.story_control.closure import ClosureService
+        from aiwebnovel.story_control.closure_impact import ImpactService
+        from aiwebnovel.story_control.closure_persistence import (
+            SqlAlchemyClosureStore,
+            SqlAlchemyImpactReviewRepository,
+            SqlAlchemySummaryRepository,
+        )
+        from aiwebnovel.story_control.closure_sources import frozen_request_reader, scene_reader
+
+        closures = SqlAlchemyClosureStore(session_factory, projects)
+        closures.recover_interrupted()
+        # P1-07: closure extraction and layered summaries (candidates until adopted) and the
+        # impact review over frozen runs, drafts, reviews, handoffs, summaries and records.
+        control.closure_service = ClosureService(
+            closures,
+            SqlAlchemySummaryRepository(session_factory, projects),
+            control,
+            generate,
+            read_model,
+            budgets,
+            scene_reader(session_factory),
+        )
+        control.impact_service = ImpactService(
+            control,
+            control.closure_service,
+            frozen_request_reader(session_factory),
+            SqlAlchemyImpactReviewRepository(session_factory, projects),
         )
         # P1-04: every recall (preview, workspace, review) and every prepared request uses
         # the same request focus, material selection and pre-send version check.

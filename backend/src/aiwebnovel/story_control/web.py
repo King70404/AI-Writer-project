@@ -50,6 +50,35 @@ from aiwebnovel.story_control.character_situation_models import (
     TraitsHistory,
     TraitsView,
 )
+from aiwebnovel.story_control.closure import ClosureService
+from aiwebnovel.story_control.closure_impact import ImpactService
+from aiwebnovel.story_control.closure_models import (
+    IMPACT_KEY_PATTERN,
+    AdoptClosure,
+    ClosureCardInvalid,
+    ClosureConflict,
+    ClosureConsentRequired,
+    ClosureInvalid,
+    ClosureList,
+    ClosureNotFound,
+    ClosureOutputInvalid,
+    ClosureStale,
+    ClosureVersionConflict,
+    ClosureView,
+    EditSummary,
+    ImpactChanged,
+    ImpactInvalid,
+    ImpactReport,
+    PrepareClosure,
+    RecordReview,
+    SendClosure,
+    StorySummary,
+    SummaryBoard,
+    SummaryHistory,
+    SummaryInvalid,
+    SummaryNotFound,
+    SummaryVersionConflict,
+)
 from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
 from aiwebnovel.story_control.foreshadow_models import (
     AdoptForeshadowCards,
@@ -237,6 +266,19 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     BlueprintConsentRequired: (403, "BOOK_BLUEPRINT_CONSENT_REQUIRED"),
     BlueprintCardInvalid: (422, "BOOK_BLUEPRINT_CARD_INVALID"),
     BlueprintOutputInvalid: (422, "BOOK_BLUEPRINT_OUTPUT_INVALID"),
+    ClosureConflict: (409, "STORY_CLOSURE_CONFLICT"),
+    ClosureVersionConflict: (412, "STORY_CLOSURE_VERSION_CONFLICT"),
+    ClosureStale: (409, "STORY_CLOSURE_STALE"),
+    ClosureInvalid: (422, "STORY_CLOSURE_INVALID"),
+    ClosureNotFound: (404, "STORY_CLOSURE_NOT_FOUND"),
+    ClosureConsentRequired: (403, "STORY_CLOSURE_CONSENT_REQUIRED"),
+    ClosureCardInvalid: (422, "STORY_CLOSURE_CARD_INVALID"),
+    ClosureOutputInvalid: (422, "STORY_CLOSURE_OUTPUT_INVALID"),
+    SummaryNotFound: (404, "STORY_SUMMARY_NOT_FOUND"),
+    SummaryVersionConflict: (412, "STORY_SUMMARY_VERSION_CONFLICT"),
+    SummaryInvalid: (422, "STORY_SUMMARY_INVALID"),
+    ImpactChanged: (409, "STORY_IMPACT_CHANGED"),
+    ImpactInvalid: (422, "STORY_IMPACT_INVALID"),
 }
 
 
@@ -540,6 +582,41 @@ def get_blueprint_service(request: Request) -> BlueprintService:
     return blueprints
 
 
+def get_closure_service(request: Request) -> ClosureService:
+    closures = get_story_control_service(request).closure_service
+    if not isinstance(closures, ClosureService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return closures
+
+
+def get_impact_service(request: Request) -> ImpactService:
+    impacts = get_story_control_service(request).impact_service
+    if not isinstance(impacts, ImpactService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return impacts
+
+
+def get_closure_query(request: Request) -> str | None:
+    _only(request, frozenset({"chapter_id"}))
+    return _single(request, "chapter_id")
+
+
+def get_story_impact_query(request: Request) -> str:
+    _only(request, frozenset({"key"}))
+    key = _single(request, "key", 80)
+    if key is None or re.fullmatch(IMPACT_KEY_PATTERN, key) is None:
+        raise _invalid_query()
+    return key
+
+
 def get_board_query(request: Request) -> int:
     _only(request, frozenset({"dormant_after"}))
     return _integer(request, "dormant_after", DEFAULT_DORMANT_AFTER, 1000, 1)
@@ -564,6 +641,8 @@ Simulations = Annotated[SimulationService, Depends(get_simulation_service)]
 IfMatch = Annotated[int, Depends(get_if_match_version)]
 BookPlans = Annotated[BookPlanService, Depends(get_book_plan_service)]
 Blueprints = Annotated[BlueprintService, Depends(get_blueprint_service)]
+Closures = Annotated[ClosureService, Depends(get_closure_service)]
+Impacts = Annotated[ImpactService, Depends(get_impact_service)]
 
 
 def create_story_control_router(*, api_prefix: str) -> APIRouter:
@@ -1558,5 +1637,137 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
             project=True,
         )
         return _blueprint_tag(response, view)
+
+    # ------------------------------------------------------------ P1-07 closure and review
+
+    closures = project + "/story-closures"
+
+    def _closure_tag(response: Response, view: ClosureView) -> ClosureView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(closures, response_model=ClosureList)
+    def list_closures(
+        project_id: str,
+        response: Response,
+        service: Closures,
+        chapter_id: Annotated[str | None, Depends(get_closure_query)],
+    ) -> ClosureList:
+        return _invoke(
+            response, lambda: service.list_closures(project_id, chapter_id), project=True
+        )
+
+    @router.post(closures, response_model=ClosureView, status_code=201)
+    def prepare_closure(
+        project_id: str,
+        payload: PrepareClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+    ) -> ClosureView:
+        # Freezes the selected chapter text or the current child summaries; no model request.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _closure_tag(response, view)
+
+    @router.get(closures + "/{closure_id}", response_model=ClosureView)
+    def get_closure(
+        project_id: str, closure_id: str, response: Response, service: Closures
+    ) -> ClosureView:
+        view = _invoke(response, lambda: service.get(project_id, closure_id), project=True)
+        return _closure_tag(response, view)
+
+    @router.get(closures + "/{closure_id}/estimate", response_model=SendEstimate)
+    def estimate_closure(
+        project_id: str, closure_id: str, response: Response, service: Closures
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, closure_id), project=True)
+
+    @router.post(closures + "/{closure_id}/send", response_model=ClosureView)
+    def send_closure(
+        project_id: str,
+        closure_id: str,
+        payload: SendClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> ClosureView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, closure_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _closure_tag(response, view)
+
+    @router.post(closures + "/{closure_id}/adopt", response_model=ClosureView)
+    def adopt_closure(
+        project_id: str,
+        closure_id: str,
+        payload: AdoptClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> ClosureView:
+        # Writes only the selected cards; manuscript text is never written here.
+        view = _invoke(
+            response,
+            lambda: service.adopt(project_id, closure_id, version, payload),
+            project=True,
+        )
+        return _closure_tag(response, view)
+
+    summaries = project + "/story-summaries"
+
+    @router.get(summaries, response_model=SummaryBoard)
+    def summary_board(project_id: str, response: Response, service: Closures) -> SummaryBoard:
+        return _invoke(response, lambda: service.board(project_id), project=True)
+
+    @router.put(summaries + "/{summary_id}", response_model=StorySummary)
+    def edit_summary(
+        project_id: str,
+        summary_id: str,
+        payload: EditSummary,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> StorySummary:
+        saved = _invoke(
+            response,
+            lambda: service.edit_summary(project_id, summary_id, version, payload),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(summaries + "/{summary_id}/revisions", response_model=SummaryHistory)
+    def summary_history(
+        project_id: str, summary_id: str, response: Response, service: Closures
+    ) -> SummaryHistory:
+        return _invoke(
+            response, lambda: service.summary_history(project_id, summary_id), project=True
+        )
+
+    @router.get(project + "/story-impact", response_model=ImpactReport)
+    def story_impact(
+        project_id: str,
+        response: Response,
+        service: Impacts,
+        key: Annotated[str, Depends(get_story_impact_query)],
+    ) -> ImpactReport:
+        # Read-only and model-free: stale citations apart from possible effects.
+        return _invoke(response, lambda: service.report(project_id, key), project=True)
+
+    @router.post(project + "/story-impact/reviews", response_model=ImpactReport, status_code=201)
+    def record_impact_review(
+        project_id: str,
+        payload: RecordReview,
+        response: Response,
+        service: Impacts,
+        _json: Json,
+    ) -> ImpactReport:
+        # Keep / add setup (planned thread) / local rewrite; never rewrites later text.
+        return _invoke(response, lambda: service.record(project_id, payload), project=True)
 
     return router

@@ -24,6 +24,7 @@ UsageOperation = Literal[
     "timeline_extraction",
     "story_simulation",
     "book_blueprint",
+    "story_closure",
 ]
 
 

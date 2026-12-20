@@ -178,6 +178,17 @@ STORY_CONTROL_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/estimate"),
     ("POST", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/send"),
     ("POST", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/adopt"),
+    ("GET", "/api/v1/projects/{project_id}/story-closures"),
+    ("POST", "/api/v1/projects/{project_id}/story-closures"),
+    ("GET", "/api/v1/projects/{project_id}/story-closures/{closure_id}"),
+    ("GET", "/api/v1/projects/{project_id}/story-closures/{closure_id}/estimate"),
+    ("POST", "/api/v1/projects/{project_id}/story-closures/{closure_id}/send"),
+    ("POST", "/api/v1/projects/{project_id}/story-closures/{closure_id}/adopt"),
+    ("GET", "/api/v1/projects/{project_id}/story-summaries"),
+    ("PUT", "/api/v1/projects/{project_id}/story-summaries/{summary_id}"),
+    ("GET", "/api/v1/projects/{project_id}/story-summaries/{summary_id}/revisions"),
+    ("GET", "/api/v1/projects/{project_id}/story-impact"),
+    ("POST", "/api/v1/projects/{project_id}/story-impact/reviews"),
 }
 
 IMPORT_OPERATIONS = {

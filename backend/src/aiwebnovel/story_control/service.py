@@ -85,6 +85,8 @@ if TYPE_CHECKING:
     from aiwebnovel.story_control.blueprint import BlueprintService
     from aiwebnovel.story_control.book_plan import BookPlanService
     from aiwebnovel.story_control.character_situation import CharacterSituationService
+    from aiwebnovel.story_control.closure import ClosureService
+    from aiwebnovel.story_control.closure_impact import ImpactService
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
     from aiwebnovel.story_control.knowledge import KnowledgeService
     from aiwebnovel.story_control.proposals import PlanProposalService
@@ -197,6 +199,9 @@ class StoryControlService:
         # P1-06 agendas and the whole-book board; blueprint candidates need the gateway.
         self.book_plan_service: BookPlanService | None = None
         self.blueprint_service: BlueprintService | None = None
+        # P1-07 closure extraction, layered summaries and the impact review.
+        self.closure_service: ClosureService | None = None
+        self.impact_service: ImpactService | None = None
 
     # ------------------------------------------------------------------ helpers
 
