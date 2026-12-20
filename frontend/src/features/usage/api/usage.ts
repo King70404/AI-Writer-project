@@ -17,7 +17,10 @@ export type UsageOperation =
   | "foreshadow_extraction"
   | "chapter_draft"
   | "semantic_index"
-  | "timeline_extraction";
+  | "timeline_extraction"
+  | "story_simulation"
+  | "book_blueprint"
+  | "story_closure";
 export type AttemptStatus =
   "running" | "completed" | "failed" | "timeout" | "interrupted";
 export type UsageSource = "provider_reported" | "unknown";
@@ -33,6 +36,9 @@ export const OPERATION_LABELS: Record<UsageOperation, string> = {
   chapter_draft: "章节候选稿",
   semantic_index: "建立语义索引（嵌入）",
   timeline_extraction: "批量提取事件与人物状态",
+  story_simulation: "推演关键选择",
+  book_blueprint: "全书构想候选",
+  story_closure: "收场提取与分层摘要",
 };
 export const STATUS_LABELS: Record<AttemptStatus, string> = {
   running: "进行中",

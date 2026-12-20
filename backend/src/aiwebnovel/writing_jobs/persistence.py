@@ -56,3 +56,10 @@ class WritingJobSceneMarkRecord(Base):
     scene_id: Mapped[str | None] = mapped_column(String(60), nullable=True)
     action: Mapped[str] = mapped_column(String(10), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # P1-03 (0029): basis of a "done" mark ("adoption" or "manual"); NULL on older marks.
+    basis: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # The scene-linked run or chapter draft whose author adoption backs an "adoption" mark.
+    evidence_kind: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Content version of the scene the mark was made against.
+    scene_version: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -484,6 +484,7 @@ def test_events_story_order_reverse_narration_cycles_and_state_warnings(workflow
     )
     assert archived["archived"] is True
     assert loose["id"] not in [e["event"]["id"] for e in timeline(w)["events"]]
+    # P1-02: withdrawing (archiving) a state records why.
     state(
         w,
         state_id=unknown["id"],
@@ -491,6 +492,16 @@ def test_events_story_order_reverse_narration_cycles_and_state_warnings(workflow
         **{**base, "value": "骨折"},
         start_event_id=loose["id"],
         archived=True,
+        expect=422,
+    )
+    state(
+        w,
+        state_id=unknown["id"],
+        expected_version=1,
+        **{**base, "value": "骨折"},
+        start_event_id=loose["id"],
+        archived=True,
+        withdraw_reason="改设定",
         expect=200,
     )
     assert [item["kind"] for item in timeline(w)["warnings"]] == []
@@ -534,6 +545,8 @@ def test_fact_search_recall_policy_preview_and_frozen_generation_context(workflo
         "pinned_fact_ids": [],
         "excluded_fact_ids": [],
         "updated_at": None,
+        "pinned_items": [],
+        "excluded_items": [],
     }
     # The preview never saves and never calls a model.
     preview = api(
@@ -780,14 +793,6 @@ def test_document_validators_and_helpers_without_database():
         RecallPolicyDocument(pinned_fact_ids=["a"], excluded_fact_ids=["a"])
     assert Event.model_fields["kind"].default == "event"
     assert State.model_fields["kind"].default == "state"
-
-
-def test_item_limits_are_enforced_per_project(workflow, monkeypatch):
-    w = workflow
-    monkeypatch.setattr("aiwebnovel.story_control.service.MAX_GOALS", 1)
-    first = goal(w)
-    assert goal(w, expect=422)["error"]["code"] == "STORY_CONTROL_INVALID"
-    goal(w, goal_id=first["id"], expected_version=1, title="仍可修改", expect=200)
 
 
 def test_saved_policy_preview_without_draft_uses_saved_selection(workflow):

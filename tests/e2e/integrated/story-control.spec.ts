@@ -154,14 +154,18 @@ test("E2E-INT-027 Whole-book plan, plot thread due to-do, story timeline and pin
     await panel.getByRole("button", { name: "新建事件", exact: true }).click();
     let eventForm = panel.getByRole("form", { name: "新建事件" });
     await eventForm.getByLabel("事件名称").fill("渡口失火");
-    await eventForm.getByLabel("叙述所在章").selectOption(first);
+    await eventForm
+      .getByRole("combobox", { name: /^叙述所在章/u })
+      .selectOption(first);
     await eventForm.getByRole("button", { name: "保存事件" }).click();
     await expect(panel.getByText("事件已保存。")).toBeVisible();
     await panel.getByRole("button", { name: "新建事件", exact: true }).click();
     eventForm = panel.getByRole("form", { name: "新建事件" });
     await eventForm.getByLabel("事件名称").fill("十年前的大火");
     await eventForm.getByLabel("故事时间（可留空，如“十年前”）").fill("十年前");
-    await eventForm.getByLabel("叙述所在章").selectOption(second);
+    await eventForm
+      .getByRole("combobox", { name: /^叙述所在章/u })
+      .selectOption(second);
     await eventForm
       .getByRole("group", { name: "发生在这些事件之前" })
       .getByLabel("渡口失火")

@@ -50,6 +50,8 @@ class SqlAlchemyMemoryRepository:
     def __init__(self, sessions: Callable[[], Session], projects: ProjectQueryService) -> None:
         self._sessions = sessions
         self._projects = projects
+        # P1-08: maintains the derived record index inside the same write transaction.
+        self.after_write: Callable[[Session, str], None] | None = None
 
     def recover_interrupted(self) -> None:
         with self._sessions() as session:
@@ -131,5 +133,7 @@ class SqlAlchemyMemoryRepository:
                     payload=item.model_dump(),
                 )
             )
+            if self.after_write is not None:
+                self.after_write(session, item.project_id)
             session.commit()
         return item

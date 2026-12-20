@@ -18,7 +18,7 @@ of the one open state it explicitly replaces.
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Protocol, get_args
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -41,9 +41,11 @@ from aiwebnovel.story_control.models import (
     ChapterOption,
     CharacterOption,
     Event,
+    ExtractedStateAttribute,
     SaveEvent,
     SaveState,
     State,
+    StateEvidence,
     StoryControlConflict,
     StoryControlInvalid,
 )
@@ -151,8 +153,21 @@ def _active_events(events: list[Event]) -> list[Event]:
     return [item for item in events if not item.archived]
 
 
+_EXTRACTED_ATTRIBUTES = frozenset(get_args(ExtractedStateAttribute))
+
+
 def _open_states(states: list[State]) -> list[State]:
-    return [item for item in states if not item.archived and item.end_event_id is None]
+    # Only the original kinds with a known start on the main line are offered to F03, so its
+    # request contract is unchanged by the P1-02 situation kinds.
+    return [
+        item
+        for item in states
+        if not item.archived
+        and item.end_event_id is None
+        and item.start_event_id is not None
+        and item.branch_id is None
+        and item.attribute in _EXTRACTED_ATTRIBUTES
+    ]
 
 
 def _frozen_event(event: Event) -> FrozenEvent:
@@ -168,6 +183,7 @@ def _frozen_event(event: Event) -> FrozenEvent:
 
 
 def _frozen_state(state: State) -> FrozenState:
+    assert state.start_event_id is not None
     return FrozenState(
         id=state.id,
         version=state.version,
@@ -642,6 +658,17 @@ class TimelineExtractionService:
                     label=card.label,
                     value=card.value,
                     start_event_id=start,
+                    # P1-02: keep the verbatim quote the card was checked against as the
+                    # state's evidence, so the author can look it up and see it go stale.
+                    evidence=[
+                        StateEvidence(
+                            chapter_id=card.chapter_id,
+                            chapter_revision_id=self._chapter(
+                                proposal, card.chapter_id
+                            ).revision_id,
+                            quote=card.quote,
+                        )
+                    ],
                     expected_version=0,
                 )
                 self._created(

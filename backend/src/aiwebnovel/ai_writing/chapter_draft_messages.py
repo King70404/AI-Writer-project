@@ -5,6 +5,7 @@ from aiwebnovel.ai_writing.application.services import (
     CONTINUE_PROMPT,
     DATA_BOUNDARY,
     REWRITE_PROMPT,
+    SCENE_GOAL_PROMPT,
 )
 from aiwebnovel.ai_writing.chapter_draft_editor import adopted_ids, pending_ids
 from aiwebnovel.ai_writing.chapter_draft_models import (
@@ -35,6 +36,8 @@ def freeze(draft: ChapterDraft, attempt: int) -> DraftRequest:
         )
     if "chapter_plan" in draft.context.included_sources:
         prompt += "章节规划覆盖整章，目标字数指整章而非本次输出。"
+    if draft.scene_target is not None:
+        prompt += SCENE_GOAL_PROMPT
     messages = [
         DraftMessage(role="system", content=prompt + DATA_BOUNDARY),
         DraftMessage(role="user", content=None),

@@ -21,6 +21,11 @@ from aiwebnovel.ai_writing.errors import (
     AIProviderTimeout,
     AIProviderUnavailable,
     AIRequiredMethodsOverflow,
+    AISceneGoalChanged,
+    AISelectionBlocked,
+    AISelectionBudgetConflict,
+    AISelectionChanged,
+    AISelectionSecretLeak,
     InvalidAIInput,
 )
 from aiwebnovel.core.errors import AppError
@@ -148,6 +153,7 @@ def map_error(error: DomainError) -> AppError:
         ),
         InvalidAIInput: (422, "INVALID_AI_INPUT", InvalidAIInput.message),
         AIContextChanged: (409, "AI_CONTEXT_CHANGED", AIContextChanged.message),
+        AISceneGoalChanged: (409, "AI_SCENE_GOAL_CHANGED", AISceneGoalChanged.message),
         InvalidDomainIdentifier: (422, "INVALID_CHAPTER_ID", "The Chapter identifier is invalid."),
         ChapterNotFound: (404, "CHAPTER_NOT_FOUND", "The Chapter was not found."),
         UsageLedgerUnavailable: (
@@ -158,6 +164,21 @@ def map_error(error: DomainError) -> AppError:
         BudgetRefused: (409, "AI_BUDGET_REFUSED", BudgetRefused.message),
         RecallPinsInvalid: (409, "AI_RECALL_PINS_INVALID", RecallPinsInvalid.message),
     }
+    selection: dict[type[DomainError], str] = {
+        AISelectionBudgetConflict: "AI_SELECTION_BUDGET_CONFLICT",
+        AISelectionSecretLeak: "AI_SELECTION_SECRET_LEAK",
+        AISelectionBlocked: "AI_SELECTION_BLOCKED",
+        AISelectionChanged: "AI_SELECTION_CHANGED",
+    }
+    if type(error) in selection:
+        details = getattr(error, "details", {})
+        return AppError(
+            code=selection[type(error)],
+            message=error.message,
+            status_code=409,
+            details=details,
+            suggested_action=str(details.get("suggestion") or "") or None,
+        )
     status, code, message = statuses.get(
         type(error), (503, "AI_CONTEXT_UNAVAILABLE", "AI writing context is unavailable.")
     )

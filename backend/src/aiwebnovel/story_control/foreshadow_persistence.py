@@ -126,7 +126,14 @@ class SqlAlchemyForeshadowStore:
                 session.scalar(
                     select(func.count())
                     .select_from(ForeshadowProposalRecord)
-                    .where(ForeshadowProposalRecord.project_id == project)
+                    .where(
+                        ForeshadowProposalRecord.project_id == project,
+                        # P1-08: only unfinished proposals count toward the per-project
+                        # limit; completed and failed records no longer block a long book.
+                        func.json_extract(ForeshadowProposalRecord.payload, "$.status").in_(
+                            ("ready", "running")
+                        ),
+                    )
                 )
                 or 0
             )

@@ -27,9 +27,14 @@ import {
 } from "../api/storyControl";
 import type { ForeshadowExtractionClient } from "../api/foreshadowExtraction";
 import type { PlanProposalClient } from "../api/planProposal";
+import type { StoryKnowledgeClient } from "../api/storyKnowledge";
 import type { TimelineExtractionClient } from "../api/timelineExtraction";
+import type { BookPlanClient } from "../api/bookPlan";
+import { BookPlanSection } from "./BookPlanPanel";
+import { ClosureReviewSection } from "./ClosureReviewPanel";
 import { ForeshadowExtractionPanel } from "./ForeshadowExtractionPanel";
 import { PlanProposalPanel } from "./PlanProposalPanel";
+import { StoryKnowledgeSection } from "./StoryKnowledgePanel";
 import { TimelineExtractionPanel } from "./TimelineExtractionPanel";
 
 type Editing =
@@ -43,6 +48,7 @@ const ROLE_LABELS: Record<AnchorRole, string> = {
   setup: "埋设",
   advance: "推进",
   payoff: "兑现",
+  partial_payoff: "部分兑现",
 };
 
 function Field({
@@ -581,7 +587,9 @@ function EventForm({
   readonly onSave: (document: EventDocument) => void;
   readonly onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState<EventDocument>({
+  const [draft, setDraft] = useState<
+    EventDocument & { readonly simultaneous_event_ids: readonly string[] }
+  >({
     title: original?.title ?? "",
     description: original?.description ?? "",
     story_time: original?.story_time ?? "",
@@ -590,10 +598,16 @@ function EventForm({
     after_event_ids: original?.after_event_ids ?? [],
     before_event_ids: original?.before_event_ids ?? [],
     archived: original?.archived ?? false,
+    // P1-01：保留已存的故事时间补充，旧版事件没有时为“未知”。
+    simultaneous_event_ids: original?.simultaneous_event_ids ?? [],
+    scene_key: original?.scene_key ?? null,
+    scene_step: original?.scene_step ?? null,
+    viewpoint_character_id: original?.viewpoint_character_id ?? null,
+    branch_id: original?.branch_id ?? null,
   });
   const others = events.filter((item) => item.id !== original?.id);
   const relation = (
-    key: "after_event_ids" | "before_event_ids",
+    key: "after_event_ids" | "before_event_ids" | "simultaneous_event_ids",
     label: string,
   ) =>
     others.length ? (
@@ -649,6 +663,69 @@ function EventForm({
       />
       {relation("after_event_ids", "发生在这些事件之后")}
       {relation("before_event_ids", "发生在这些事件之前")}
+      {relation("simultaneous_event_ids", "与这些事件同时发生")}
+      <Field label="场景（叙述所在章内，可留空）">
+        <input
+          maxLength={60}
+          disabled={!draft.chapter_id}
+          value={draft.scene_key ?? ""}
+          onChange={(change) => {
+            const value = change.target.value.trim()
+              ? change.target.value
+              : null;
+            setDraft({
+              ...draft,
+              scene_key: value,
+              scene_step: value ? draft.scene_step : null,
+            });
+          }}
+        />
+      </Field>
+      <Field label="场景内行动步骤（数字越小越早，相同表示同时）">
+        <input
+          type="number"
+          min={1}
+          max={10000}
+          disabled={!draft.scene_key}
+          value={draft.scene_step ?? ""}
+          onChange={(change) =>
+            setDraft({
+              ...draft,
+              scene_step: change.target.value
+                ? Number(change.target.value)
+                : null,
+            })
+          }
+        />
+      </Field>
+      <Field label="视角人物">
+        <select
+          value={draft.viewpoint_character_id ?? ""}
+          onChange={(change) =>
+            setDraft({
+              ...draft,
+              viewpoint_character_id: change.target.value || null,
+            })
+          }
+        >
+          <option value="">未知/未指定</option>
+          {plan.characters.map((item) => (
+            <option key={item.character_id} value={item.character_id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="分支（留空为主线）">
+        <input
+          maxLength={60}
+          pattern="[A-Za-z0-9_\-]{1,60}"
+          value={draft.branch_id ?? ""}
+          onChange={(change) =>
+            setDraft({ ...draft, branch_id: change.target.value || null })
+          }
+        />
+      </Field>
       <button type="submit">保存事件</button>
       {original ? (
         <button
@@ -750,7 +827,7 @@ function StateForm({
       <Field label="开始事件">
         <select
           required
-          value={draft.start_event_id}
+          value={draft.start_event_id ?? ""}
           onChange={(change) =>
             setDraft({ ...draft, start_event_id: change.target.value })
           }
@@ -793,6 +870,8 @@ export function StoryControlPanel({
   proposalClient,
   foreshadowClient,
   timelineClient,
+  knowledgeClient,
+  bookPlanClient,
 }: {
   readonly projectId: string;
   readonly focusThreadId?: string;
@@ -801,6 +880,8 @@ export function StoryControlPanel({
   readonly proposalClient?: PlanProposalClient;
   readonly foreshadowClient?: ForeshadowExtractionClient;
   readonly timelineClient?: TimelineExtractionClient;
+  readonly knowledgeClient?: StoryKnowledgeClient;
+  readonly bookPlanClient?: BookPlanClient;
 }) {
   const [plan, setPlan] = useState<ArcPlan | null>(null);
   const [splitting, setSplitting] = useState<string | null>(null);
@@ -1135,6 +1216,29 @@ export function StoryControlPanel({
                 {view.narrative_position
                   ? `第${view.narrative_position[0]}卷第${view.narrative_position[1]}章`
                   : "未指定"}
+                {view.event.scene_key
+                  ? ` · 场景「${view.event.scene_key}」${
+                      view.event.scene_step
+                        ? `第${view.event.scene_step}步`
+                        : ""
+                    }`
+                  : ""}
+                {" · 视角："}
+                {view.event.viewpoint_character_id
+                  ? characterName(view.event.viewpoint_character_id)
+                  : "未知"}
+                {view.event.branch_id
+                  ? ` · 分支「${view.event.branch_id}」`
+                  : ""}
+                {view.simultaneous_with?.length
+                  ? ` · 与${view.simultaneous_with
+                      .map(
+                        (other) =>
+                          `「${events.find((item) => item.id === other)?.title ?? "事件"}」`,
+                      )
+                      .join("")}同时`
+                  : ""}
+                {view.order_known === false ? " · 故事先后未知" : ""}
               </span>
               <button
                 type="button"
@@ -1195,7 +1299,11 @@ export function StoryControlPanel({
               <li key={view.state.id}>
                 {characterName(view.state.character_id)} ·{" "}
                 {ATTRIBUTE_LABELS[view.state.attribute]}「{view.state.label}」：
-                {view.state.value}（{start?.title ?? "事件"} →{" "}
+                {view.state.value}（
+                {view.state.start_event_id === null
+                  ? "开始时点未知"
+                  : (start?.title ?? "事件")}{" "}
+                →{" "}
                 {view.state.end_event_id ? (end?.title ?? "事件") : "仍然有效"}
                 ）{view.invalid_fact_ids.length ? " · 关联事实已失效" : ""}
               </li>
@@ -1246,6 +1354,25 @@ export function StoryControlPanel({
           onClose={() => setExtractingTimeline(false)}
         />
       ) : null}
+      <StoryKnowledgeSection
+        projectId={projectId}
+        plan={plan}
+        events={events}
+        client={knowledgeClient}
+      />
+      <BookPlanSection
+        projectId={projectId}
+        plan={plan}
+        events={events}
+        client={bookPlanClient}
+        onChanged={() => void load()}
+      />
+      <ClosureReviewSection
+        projectId={projectId}
+        plan={plan}
+        events={events}
+        onChanged={() => void load()}
+      />
       {busy ? <p role="status">正在保存…</p> : null}
     </section>
   );
@@ -1260,6 +1387,7 @@ export function StoryControlSection({
   proposalClient,
   foreshadowClient,
   timelineClient,
+  knowledgeClient,
 }: {
   readonly projectId: string;
   readonly focusThreadId?: string;
@@ -1268,6 +1396,7 @@ export function StoryControlSection({
   readonly proposalClient?: PlanProposalClient;
   readonly foreshadowClient?: ForeshadowExtractionClient;
   readonly timelineClient?: TimelineExtractionClient;
+  readonly knowledgeClient?: StoryKnowledgeClient;
 }) {
   const [opened, setOpened] = useState(false);
   return (
@@ -1290,6 +1419,7 @@ export function StoryControlSection({
           proposalClient={proposalClient}
           foreshadowClient={foreshadowClient}
           timelineClient={timelineClient}
+          knowledgeClient={knowledgeClient}
         />
       ) : null}
     </details>

@@ -1,14 +1,84 @@
 """Story control HTTP: author-entered plans, plot threads, timeline and recall; no model calls."""
 
+import re
 from collections.abc import Callable
 from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import ValidationError
 
 from aiwebnovel.ai_writing.web import map_error, require_json
+from aiwebnovel.api.etags import InvalidIfMatch, format_strong_etag, parse_strong_if_match
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
 from aiwebnovel.project.errors import ProjectNotFound
+from aiwebnovel.story_control.blueprint import BlueprintService
+from aiwebnovel.story_control.blueprint_models import (
+    AdoptBlueprint,
+    BlueprintCardInvalid,
+    BlueprintConflict,
+    BlueprintConsentRequired,
+    BlueprintInvalid,
+    BlueprintList,
+    BlueprintNotFound,
+    BlueprintOutputInvalid,
+    BlueprintStale,
+    BlueprintVersionConflict,
+    BlueprintView,
+    PrepareBlueprint,
+    SendBlueprint,
+)
+from aiwebnovel.story_control.book_plan import BookPlanService
+from aiwebnovel.story_control.book_plan_models import (
+    DEFAULT_DORMANT_AFTER,
+    AgendaHistory,
+    AgendaInvalid,
+    AgendaNotFound,
+    AgendaVersionConflict,
+    BookPlanBoard,
+    ImpactPreview,
+    SaveAgenda,
+    StoryAgenda,
+)
+from aiwebnovel.story_control.character_situation import CharacterSituationService
+from aiwebnovel.story_control.character_situation_models import (
+    CharacterSituation,
+    CharacterTraits,
+    CharacterTraitsVersionConflict,
+    SaveTraits,
+    SituationQuery,
+    TraitsHistory,
+    TraitsView,
+)
+from aiwebnovel.story_control.closure import ClosureService
+from aiwebnovel.story_control.closure_impact import ImpactService
+from aiwebnovel.story_control.closure_models import (
+    IMPACT_KEY_PATTERN,
+    AdoptClosure,
+    ClosureCardInvalid,
+    ClosureConflict,
+    ClosureConsentRequired,
+    ClosureInvalid,
+    ClosureList,
+    ClosureNotFound,
+    ClosureOutputInvalid,
+    ClosureStale,
+    ClosureVersionConflict,
+    ClosureView,
+    EditSummary,
+    ImpactChanged,
+    ImpactInvalid,
+    ImpactReport,
+    PrepareClosure,
+    RecordReview,
+    SendClosure,
+    StorySummary,
+    SummaryBoard,
+    SummaryHistory,
+    SummaryInvalid,
+    SummaryNotFound,
+    SummaryVersionConflict,
+)
 from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
 from aiwebnovel.story_control.foreshadow_models import (
     AdoptForeshadowCards,
@@ -29,12 +99,30 @@ from aiwebnovel.story_control.foreshadow_models import (
     SendExtraction,
     UndoForeshadowAdoption,
 )
+from aiwebnovel.story_control.knowledge import KnowledgeService
+from aiwebnovel.story_control.knowledge_models import (
+    HolderKind,
+    KnowledgeAtQuery,
+    KnowledgeBoard,
+    KnowledgeHistory,
+    KnowledgeInvalid,
+    KnowledgeNotFound,
+    KnowledgeSnapshot,
+    KnowledgeVersionConflict,
+    Proposition,
+    SaveProposition,
+    SaveStance,
+    Stance,
+)
 from aiwebnovel.story_control.models import (
+    NODE_KEY_PATTERN,
     ArcPlan,
     ChapterGuide,
+    DisposeThread,
     Event,
     FactSearchPage,
     Goal,
+    PlotThreadVersionConflict,
     RecallPinsInvalid,
     RecallPolicyState,
     RecallPreview,
@@ -45,6 +133,7 @@ from aiwebnovel.story_control.models import (
     SaveState,
     SaveThread,
     State,
+    StateDocument,
     StoryControlConflict,
     StoryControlCycle,
     StoryControlInvalid,
@@ -52,6 +141,7 @@ from aiwebnovel.story_control.models import (
     Thread,
     ThreadStatus,
     Timeline,
+    UpdateState,
 )
 from aiwebnovel.story_control.proposal_models import (
     AdoptCards,
@@ -71,7 +161,50 @@ from aiwebnovel.story_control.proposal_models import (
     UndoAdoption,
 )
 from aiwebnovel.story_control.proposals import PlanProposalService
+from aiwebnovel.story_control.record_index import RecordIndexService
+from aiwebnovel.story_control.record_index_models import (
+    RECORD_KINDS,
+    TARGET_TYPES,
+    IndexAction,
+    IndexActionInput,
+    IndexState,
+    RecordIndexConflict,
+    RecordPage,
+    RecordQuery,
+    RecordQueryInvalid,
+    SourcePage,
+    SourceQuery,
+)
+from aiwebnovel.story_control.retrieval_models import (
+    EntityHistory,
+    EntityList,
+    SaveEntity,
+    SelectionPreview,
+    SelectionPreviewInput,
+    StoryEntity,
+    StoryEntityInvalid,
+    StoryEntityNotFound,
+    StoryEntityVersionConflict,
+)
+from aiwebnovel.story_control.selection import MaterialSelectionService
 from aiwebnovel.story_control.service import StoryControlService
+from aiwebnovel.story_control.simulation import SimulationService
+from aiwebnovel.story_control.simulation_models import (
+    AdoptChoice,
+    AuthorReview,
+    PrepareSimulation,
+    SendSimulation,
+    SimulationConflict,
+    SimulationConsentRequired,
+    SimulationInvalid,
+    SimulationList,
+    SimulationNotFound,
+    SimulationOptionInvalid,
+    SimulationOutputInvalid,
+    SimulationSceneChanged,
+    SimulationVersionConflict,
+    SimulationView,
+)
 from aiwebnovel.story_control.timeline_extraction import TimelineExtractionService
 from aiwebnovel.story_control.timeline_extraction_models import (
     AdoptTimelineCards,
@@ -120,6 +253,48 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     TimelineNotFound: (404, "TIMELINE_EXTRACTION_NOT_FOUND"),
     TimelineConsentRequired: (403, "TIMELINE_EXTRACTION_CONSENT_REQUIRED"),
     TimelineOutputInvalid: (422, "TIMELINE_EXTRACTION_OUTPUT_INVALID"),
+    StoryEntityInvalid: (422, "STORY_ENTITY_INVALID"),
+    StoryEntityNotFound: (404, "STORY_ENTITY_NOT_FOUND"),
+    StoryEntityVersionConflict: (412, "STORY_ENTITY_VERSION_CONFLICT"),
+    KnowledgeInvalid: (422, "STORY_KNOWLEDGE_INVALID"),
+    KnowledgeNotFound: (404, "STORY_KNOWLEDGE_NOT_FOUND"),
+    KnowledgeVersionConflict: (412, "STORY_KNOWLEDGE_VERSION_CONFLICT"),
+    CharacterTraitsVersionConflict: (412, "CHARACTER_TRAITS_VERSION_CONFLICT"),
+    SimulationConflict: (409, "STORY_SIMULATION_CONFLICT"),
+    SimulationVersionConflict: (412, "STORY_SIMULATION_VERSION_CONFLICT"),
+    SimulationInvalid: (422, "STORY_SIMULATION_INVALID"),
+    SimulationNotFound: (404, "STORY_SIMULATION_NOT_FOUND"),
+    SimulationConsentRequired: (403, "STORY_SIMULATION_CONSENT_REQUIRED"),
+    SimulationOptionInvalid: (422, "STORY_SIMULATION_OPTION_INVALID"),
+    SimulationSceneChanged: (409, "STORY_SIMULATION_SCENE_CHANGED"),
+    SimulationOutputInvalid: (422, "STORY_SIMULATION_OUTPUT_INVALID"),
+    PlotThreadVersionConflict: (412, "PLOT_THREAD_VERSION_CONFLICT"),
+    AgendaInvalid: (422, "STORY_AGENDA_INVALID"),
+    AgendaNotFound: (404, "STORY_AGENDA_NOT_FOUND"),
+    AgendaVersionConflict: (412, "STORY_AGENDA_VERSION_CONFLICT"),
+    BlueprintConflict: (409, "BOOK_BLUEPRINT_CONFLICT"),
+    BlueprintVersionConflict: (412, "BOOK_BLUEPRINT_VERSION_CONFLICT"),
+    BlueprintStale: (409, "BOOK_BLUEPRINT_STALE"),
+    BlueprintInvalid: (422, "BOOK_BLUEPRINT_INVALID"),
+    BlueprintNotFound: (404, "BOOK_BLUEPRINT_NOT_FOUND"),
+    BlueprintConsentRequired: (403, "BOOK_BLUEPRINT_CONSENT_REQUIRED"),
+    BlueprintCardInvalid: (422, "BOOK_BLUEPRINT_CARD_INVALID"),
+    BlueprintOutputInvalid: (422, "BOOK_BLUEPRINT_OUTPUT_INVALID"),
+    ClosureConflict: (409, "STORY_CLOSURE_CONFLICT"),
+    ClosureVersionConflict: (412, "STORY_CLOSURE_VERSION_CONFLICT"),
+    ClosureStale: (409, "STORY_CLOSURE_STALE"),
+    ClosureInvalid: (422, "STORY_CLOSURE_INVALID"),
+    ClosureNotFound: (404, "STORY_CLOSURE_NOT_FOUND"),
+    ClosureConsentRequired: (403, "STORY_CLOSURE_CONSENT_REQUIRED"),
+    ClosureCardInvalid: (422, "STORY_CLOSURE_CARD_INVALID"),
+    ClosureOutputInvalid: (422, "STORY_CLOSURE_OUTPUT_INVALID"),
+    SummaryNotFound: (404, "STORY_SUMMARY_NOT_FOUND"),
+    SummaryVersionConflict: (412, "STORY_SUMMARY_VERSION_CONFLICT"),
+    SummaryInvalid: (422, "STORY_SUMMARY_INVALID"),
+    ImpactChanged: (409, "STORY_IMPACT_CHANGED"),
+    ImpactInvalid: (422, "STORY_IMPACT_INVALID"),
+    RecordIndexConflict: (409, "STORY_INDEX_CONFLICT"),
+    RecordQueryInvalid: (422, "INVALID_STORY_RECORD_QUERY"),
 }
 
 
@@ -149,6 +324,22 @@ def get_plan_proposal_service(request: Request) -> PlanProposalService:
             status_code=503,
         )
     return proposals
+
+
+def get_simulation_service(request: Request) -> SimulationService:
+    simulations = get_story_control_service(request).simulation_service
+    if not isinstance(simulations, SimulationService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return simulations
+
+
+def get_simulation_query(request: Request) -> str | None:
+    _only(request, frozenset({"chapter_id"}))
+    return _single(request, "chapter_id")
 
 
 def get_foreshadow_service(request: Request) -> ForeshadowExtractionService:
@@ -264,11 +455,281 @@ def get_fact_query(request: Request) -> dict[str, object]:
     }
 
 
+def get_knowledge_service(request: Request) -> KnowledgeService:
+    knowledge = get_story_control_service(request).knowledge_service
+    if not isinstance(knowledge, KnowledgeService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return knowledge
+
+
+def get_if_match_version(request: Request) -> int:
+    """Require exactly one canonical strong ETag, as every other versioned resource does."""
+    values = request.headers.getlist("If-Match")
+    if not values:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if len(values) != 1:
+        raise AppError(code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400)
+    try:
+        return int(parse_strong_if_match(values[0]))
+    except InvalidIfMatch:
+        raise AppError(
+            code="INVALID_IF_MATCH", message="If-Match is invalid.", status_code=400
+        ) from None
+
+
+def get_optional_if_match_version(request: Request) -> int | None:
+    """Accept an optional strong ETag; a present but malformed one is still rejected."""
+    if not request.headers.getlist("If-Match"):
+        return None
+    return get_if_match_version(request)
+
+
+def _state_update(payload: UpdateState, header_version: int | None) -> tuple[SaveState, bool]:
+    """Resolve the expected version from ``If-Match`` or the legacy ``expected_version``."""
+    body_version = payload.expected_version
+    if header_version is None and body_version is None:
+        raise AppError(
+            code="PRECONDITION_REQUIRED",
+            message="If-Match with the current version ETag is required.",
+            status_code=428,
+        )
+    if header_version is not None and body_version is not None and header_version != body_version:
+        raise AppError(
+            code="INVALID_IF_MATCH",
+            message="If-Match and expected_version disagree.",
+            status_code=400,
+        )
+    version = header_version if header_version is not None else body_version
+    assert version is not None
+    # The document fields were already validated as ``UpdateState``; reuse them as-is.
+    document = {name: getattr(payload, name) for name in StateDocument.model_fields}
+    data = SaveState.model_construct(**document, expected_version=version)
+    return data, header_version is not None
+
+
+_HOLDERS = frozenset(get_args(HolderKind))
+
+
+def get_knowledge_query(request: Request) -> KnowledgeAtQuery:
+    _only(
+        request,
+        frozenset({"holder", "character_id", "at_event_id", "at_chapter_id", "branch_id"}),
+    )
+    holder = _single(request, "holder")
+    if holder not in _HOLDERS:
+        raise _invalid_query()
+    try:
+        return KnowledgeAtQuery.model_validate(
+            {
+                "holder": holder,
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "at_chapter_id": _single(request, "at_chapter_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
+def get_situation_service(request: Request) -> CharacterSituationService:
+    situations = get_story_control_service(request).situation_service
+    if not isinstance(situations, CharacterSituationService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return situations
+
+
+def get_situation_query(request: Request) -> SituationQuery:
+    _only(request, frozenset({"character_id", "at_event_id", "branch_id"}))
+    try:
+        return SituationQuery.model_validate(
+            {
+                "character_id": _single(request, "character_id"),
+                "at_event_id": _single(request, "at_event_id"),
+                "branch_id": _single(request, "branch_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
+def get_material_service(request: Request) -> MaterialSelectionService:
+    material = get_story_control_service(request).material_service
+    if not isinstance(material, MaterialSelectionService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return material
+
+
+def get_book_plan_service(request: Request) -> BookPlanService:
+    plans = get_story_control_service(request).book_plan_service
+    if not isinstance(plans, BookPlanService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return plans
+
+
+def get_blueprint_service(request: Request) -> BlueprintService:
+    blueprints = get_story_control_service(request).blueprint_service
+    if not isinstance(blueprints, BlueprintService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return blueprints
+
+
+def get_closure_service(request: Request) -> ClosureService:
+    closures = get_story_control_service(request).closure_service
+    if not isinstance(closures, ClosureService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return closures
+
+
+def get_impact_service(request: Request) -> ImpactService:
+    impacts = get_story_control_service(request).impact_service
+    if not isinstance(impacts, ImpactService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return impacts
+
+
+def get_closure_query(request: Request) -> str | None:
+    _only(request, frozenset({"chapter_id"}))
+    return _single(request, "chapter_id")
+
+
+def get_story_impact_query(request: Request) -> str:
+    _only(request, frozenset({"key"}))
+    key = _single(request, "key", 80)
+    if key is None or re.fullmatch(IMPACT_KEY_PATTERN, key) is None:
+        raise _invalid_query()
+    return key
+
+
+def get_board_query(request: Request) -> int:
+    _only(request, frozenset({"dormant_after"}))
+    return _integer(request, "dormant_after", DEFAULT_DORMANT_AFTER, 1000, 1)
+
+
+def get_impact_query(request: Request) -> str:
+    _only(request, frozenset({"key"}))
+    key = _single(request, "key", 130)
+    if key is None or re.fullmatch(NODE_KEY_PATTERN, key) is None:
+        raise _invalid_query()
+    return key
+
+
+def get_record_index_service(request: Request) -> RecordIndexService:
+    records = get_story_control_service(request).record_index
+    if not isinstance(records, RecordIndexService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return records
+
+
+def get_record_query(request: Request) -> RecordQuery:
+    _only(
+        request,
+        frozenset(
+            {
+                "kind",
+                "limit",
+                "cursor",
+                "status",
+                "archived",
+                "character_id",
+                "chapter_from",
+                "chapter_to",
+                "at_chapter_id",
+                "at_event_id",
+            }
+        ),
+    )
+    kind = _single(request, "kind")
+    if kind not in RECORD_KINDS:
+        raise _invalid_query()
+    try:
+        return RecordQuery.model_validate(
+            {
+                "kind": kind,
+                "limit": _integer(request, "limit", 50, 200, 1),
+                "cursor": _single(request, "cursor", 200),
+                "status": _single(request, "status", 20),
+                "archived": _single(request, "archived", 10) or "include",
+                "character_id": _single(request, "character_id"),
+                "chapter_from": _single(request, "chapter_from"),
+                "chapter_to": _single(request, "chapter_to"),
+                "at_chapter_id": _single(request, "at_chapter_id"),
+                "at_event_id": _single(request, "at_event_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
+def get_source_query(request: Request) -> SourceQuery:
+    _only(request, frozenset({"target_type", "target_id", "revision_id", "limit", "cursor"}))
+    target_type = _single(request, "target_type")
+    if target_type not in TARGET_TYPES:
+        raise _invalid_query()
+    try:
+        return SourceQuery.model_validate(
+            {
+                "target_type": target_type,
+                "target_id": _single(request, "target_id"),
+                "revision_id": _single(request, "revision_id"),
+                "limit": _integer(request, "limit", 50, 200, 1),
+                "cursor": _single(request, "cursor", 300),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
+Records = Annotated[RecordIndexService, Depends(get_record_index_service)]
+Materials = Annotated[MaterialSelectionService, Depends(get_material_service)]
+Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
 Json = Annotated[None, Depends(require_json)]
 Proposals = Annotated[PlanProposalService, Depends(get_plan_proposal_service)]
 Extractions = Annotated[ForeshadowExtractionService, Depends(get_foreshadow_service)]
 Timelines = Annotated[TimelineExtractionService, Depends(get_timeline_extraction_service)]
+Simulations = Annotated[SimulationService, Depends(get_simulation_service)]
+IfMatch = Annotated[int, Depends(get_if_match_version)]
+BookPlans = Annotated[BookPlanService, Depends(get_book_plan_service)]
+Blueprints = Annotated[BlueprintService, Depends(get_blueprint_service)]
+Closures = Annotated[ClosureService, Depends(get_closure_service)]
+Impacts = Annotated[ImpactService, Depends(get_impact_service)]
 
 
 def create_story_control_router(*, api_prefix: str) -> APIRouter:
@@ -678,22 +1139,37 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
     def create_state(
         project_id: str, payload: SaveState, response: Response, service: Service, _json: Json
     ) -> State:
-        return _invoke(
+        saved = _invoke(
             response, lambda: service.save_state(project_id, None, payload), project=True
         )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.put(project + "/state-intervals/{state_id}", response_model=State)
     def update_state(
         project_id: str,
         state_id: str,
-        payload: SaveState,
+        payload: UpdateState,
         response: Response,
         service: Service,
         _json: Json,
+        if_match: Annotated[int | None, Depends(get_optional_if_match_version)],
     ) -> State:
-        return _invoke(
-            response, lambda: service.save_state(project_id, state_id, payload), project=True
-        )
+        data, conditional = _state_update(payload, if_match)
+        try:
+            saved = _invoke(
+                response, lambda: service.save_state(project_id, state_id, data), project=True
+            )
+        except AppError as error:
+            if conditional and error.code == "STORY_CONTROL_CONFLICT":
+                raise AppError(
+                    code="STATE_INTERVAL_VERSION_CONFLICT",
+                    message="The state interval changed; reload it before saving.",
+                    status_code=412,
+                ) from None
+            raise
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
 
     @router.get(project + "/facts/search", response_model=FactSearchPage)
     def search_facts(
@@ -707,6 +1183,39 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
             lambda: service.search_facts(project_id, **query),  # type: ignore[arg-type]
             project=True,
         )
+
+    @router.get(project + "/story-records", response_model=RecordPage)
+    def story_records(
+        project_id: str,
+        response: Response,
+        records: Records,
+        query: Annotated[RecordQuery, Depends(get_record_query)],
+    ) -> RecordPage:
+        return _invoke(response, lambda: records.records(project_id, query), project=True)
+
+    @router.get(project + "/story-records/sources", response_model=SourcePage)
+    def story_record_sources(
+        project_id: str,
+        response: Response,
+        records: Records,
+        query: Annotated[SourceQuery, Depends(get_source_query)],
+    ) -> SourcePage:
+        return _invoke(response, lambda: records.sources(project_id, query), project=True)
+
+    @router.get(project + "/story-index", response_model=IndexState)
+    def story_index(project_id: str, response: Response, records: Records) -> IndexState:
+        return _invoke(response, lambda: records.state(project_id), project=True)
+
+    @router.post(project + "/story-index/{action}", response_model=IndexState)
+    def story_index_action(
+        project_id: str,
+        action: IndexAction,
+        payload: IndexActionInput,
+        response: Response,
+        records: Records,
+        _json: Json,
+    ) -> IndexState:
+        return _invoke(response, lambda: records.act(project_id, action, payload), project=True)
 
     chapter = "/chapters/{chapter_id}"
 
@@ -722,6 +1231,8 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
             pinned_fact_ids=[] if policy is None else policy.pinned_fact_ids,
             excluded_fact_ids=[] if policy is None else policy.excluded_fact_ids,
             updated_at=None if policy is None else policy.updated_at,
+            pinned_items=[] if policy is None else policy.pinned_items,
+            excluded_items=[] if policy is None else policy.excluded_items,
         )
 
     @router.get(chapter + "/recall-policy", response_model=RecallPolicyState)
@@ -751,5 +1262,632 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         _json: Json,
     ) -> RecallPreview:
         return _invoke(response, lambda: service.recall_preview(chapter_id, payload))
+
+    knowledge = project + "/story-knowledge"
+
+    @router.get(knowledge, response_model=KnowledgeBoard)
+    def knowledge_board(project_id: str, response: Response, request: Request) -> KnowledgeBoard:
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.board(project_id), project=True)
+
+    @router.get(knowledge + "/at", response_model=KnowledgeSnapshot)
+    def knowledge_at(
+        project_id: str,
+        response: Response,
+        request: Request,
+        query: Annotated[KnowledgeAtQuery, Depends(get_knowledge_query)],
+    ) -> KnowledgeSnapshot:
+        # Read-only: cut by story time for characters, by narration for the reader.
+        service = get_knowledge_service(request)
+        return _invoke(response, lambda: service.knowledge_at(project_id, query), project=True)
+
+    def _tagged[T: (Proposition, Stance)](response: Response, item: T) -> T:
+        response.headers["ETag"] = format_strong_etag(item.version)
+        return item
+
+    @router.post(knowledge + "/propositions", response_model=Proposition, status_code=201)
+    def create_proposition(
+        project_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, None, payload, 0),
+                project=True,
+            ),
+        )
+
+    @router.put(knowledge + "/propositions/{proposition_id}", response_model=Proposition)
+    def update_proposition(
+        project_id: str,
+        proposition_id: str,
+        payload: SaveProposition,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Proposition:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_proposition(project_id, proposition_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.post(knowledge + "/stances", response_model=Stance, status_code=201)
+    def create_stance(
+        project_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response, lambda: service.save_stance(project_id, None, payload, 0), project=True
+            ),
+        )
+
+    @router.put(knowledge + "/stances/{stance_id}", response_model=Stance)
+    def update_stance(
+        project_id: str,
+        stance_id: str,
+        payload: SaveStance,
+        response: Response,
+        request: Request,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> Stance:
+        service = get_knowledge_service(request)
+        return _tagged(
+            response,
+            _invoke(
+                response,
+                lambda: service.save_stance(project_id, stance_id, payload, version),
+                project=True,
+            ),
+        )
+
+    @router.get(
+        knowledge + "/propositions/{proposition_id}/revisions", response_model=KnowledgeHistory
+    )
+    def proposition_history(
+        project_id: str, proposition_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response,
+            lambda: service.history(project_id, "proposition", proposition_id),
+            project=True,
+        )
+
+    @router.get(knowledge + "/stances/{stance_id}/revisions", response_model=KnowledgeHistory)
+    def stance_history(
+        project_id: str, stance_id: str, response: Response, request: Request
+    ) -> KnowledgeHistory:
+        service = get_knowledge_service(request)
+        return _invoke(
+            response, lambda: service.history(project_id, "stance", stance_id), project=True
+        )
+
+    situation = project + "/character-situation"
+    traits = project + "/character-traits/{character_id}"
+
+    @router.get(situation, response_model=CharacterSituation)
+    def character_situation(
+        project_id: str,
+        response: Response,
+        service: Situations,
+        query: Annotated[SituationQuery, Depends(get_situation_query)],
+    ) -> CharacterSituation:
+        # Read-only and model-free: cut by story time; unordered items come back "unknown".
+        return _invoke(
+            response, lambda: service.character_situation_at(project_id, query), project=True
+        )
+
+    @router.get(traits, response_model=TraitsView)
+    def character_traits(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsView:
+        view = _invoke(response, lambda: service.traits(project_id, character_id), project=True)
+        if view.traits is not None:
+            response.headers["ETag"] = format_strong_etag(view.traits.version)
+        return view
+
+    @router.post(traits, response_model=CharacterTraits, status_code=201)
+    def create_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, 0),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(traits, response_model=CharacterTraits)
+    def update_character_traits(
+        project_id: str,
+        character_id: str,
+        payload: SaveTraits,
+        response: Response,
+        service: Situations,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> CharacterTraits:
+        saved = _invoke(
+            response,
+            lambda: service.save_traits(project_id, character_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(traits + "/revisions", response_model=TraitsHistory)
+    def character_traits_history(
+        project_id: str, character_id: str, response: Response, service: Situations
+    ) -> TraitsHistory:
+        return _invoke(
+            response, lambda: service.traits_history(project_id, character_id), project=True
+        )
+
+    # ------------------------------------------------------------ P1-04 retrieval terms
+
+    entities = project + "/story-entities"
+
+    @router.get(entities, response_model=EntityList)
+    def story_entities(project_id: str, response: Response, service: Materials) -> EntityList:
+        return _invoke(response, lambda: service.list_entities(project_id), project=True)
+
+    @router.post(entities, response_model=StoryEntity, status_code=201)
+    def create_story_entity(
+        project_id: str,
+        payload: SaveEntity,
+        response: Response,
+        service: Materials,
+        _json: Json,
+    ) -> StoryEntity:
+        saved = _invoke(
+            response, lambda: service.save_entity(project_id, None, payload, 0), project=True
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(entities + "/{entity_id}", response_model=StoryEntity)
+    def update_story_entity(
+        project_id: str,
+        entity_id: str,
+        payload: SaveEntity,
+        response: Response,
+        service: Materials,
+        _json: Json,
+        version: Annotated[int, Depends(get_if_match_version)],
+    ) -> StoryEntity:
+        saved = _invoke(
+            response,
+            lambda: service.save_entity(project_id, entity_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(entities + "/{entity_id}/revisions", response_model=EntityHistory)
+    def story_entity_history(
+        project_id: str, entity_id: str, response: Response, service: Materials
+    ) -> EntityHistory:
+        return _invoke(
+            response, lambda: service.entity_history(project_id, entity_id), project=True
+        )
+
+    simulations = project + "/story-simulations"
+
+    def _simulation_tag(response: Response, view: SimulationView) -> SimulationView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(simulations, response_model=SimulationList)
+    def list_simulations(
+        project_id: str,
+        response: Response,
+        service: Simulations,
+        chapter_id: Annotated[str | None, Depends(get_simulation_query)],
+    ) -> SimulationList:
+        return _invoke(
+            response, lambda: service.list_simulations(project_id, chapter_id), project=True
+        )
+
+    @router.post(simulations, response_model=SimulationView, status_code=201)
+    def prepare_simulation(
+        project_id: str,
+        payload: PrepareSimulation,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+    ) -> SimulationView:
+        # Selects each character's reachable material and freezes the request; no model.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _simulation_tag(response, view)
+
+    @router.get(simulations + "/{simulation_id}", response_model=SimulationView)
+    def get_simulation(
+        project_id: str, simulation_id: str, response: Response, service: Simulations
+    ) -> SimulationView:
+        view = _invoke(response, lambda: service.get(project_id, simulation_id), project=True)
+        return _simulation_tag(response, view)
+
+    @router.get(simulations + "/{simulation_id}/estimate", response_model=SendEstimate)
+    def estimate_simulation(
+        project_id: str, simulation_id: str, response: Response, service: Simulations
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, simulation_id), project=True)
+
+    @router.post(simulations + "/{simulation_id}/send", response_model=SimulationView)
+    def send_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: SendSimulation,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, simulation_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _simulation_tag(response, view)
+
+    @router.put(simulations + "/{simulation_id}/review", response_model=SimulationView)
+    def review_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: AuthorReview,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        # The author's edits, merges, discards and anomalies; writes no story data.
+        view = _invoke(
+            response,
+            lambda: service.review(project_id, simulation_id, version, payload),
+            project=True,
+        )
+        return _simulation_tag(response, view)
+
+    @router.post(simulations + "/{simulation_id}/adopt", response_model=SimulationView)
+    def adopt_simulation(
+        project_id: str,
+        simulation_id: str,
+        payload: AdoptChoice,
+        response: Response,
+        service: Simulations,
+        _json: Json,
+        version: IfMatch,
+    ) -> SimulationView:
+        # Writes only the chosen option into the chosen scene's goal (a plan revision).
+        view = _invoke(
+            response,
+            lambda: service.adopt(
+                project_id,
+                simulation_id,
+                version,
+                payload.choice,
+                payload.scene_id,
+                payload.scene_version,
+            ),
+            project=True,
+        )
+        return _simulation_tag(response, view)
+
+    @router.post(chapter + "/material-selection/preview", response_model=SelectionPreview)
+    def material_selection_preview(
+        chapter_id: str,
+        payload: SelectionPreviewInput,
+        response: Response,
+        service: Materials,
+        _json: Json,
+    ) -> SelectionPreview:
+        # Read-only and model-free: the selection a preparation would freeze, and why a
+        # preparation would be refused (budget conflict, blocked pin).
+        return _invoke(response, lambda: service.preview(chapter_id, payload))
+
+    # ------------------------------------------------------------ P1-06 whole book
+
+    @router.get(project + "/book-plan", response_model=BookPlanBoard)
+    def book_plan(
+        project_id: str,
+        response: Response,
+        service: BookPlans,
+        dormant_after: Annotated[int, Depends(get_board_query)],
+    ) -> BookPlanBoard:
+        # Read-only and model-free: lines and stages, agendas, turns, dormancy, decisions.
+        return _invoke(response, lambda: service.board(project_id, dormant_after), project=True)
+
+    @router.get(project + "/book-plan/impact", response_model=ImpactPreview)
+    def book_plan_impact(
+        project_id: str,
+        response: Response,
+        service: BookPlans,
+        key: Annotated[str, Depends(get_impact_query)],
+    ) -> ImpactPreview:
+        return _invoke(response, lambda: service.impact(project_id, key), project=True)
+
+    agendas = project + "/story-agendas"
+
+    @router.post(agendas, response_model=StoryAgenda, status_code=201)
+    def create_agenda(
+        project_id: str, payload: SaveAgenda, response: Response, service: BookPlans, _json: Json
+    ) -> StoryAgenda:
+        saved = _invoke(
+            response, lambda: service.save_agenda(project_id, None, payload, 0), project=True
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(agendas + "/{agenda_id}", response_model=StoryAgenda)
+    def update_agenda(
+        project_id: str,
+        agenda_id: str,
+        payload: SaveAgenda,
+        response: Response,
+        service: BookPlans,
+        _json: Json,
+        version: IfMatch,
+    ) -> StoryAgenda:
+        saved = _invoke(
+            response,
+            lambda: service.save_agenda(project_id, agenda_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(agendas + "/{agenda_id}/revisions", response_model=AgendaHistory)
+    def agenda_history(
+        project_id: str, agenda_id: str, response: Response, service: BookPlans
+    ) -> AgendaHistory:
+        return _invoke(
+            response, lambda: service.agenda_history(project_id, agenda_id), project=True
+        )
+
+    @router.post(project + "/plot-threads/{thread_id}/dispositions", response_model=Thread)
+    def dispose_thread(
+        project_id: str,
+        thread_id: str,
+        payload: DisposeThread,
+        response: Response,
+        service: Service,
+        _json: Json,
+        version: IfMatch,
+    ) -> Thread:
+        # Delay, transform, partially pay off, pay off or abandon, always with a reason.
+        saved = _invoke(
+            response,
+            lambda: service.dispose_thread(project_id, thread_id, version, payload),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    blueprints = project + "/book-blueprints"
+
+    def _blueprint_tag(response: Response, view: BlueprintView) -> BlueprintView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(blueprints, response_model=BlueprintList)
+    def list_blueprints(project_id: str, response: Response, service: Blueprints) -> BlueprintList:
+        return _invoke(response, lambda: service.list_blueprints(project_id), project=True)
+
+    @router.post(blueprints, response_model=BlueprintView, status_code=201)
+    def prepare_blueprint(
+        project_id: str,
+        payload: PrepareBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+    ) -> BlueprintView:
+        # Freezes one idea or the chosen chapters; no model request.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _blueprint_tag(response, view)
+
+    @router.get(blueprints + "/{blueprint_id}", response_model=BlueprintView)
+    def get_blueprint(
+        project_id: str, blueprint_id: str, response: Response, service: Blueprints
+    ) -> BlueprintView:
+        view = _invoke(response, lambda: service.get(project_id, blueprint_id), project=True)
+        return _blueprint_tag(response, view)
+
+    @router.get(blueprints + "/{blueprint_id}/estimate", response_model=SendEstimate)
+    def estimate_blueprint(
+        project_id: str, blueprint_id: str, response: Response, service: Blueprints
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, blueprint_id), project=True)
+
+    @router.post(blueprints + "/{blueprint_id}/send", response_model=BlueprintView)
+    def send_blueprint(
+        project_id: str,
+        blueprint_id: str,
+        payload: SendBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+        version: IfMatch,
+    ) -> BlueprintView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, blueprint_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _blueprint_tag(response, view)
+
+    @router.post(blueprints + "/{blueprint_id}/adopt", response_model=BlueprintView)
+    def adopt_blueprint(
+        project_id: str,
+        blueprint_id: str,
+        payload: AdoptBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+        version: IfMatch,
+    ) -> BlueprintView:
+        # Writes only the selected cards; endings become options, never the outcome.
+        view = _invoke(
+            response,
+            lambda: service.adopt(project_id, blueprint_id, version, payload),
+            project=True,
+        )
+        return _blueprint_tag(response, view)
+
+    # ------------------------------------------------------------ P1-07 closure and review
+
+    closures = project + "/story-closures"
+
+    def _closure_tag(response: Response, view: ClosureView) -> ClosureView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(closures, response_model=ClosureList)
+    def list_closures(
+        project_id: str,
+        response: Response,
+        service: Closures,
+        chapter_id: Annotated[str | None, Depends(get_closure_query)],
+    ) -> ClosureList:
+        return _invoke(
+            response, lambda: service.list_closures(project_id, chapter_id), project=True
+        )
+
+    @router.post(closures, response_model=ClosureView, status_code=201)
+    def prepare_closure(
+        project_id: str,
+        payload: PrepareClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+    ) -> ClosureView:
+        # Freezes the selected chapter text or the current child summaries; no model request.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _closure_tag(response, view)
+
+    @router.get(closures + "/{closure_id}", response_model=ClosureView)
+    def get_closure(
+        project_id: str, closure_id: str, response: Response, service: Closures
+    ) -> ClosureView:
+        view = _invoke(response, lambda: service.get(project_id, closure_id), project=True)
+        return _closure_tag(response, view)
+
+    @router.get(closures + "/{closure_id}/estimate", response_model=SendEstimate)
+    def estimate_closure(
+        project_id: str, closure_id: str, response: Response, service: Closures
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, closure_id), project=True)
+
+    @router.post(closures + "/{closure_id}/send", response_model=ClosureView)
+    def send_closure(
+        project_id: str,
+        closure_id: str,
+        payload: SendClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> ClosureView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, closure_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _closure_tag(response, view)
+
+    @router.post(closures + "/{closure_id}/adopt", response_model=ClosureView)
+    def adopt_closure(
+        project_id: str,
+        closure_id: str,
+        payload: AdoptClosure,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> ClosureView:
+        # Writes only the selected cards; manuscript text is never written here.
+        view = _invoke(
+            response,
+            lambda: service.adopt(project_id, closure_id, version, payload),
+            project=True,
+        )
+        return _closure_tag(response, view)
+
+    summaries = project + "/story-summaries"
+
+    @router.get(summaries, response_model=SummaryBoard)
+    def summary_board(project_id: str, response: Response, service: Closures) -> SummaryBoard:
+        return _invoke(response, lambda: service.board(project_id), project=True)
+
+    @router.put(summaries + "/{summary_id}", response_model=StorySummary)
+    def edit_summary(
+        project_id: str,
+        summary_id: str,
+        payload: EditSummary,
+        response: Response,
+        service: Closures,
+        _json: Json,
+        version: IfMatch,
+    ) -> StorySummary:
+        saved = _invoke(
+            response,
+            lambda: service.edit_summary(project_id, summary_id, version, payload),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(summaries + "/{summary_id}/revisions", response_model=SummaryHistory)
+    def summary_history(
+        project_id: str, summary_id: str, response: Response, service: Closures
+    ) -> SummaryHistory:
+        return _invoke(
+            response, lambda: service.summary_history(project_id, summary_id), project=True
+        )
+
+    @router.get(project + "/story-impact", response_model=ImpactReport)
+    def story_impact(
+        project_id: str,
+        response: Response,
+        service: Impacts,
+        key: Annotated[str, Depends(get_story_impact_query)],
+    ) -> ImpactReport:
+        # Read-only and model-free: stale citations apart from possible effects.
+        return _invoke(response, lambda: service.report(project_id, key), project=True)
+
+    @router.post(project + "/story-impact/reviews", response_model=ImpactReport, status_code=201)
+    def record_impact_review(
+        project_id: str,
+        payload: RecordReview,
+        response: Response,
+        service: Impacts,
+        _json: Json,
+    ) -> ImpactReport:
+        # Keep / add setup (planned thread) / local rewrite; never rewrites later text.
+        return _invoke(response, lambda: service.record(project_id, payload), project=True)
 
     return router

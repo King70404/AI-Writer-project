@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
 from aiwebnovel.ai_writing.application.models import ContextSource, GeneratedText, GenerationMessage
+from aiwebnovel.ai_writing.application.selection import PlanBrief, PlannedSceneBrief
 from aiwebnovel.ai_writing.application.services import AIWritingService
 from aiwebnovel.ai_writing.application.workflow import AIWorkflowService
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot
@@ -130,6 +131,18 @@ def compose_ai_workflow(
         "semantic_index_entries",
         "semantic_index_settings",
         "timeline_proposals",
+        "story_knowledge_revisions",
+        "character_trait_revisions",
+        "story_entity_revisions",
+        "story_simulations",
+        "story_agenda_revisions",
+        "book_blueprints",
+        "story_closures",
+        "story_summary_revisions",
+        "story_impact_reviews",
+        "story_record_index",
+        "story_record_sources",
+        "story_index_states",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -137,6 +150,11 @@ def compose_ai_workflow(
         item["name"] == "ck_ai_candidates_size" and "BETWEEN 1 AND 3000" in item["sqltext"]
         for item in inspector.get_check_constraints("ai_workflow_candidates")
     ):
+        raise AIWorkflowSchemaRequired
+    # Revision 0029 (P1-03) records the basis of scene completion.
+    if "basis" not in {
+        column["name"] for column in inspector.get_columns("writing_job_scene_marks")
+    }:
         raise AIWorkflowSchemaRequired
     from aiwebnovel.ai_writing.persistence.repository import SqlAlchemyWorkflowRepository
 
@@ -240,6 +258,7 @@ def compose_ai_workflow(
             read_model,
             generation_sources,
             lambda chapter_id: control.selection_policy(chapter_id),
+            planning.scene_goal,
         )
         from aiwebnovel.semantic_index.composition import compose_semantic_index
         from aiwebnovel.semantic_index.models import EmbeddingModel
@@ -279,6 +298,39 @@ def compose_ai_workflow(
             embed,
             budgets.estimate_embedding,
         )
+
+        def plan_brief(chapter_id: str) -> PlanBrief | None:
+            plan = planning.get(chapter_id)
+            if plan is None:
+                return None
+            from aiwebnovel.chapter_planning.models import ChapterPlanDocument
+
+            document = ChapterPlanDocument.model_validate(
+                plan.model_dump(
+                    exclude={
+                        "chapter_id",
+                        "project_id",
+                        "version",
+                        "revision_id",
+                        "updated_at",
+                        "scene_versions",
+                    }
+                )
+            )
+            return PlanBrief(
+                plan.revision_id,
+                document.prompt_document(),
+                tuple(
+                    PlannedSceneBrief(
+                        scene.id,
+                        scene.title,
+                        tuple(scene.character_ids),
+                        "" if scene.goal is None else scene.goal.open_questions,
+                    )
+                    for scene in plan.scenes
+                ),
+            )
+
         control = compose_story_control(
             session_factory,
             projects,
@@ -288,26 +340,76 @@ def compose_ai_workflow(
             provider=generate,
             model_reader=read_model,
             budgets=budgets,
+            plan_reader=plan_brief,
+            scene_goal_reader=planning.scene_goal,
         )
+        material = control.material_service
+        assert material is not None
+        from aiwebnovel.story_control.simulation import SimulationService
+        from aiwebnovel.story_control.simulation_persistence import SqlAlchemySimulationStore
+
+        simulations = SqlAlchemySimulationStore(session_factory, projects)
+        simulations.recover_interrupted()
+        # P1-05: per-character material from the same selection, adoption into scene goals.
+        control.simulation_service = SimulationService(
+            simulations, control, material, planning, generate, read_model, budgets
+        )
+        from aiwebnovel.story_control.closure import ClosureService
+        from aiwebnovel.story_control.closure_impact import ImpactService
+        from aiwebnovel.story_control.closure_persistence import (
+            SqlAlchemyClosureStore,
+            SqlAlchemyImpactReviewRepository,
+            SqlAlchemySummaryRepository,
+        )
+        from aiwebnovel.story_control.closure_sources import frozen_request_reader, scene_reader
+
+        closures = SqlAlchemyClosureStore(session_factory, projects)
+        closures.recover_interrupted()
+        # P1-07: closure extraction and layered summaries (candidates until adopted) and the
+        # impact review over frozen runs, drafts, reviews, handoffs, summaries and records.
+        control.closure_service = ClosureService(
+            closures,
+            SqlAlchemySummaryRepository(session_factory, projects),
+            control,
+            generate,
+            read_model,
+            budgets,
+            scene_reader(session_factory),
+        )
+        control.impact_service = ImpactService(
+            control,
+            control.closure_service,
+            frozen_request_reader(session_factory),
+            SqlAlchemyImpactReviewRepository(session_factory, projects),
+        )
+        # P1-04: every recall (preview, workspace, review) and every prepared request uses
+        # the same request focus, material selection and pre-send version check.
+        memory.focus_reader = material.focus
+        memory.material_reader = material.select
+        memory.material_verifier = material.verify
 
         def extra_sources(chapter_id: str) -> tuple[ContextSource, ...]:
-            # Author plans are labelled guidance; confirmed facts follow the recall policy.
-            return (
-                planning.context_sources(chapter_id)
-                + control.guide_sources(chapter_id)
-                + memory.context_sources(chapter_id)
-            )
+            # Author plans are labelled guidance; confirmed facts arrive through the
+            # P1-04 selection (same recall policy, plus the request focus).
+            return planning.context_sources(chapter_id) + control.guide_sources(chapter_id)
 
         service = AIWorkflowService(
             SqlAlchemyWorkflowRepository(session_factory),
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources
+                structure,
+                projects,
+                story_bibles,
+                characters,
+                extra_sources,
+                planning.scene_goal,
+                material.select,
             ),
             structure,
             generate,
             read_model,
             budgets.estimate,
         )
+        service.selection_verifier = material.verify
         service.recover_interrupted()
         from aiwebnovel.ai_writing.chapter_draft import ChapterDraftService
         from aiwebnovel.ai_writing.persistence.chapter_drafts import SqlAlchemyChapterDraftStore
@@ -319,13 +421,20 @@ def compose_ai_workflow(
         service.chapter_drafts = ChapterDraftService(
             drafts,
             ChapterWritingContextBuilder(
-                structure, projects, story_bibles, characters, extra_sources
+                structure,
+                projects,
+                story_bibles,
+                characters,
+                extra_sources,
+                planning.scene_goal,
+                material.select,
             ),
             structure,
             generate,
             read_model,
             budgets.estimate,
         )
+        service.chapter_drafts.selection_verifier = material.verify
         return (
             service,
             gateway,

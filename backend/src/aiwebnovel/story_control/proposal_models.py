@@ -25,6 +25,7 @@ MAX_CARDS = 20
 MAX_CARD_CHAPTERS = 20
 MAX_FROZEN_CHAPTERS = 300
 MAX_FROZEN_CHILDREN = 50
+# Unfinished (ready or running) proposals per project; finished ones are not counted (P1-08).
 MAX_PROPOSALS_PER_PROJECT = 200
 MAX_UNDOS = 100
 MAX_OUTPUT_CHARACTERS = 40_000

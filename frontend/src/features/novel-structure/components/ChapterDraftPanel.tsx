@@ -1,6 +1,8 @@
+import { MaterialSelectionList } from "./MaterialSelectionList";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { OperationSendGuard } from "../../usage/components/SendEstimatePanel";
+import { sceneTargetLabel, type SceneGoalSelection } from "../api/scene-goal";
 import {
   chapterDraftClient,
   chapterDraftError,
@@ -43,6 +45,7 @@ export function ChapterDraftPanel({
   saved,
   acceptExternal,
   client = chapterDraftClient,
+  sceneGoal = null,
 }: {
   readonly chapterId: string;
   /** 作者在助手里选定的模型；为空时不能准备。 */
@@ -56,6 +59,8 @@ export function ChapterDraftPanel({
   /** 锁定编辑器、执行写入并重新读取已保存正文；未保存或冲突时返回 false。 */
   readonly acceptExternal: (commit: () => Promise<void>) => Promise<boolean>;
   readonly client?: ChapterDraftClient;
+  /** P1-03：本步目标场景；准备时随候选稿冻结。 */
+  readonly sceneGoal?: SceneGoalSelection | null;
 }) {
   const [draft, setDraft] = useState<ChapterDraft | null>(null);
   const [instruction, setInstruction] = useState("");
@@ -133,6 +138,7 @@ export function ChapterDraftPanel({
           maxSegments: segments,
           maxOutputCharacters: characters,
           ...(bindJob && jobId ? { writingJobId: jobId } : {}),
+          ...(sceneGoal ? { sceneGoal } : {}),
         }),
       );
     });
@@ -342,9 +348,11 @@ export function ChapterDraftPanel({
             {draft.generated_characters}/{draft.max_output_characters} 字 · 剩余{" "}
             {draft.remaining_requests} 次 / {draft.remaining_characters} 字
           </p>
+          <p>{sceneTargetLabel(draft.scene_target ?? null)}</p>
           <details>
             <summary>下一段将发送的内容</summary>
             <p>来源：{draft.included_sources.join("、") || "无"}</p>
+            <MaterialSelectionList selection={draft.selection ?? null} />
             {draft.method_notes?.map((note, index) => (
               <p key={index}>{note}</p>
             ))}

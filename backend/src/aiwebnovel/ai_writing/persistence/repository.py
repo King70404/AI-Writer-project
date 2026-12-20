@@ -10,7 +10,13 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from aiwebnovel.ai_writing.application.models import ContextManifest, ContextSource, GeneratedText
+from aiwebnovel.ai_writing.application.models import (
+    ContextManifest,
+    ContextSource,
+    GeneratedText,
+    SceneTarget,
+    SelectionManifest,
+)
 from aiwebnovel.ai_writing.application.workflow_models import (
     MAX_CANDIDATE_EDITS,
     CandidateEdit,
@@ -90,6 +96,7 @@ class SqlAlchemyWorkflowRepository:
         payload = dict(record.payload)
         payload.pop("in_flight", None)
         model_snapshot = payload.pop("model_snapshot", None)
+        scene_target = payload.pop("scene_target", None)
         context = payload.pop("context")
         manifest = dict(context["manifest"])
         manifest["included_sources"] = tuple(manifest["included_sources"])
@@ -99,6 +106,10 @@ class SqlAlchemyWorkflowRepository:
                 **{**source, "references": tuple(tuple(ref) for ref in source["references"])}
             )
             for source in manifest.get("sources", ())
+        )
+        selection = manifest.get("selection")
+        manifest["selection"] = (
+            SelectionManifest.from_payload(selection) if selection is not None else None
         )
         latest: dict[str, AICandidateEditRecord] = {}
         for edit in session.scalars(
@@ -144,6 +155,7 @@ class SqlAlchemyWorkflowRepository:
             context=ContextPack(context["text"], context["sha256"], ContextManifest(**manifest)),
             candidates=candidates,
             model_snapshot=ModelSnapshot(**model_snapshot) if model_snapshot else None,
+            scene_target=SceneTarget.from_payload(scene_target) if scene_target else None,
         )
 
     @staticmethod
@@ -167,12 +179,12 @@ class SqlAlchemyWorkflowRepository:
         refs = [
             (item["source"], key, rev)
             for item in manifest.get("sources", [])
-            if item["source"] in ("story_memory", "previous_chapter")
+            if item["source"] in ("story_memory", "previous_chapter", "scene_goal")
             and not item.get("omitted_reason")
             for key, rev in item["references"]
         ]
         if (
-            not {"story_memory", "previous_chapter"}.intersection(
+            not {"story_memory", "previous_chapter", "scene_goal"}.intersection(
                 manifest["included_sources"]
             ).issubset({kind for kind, _, _ in refs})
             or not sources_current(session, chapter.chapter.id, refs)

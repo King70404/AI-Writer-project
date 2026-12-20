@@ -61,3 +61,37 @@ class AIRequiredMethodsOverflow(DomainError):
 
 class AIWorkflowSchemaRequired(DomainError):
     message = "AI collaboration requires an explicit database upgrade after backup."
+
+
+class AISceneGoalChanged(DomainError):
+    message = "The selected scene goal changed or is unavailable. Reload it and prepare again."
+
+
+class _SelectionError(DomainError):
+    """P1-04 selection failures carry safe, author-facing details (titles, counts, keys)."""
+
+    def __init__(self, details: dict[str, object] | None = None) -> None:
+        super().__init__()
+        self.details: dict[str, object] = dict(details or {})
+
+
+class AISelectionBudgetConflict(_SelectionError):
+    message = (
+        "Required or pinned material does not fit the context budget. Split the scene, "
+        "unpin some material or exclude broad background, then prepare again."
+    )
+
+
+class AISelectionSecretLeak(_SelectionError):
+    message = (
+        "A withheld secret would reach the writer through another source. Exclude that "
+        "source or choose a safe excerpt, then prepare again."
+    )
+
+
+class AISelectionBlocked(_SelectionError):
+    message = "A pinned material cannot be sent for this request. Unpin it or change the request."
+
+
+class AISelectionChanged(_SelectionError):
+    message = "Selected material changed after preparation. Prepare the request again."

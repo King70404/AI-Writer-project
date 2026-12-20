@@ -1,5 +1,9 @@
 import { ExternalHandoff } from "../../external-handoff/ExternalHandoff";
-import { writingJobsClient, type WritingJob } from "../../writing-jobs/client";
+import {
+  writingJobsClient,
+  type SceneAction,
+  type WritingJob,
+} from "../../writing-jobs/client";
 import {
   useCallback,
   useEffect,
@@ -20,6 +24,17 @@ import {
   type ChapterDraftClient,
 } from "../api/chapter-draft";
 import { useAIWorkflow } from "../hooks/useAIWorkflow";
+import { sceneTargetLabel, type SceneGoalSelection } from "../api/scene-goal";
+import {
+  writingPreparationClient,
+  type WritingPreparationClient,
+} from "../api/writing-preparation";
+import { SceneGoalPicker } from "./SceneGoalPicker";
+import { MaterialSelectionList } from "./MaterialSelectionList";
+import {
+  materialSelectionClient,
+  type MaterialSelectionClient,
+} from "../api/material-selection";
 import type { SelectionSnapshot } from "../hooks/useAIWriting";
 import type { useChapterWriting } from "../hooks/useChapterWriting";
 import {
@@ -45,6 +60,7 @@ import {
   RecallControl,
 } from "../../story-control/components/ChapterStoryControl";
 import type { StoryControlClient } from "../../story-control/api/storyControl";
+import { StorySimulationPanel } from "../../story-control/components/StorySimulationPanel";
 
 const STATUS: Record<WorkflowRun["status"], string> = {
   ready: "可以生成下一段",
@@ -72,6 +88,13 @@ const SOURCE_LABELS: Record<string, string> = {
   writing_rules: "已确认的写作规则",
   story_memory: "已确认的前文事实",
   story_guide: "全书/卷目标与伏笔计划（计划，非已发生事实）",
+  scene_goal: "本步目标场景（作者计划，非已发生事实）",
+  open_actions: "未完行动",
+  due_threads: "到期伏笔",
+  story_causes: "故事前因（故事时间在本场之前）",
+  character_knowledge: "人物认知（人物所信，非客观事实）",
+  character_situation: "人物此刻的处境",
+  story_terms: "名物与别名",
 };
 
 export function AIWorkflowAssistant({
@@ -86,8 +109,13 @@ export function AIWorkflowAssistant({
   budgetClient = defaultBudgetClient,
   storyControlClient,
   chapterDraftClient = defaultChapterDraftClient,
+  preparationClient = writingPreparationClient,
+  materialClient = materialSelectionClient,
 }: {
   readonly chapterId: string;
+  /** P1-04：选材清单的固定与排除（写入本章选材设置）。 */
+  readonly materialClient?: Pick<MaterialSelectionClient, "change">;
+  readonly preparationClient?: Pick<WritingPreparationClient, "plan">;
   readonly chapterDraftClient?: ChapterDraftClient;
   readonly jobId?: string;
   /** 用于读取本章模型用量；缺省时不显示用量面板。 */
@@ -126,6 +154,8 @@ export function AIWorkflowAssistant({
   const [formError, setFormError] = useState("");
   const [preparationMounted, setPreparationMounted] = useState(false);
   const [planningDirty, setPlanningDirty] = useState(false);
+  // P1-05: an adopted simulation option rewrites the scene goal; reload the plan.
+  const [planRefresh, setPlanRefresh] = useState(0);
   const [memoryMounted, setMemoryMounted] = useState(false);
   const [storyControlOpen, setStoryControlOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -141,6 +171,13 @@ export function AIWorkflowAssistant({
   } | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
   const [jobRefresh, setJobRefresh] = useState(0);
+  // P1-03：本步目标场景；切换只影响之后新准备的请求。
+  const [sceneGoal, setSceneGoal] = useState<SceneGoalSelection | null>(null);
+  const [sceneGoalChapter, setSceneGoalChapter] = useState(chapterId);
+  if (sceneGoalChapter !== chapterId) {
+    setSceneGoalChapter(chapterId);
+    setSceneGoal(null);
+  }
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
@@ -196,6 +233,43 @@ export function AIWorkflowAssistant({
         id: jobId,
         job: null,
         error: "关联任务失败，状态可能已变化；请刷新后重试。",
+      });
+    } finally {
+      setJobBusy(false);
+    }
+  };
+  const markScene = async (
+    action: SceneAction,
+    sceneId?: string,
+    basis?: "adoption" | "manual",
+  ) => {
+    const progress = job?.scene_progress[job.current_index];
+    if (!job || !jobId || jobBusy || !progress?.current_plan_revision_id)
+      return;
+    const version = progress.scenes.find(
+      (item) => item.scene_id === sceneId,
+    )?.scene_version;
+    setJobBusy(true);
+    try {
+      const result = await writingJobsClient.markScene(
+        jobId,
+        {
+          step_index: job.current_index,
+          plan_revision_id: progress.current_plan_revision_id,
+          action,
+          ...(sceneId === undefined ? {} : { scene_id: sceneId }),
+          ...(action === "done" && basis ? { basis } : {}),
+          ...(action === "done" && version ? { scene_version: version } : {}),
+        },
+        job.version,
+      );
+      setJobState({ id: jobId, job: result, error: "" });
+    } catch {
+      setJobState({
+        id: jobId,
+        job,
+        error:
+          "场景进度未更新：任务、规划或本场依据可能已变化。请刷新后核对；没有本场采用记录时可改为手动确认。",
       });
     } finally {
       setJobBusy(false);
@@ -301,6 +375,7 @@ export function AIWorkflowAssistant({
             limit: rewriteLimit.trim() ? Number(rewriteLimit) : suggestedLimit,
           }
         : undefined,
+      sceneGoal,
     );
   };
   const consented =
@@ -374,6 +449,31 @@ export function AIWorkflowAssistant({
         <p role="status">
           章节规划有未保存修改；可保存并进入生成准备。此操作不会发送模型请求。
         </p>
+      ) : null}
+      {/* 首次读取完成前不知道是否需要升级；此时不读取章节规划，避免升级前的 503。 */}
+      {!ai.loading && !ai.upgradeRequired ? (
+        <SceneGoalPicker
+          projectId={writing.state.snapshot.resource.project_id}
+          chapterId={chapterId}
+          client={preparationClient}
+          value={sceneGoal}
+          onChange={setSceneGoal}
+          refreshKey={`${planningDirty}:${planRefresh}`}
+          activeTarget={run?.scene_target ?? null}
+          progress={
+            jobMatches ? (job?.scene_progress[job.current_index] ?? null) : null
+          }
+          progressBusy={jobBusy}
+          onMark={jobMatches ? (...args) => void markScene(...args) : undefined}
+        />
+      ) : null}
+      {!ai.loading && !ai.upgradeRequired ? (
+        <StorySimulationPanel
+          projectId={writing.state.snapshot.resource.project_id}
+          chapterId={chapterId}
+          scene={sceneGoal}
+          onAdopted={() => setPlanRefresh((value) => value + 1)}
+        />
       ) : null}
       <div
         className="ai-assistant-tabs"
@@ -484,6 +584,7 @@ export function AIWorkflowAssistant({
             chapterId={chapterId}
             sourceRevision={writing.state.snapshot.resource.current_revision_id}
             profile={profile}
+            sceneGoal={sceneGoal}
             disabled={
               unavailable || planningDirty || writing.state.status !== "saved"
             }
@@ -506,11 +607,15 @@ export function AIWorkflowAssistant({
               setInstruction(requirement);
               setConfirmedRunId(null);
               setTab("generate");
-              void ai.prepare("rewrite", profile?.id ?? "", requirement, 1, {
-                start,
-                end: start + quote.length,
-                text: quote,
-              });
+              void ai.prepare(
+                "rewrite",
+                profile?.id ?? "",
+                requirement,
+                1,
+                { start, end: start + quote.length, text: quote },
+                undefined,
+                sceneGoal,
+              );
             }}
           />
         ) : null}
@@ -708,6 +813,7 @@ export function AIWorkflowAssistant({
               {runProfile?.max_output_tokens ?? "—"} Token。字数按非空白 Unicode
               字符计算。
             </p>
+            <p>{sceneTargetLabel(run.scene_target ?? null)}</p>
             <details>
               <summary>查看本次上下文依据与发送内容</summary>
               <p>
@@ -777,6 +883,12 @@ export function AIWorkflowAssistant({
                   />
                 </>
               ) : null}
+              <MaterialSelectionList
+                selection={run.context.manifest.selection ?? null}
+                onChange={async (key, change) => {
+                  await materialClient.change(chapterId, key, change);
+                }}
+              />
               <details>
                 <summary>查看各项来源与取舍原因</summary>
                 <ol>
@@ -1080,6 +1192,7 @@ export function AIWorkflowAssistant({
                 saved={writing.state.status === "saved"}
                 acceptExternal={writing.acceptExternal}
                 client={chapterDraftClient}
+                sceneGoal={sceneGoal}
               />
             ) : null}
           </details>

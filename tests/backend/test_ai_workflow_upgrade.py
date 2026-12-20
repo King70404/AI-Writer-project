@@ -26,9 +26,12 @@ from aiwebnovel.db.ai_workflow_upgrade import (
 from aiwebnovel.db.engine import create_database_engine
 from aiwebnovel.db.model_registry import (
     AI_WORKFLOW_TABLE_NAMES,
+    BOOK_PLAN_TABLE_NAMES,
     BUSINESS_TABLE_NAMES,
     CANDIDATE_BUDGET_TABLE_NAMES,
     CHAPTER_DRAFT_TABLE_NAMES,
+    CHARACTER_TRAIT_TABLE_NAMES,
+    CLOSURE_REVIEW_TABLE_NAMES,
     FORESHADOW_PROPOSAL_TABLE_NAMES,
     HANDOFF_TABLE_NAMES,
     IMPORT_TABLE_NAMES,
@@ -36,7 +39,11 @@ from aiwebnovel.db.model_registry import (
     PLAN_PROPOSAL_TABLE_NAMES,
     SEMANTIC_INDEX_TABLE_NAMES,
     STORY_CONTROL_TABLE_NAMES,
+    STORY_ENTITY_TABLE_NAMES,
+    STORY_KNOWLEDGE_TABLE_NAMES,
     STORY_MEMORY_TABLE_NAMES,
+    STORY_RECORD_INDEX_TABLE_NAMES,
+    STORY_SIMULATION_TABLE_NAMES,
     TIMELINE_PROPOSAL_TABLE_NAMES,
     USAGE_TABLE_NAMES,
     WORKBENCH_TABLE_NAMES,
@@ -52,7 +59,7 @@ from .test_novel_structure_migration import _run_alembic
 
 pytestmark = pytest.mark.integration
 _OLD = "0006_add_chapter_manuscript_content"
-_NEW = "0027_flexible_rewrites"
+_NEW = "0036_add_story_record_index"
 _AUTHOR_TABLES = (
     BUSINESS_TABLE_NAMES
     - METHOD_VALIDATION_TABLE_NAMES
@@ -62,6 +69,13 @@ _AUTHOR_TABLES = (
     - CHAPTER_DRAFT_TABLE_NAMES
     - SEMANTIC_INDEX_TABLE_NAMES
     - TIMELINE_PROPOSAL_TABLE_NAMES
+    - STORY_KNOWLEDGE_TABLE_NAMES
+    - CHARACTER_TRAIT_TABLE_NAMES
+    - STORY_ENTITY_TABLE_NAMES
+    - STORY_SIMULATION_TABLE_NAMES
+    - BOOK_PLAN_TABLE_NAMES
+    - CLOSURE_REVIEW_TABLE_NAMES
+    - STORY_RECORD_INDEX_TABLE_NAMES
     - AI_WORKFLOW_TABLE_NAMES
     - WRITING_STUDIO_TABLE_NAMES
     - STORY_MEMORY_TABLE_NAMES
@@ -343,7 +357,7 @@ def _snapshot(path: Path) -> tuple[dict[str, list[tuple]], list[tuple]]:
         objects = connection.execute(
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
             "WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE 'ai_workflow_%' "
-            "AND tbl_name NOT IN ('writing_references', 'writing_rule_versions', 'chapter_plan_revisions', 'story_memory_revisions', 'chapter_editorial_revisions', 'model_usage_attempts', 'ai_candidate_edits', 'ai_candidate_edit_adoptions', 'model_price_revisions', 'project_budget_revisions', 'model_budget_reservations', 'story_control_revisions', 'import_previews', 'import_receipts', 'handoff_snapshots', 'external_candidates', 'writing_jobs', 'writing_job_budgets', 'writing_job_runs', 'method_trials', 'method_annotations', 'method_templates', 'writing_job_scene_marks', 'plan_proposals', 'foreshadow_proposals', 'chapter_drafts', 'semantic_index_entries', 'semantic_index_settings', 'timeline_proposals') ORDER BY name"
+            "AND tbl_name NOT IN ('writing_references', 'writing_rule_versions', 'chapter_plan_revisions', 'story_memory_revisions', 'chapter_editorial_revisions', 'model_usage_attempts', 'ai_candidate_edits', 'ai_candidate_edit_adoptions', 'model_price_revisions', 'project_budget_revisions', 'model_budget_reservations', 'story_control_revisions', 'import_previews', 'import_receipts', 'handoff_snapshots', 'external_candidates', 'writing_jobs', 'writing_job_budgets', 'writing_job_runs', 'method_trials', 'method_annotations', 'method_templates', 'writing_job_scene_marks', 'plan_proposals', 'foreshadow_proposals', 'chapter_drafts', 'semantic_index_entries', 'semantic_index_settings', 'timeline_proposals', 'story_knowledge_revisions', 'character_trait_revisions', 'story_entity_revisions', 'story_simulations', 'story_agenda_revisions', 'book_blueprints', 'story_closures', 'story_summary_revisions', 'story_impact_reviews', 'story_record_index', 'story_record_sources', 'story_index_states') ORDER BY name"
         ).fetchall()
         return data, objects
 

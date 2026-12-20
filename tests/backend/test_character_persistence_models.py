@@ -72,6 +72,18 @@ def test_registry_contains_exactly_authorized_business_tables() -> None:
         "semantic_index_entries",
         "semantic_index_settings",
         "timeline_proposals",
+        "story_knowledge_revisions",
+        "character_trait_revisions",
+        "story_entity_revisions",
+        "story_simulations",
+        "story_agenda_revisions",
+        "book_blueprints",
+        "story_closures",
+        "story_summary_revisions",
+        "story_impact_reviews",
+        "story_record_index",
+        "story_record_sources",
+        "story_index_states",
     }
     assert "alembic_version" not in metadata.tables
 

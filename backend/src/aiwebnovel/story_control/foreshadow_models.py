@@ -34,6 +34,7 @@ MAX_FROZEN_THREADS = 100
 FROZEN_THREAD_TEXT_LIMIT = 300
 MAX_CARDS = 30
 MAX_QUOTE_CHARACTERS = 300
+# Unfinished (ready or running) proposals per project; finished ones are not counted (P1-08).
 MAX_PROPOSALS_PER_PROJECT = 200
 MAX_UNDOS = 100
 MAX_OUTPUT_CHARACTERS = 60_000

@@ -1,3 +1,4 @@
+import type { SceneGoalSelection } from "../api/scene-goal";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AIWritingError, type AIOperation } from "../api/ai-writing";
 import {
@@ -160,6 +161,7 @@ export function useAIWorkflow(
     maxSteps: number,
     selection: SelectionSnapshot | null,
     rewrite?: RewriteSettings & { limit?: number },
+    sceneGoal?: SceneGoalSelection | null,
   ) =>
     execute(async () => {
       if (!profileId) throw new AIWritingError("请先添加或选择模型。");
@@ -216,6 +218,7 @@ export function useAIWorkflow(
               protected_text: rewrite.protected_text,
             }
           : {}),
+        ...(sceneGoal ? sceneGoal : {}),
       });
       paused.current = false;
       publish(result);
