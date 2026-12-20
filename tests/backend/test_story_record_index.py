@@ -613,7 +613,8 @@ def test_restart_keeps_a_ready_index_and_downgrade_keeps_every_revision(tmp_path
             )
             assert created.status_code == 201
         database.engine.dispose()
-        down = _run_alembic(database.path, "downgrade", "0028_add_story_knowledge")
+        # Integration C: the index is the chain tail (0036), so dropping it returns to P1-07.
+        down = _run_alembic(database.path, "downgrade", "0035_add_closure_review")
         assert down.returncode == 0, down.stderr
         with closing(sqlite3.connect(database.path)) as connection:
             tables = {
@@ -621,6 +622,12 @@ def test_restart_keeps_a_ready_index_and_downgrade_keeps_every_revision(tmp_path
                 for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
             assert "story_record_index" not in tables and "story_index_states" not in tables
+            assert {"story_closures", "story_agenda_revisions", "character_trait_revisions"} <= (
+                tables
+            )
+            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
+                "0035_add_closure_review",
+            )
             assert connection.execute(
                 "SELECT count(*) FROM story_control_revisions WHERE kind='event'"
             ).fetchone() == (4,)
@@ -633,3 +640,69 @@ def test_restart_keeps_a_ready_index_and_downgrade_keeps_every_revision(tmp_path
                 f"/api/v1/projects/{project_id}/story-records", params={"kind": "event"}
             ).json()
             assert page["index"]["source"] == "raw" and page["total"] == 4
+
+
+def test_p1_02_and_p1_06_references_are_indexed_and_match_raw(book):
+    """Integration C: references added by P1-02 (state counterpart, quoted evidence) and
+    P1-06 (stage scene chapters, stage dependencies) are sources on both paths."""
+    w = book
+    owed = state(
+        w,
+        character_id=w.hero,
+        attribute="promise",
+        label="答应少女",
+        value="渡她过河",
+        start_event_id=w.events["fire"]["id"],
+        target_character_id=w.other,
+        evidence=[
+            {
+                "chapter_id": w.ch[1],
+                "chapter_revision_id": revision(w, w.ch[1]),
+                "quote": "渡口失火",
+            }
+        ],
+    )
+    staged = goal(
+        w,
+        title="渡口重建",
+        line="main",
+        stages=[
+            {
+                "id": "s1",
+                "title": "伤愈复工",
+                "required_scenes": [{"title": "重新撑船", "chapter_id": w.ch[2]}],
+                "depends_on": [f"event:{w.events['heal']['id']}"],
+            }
+        ],
+    )
+
+    def hits(**params):
+        page = sources(w, **params)
+        return page["index"]["source"], {
+            (item["kind"], item["entity_id"], item["role"]) for item in page["items"]
+        }
+
+    expected = {
+        "counterpart": ("state", owed["id"], "state_target"),
+        "evidence": ("state", owed["id"], "state_evidence"),
+        "scene": ("goal", staged["id"], "stage_scene"),
+        "depends": ("goal", staged["id"], "stage_depends"),
+    }
+    queries = {
+        "counterpart": {"target_type": "character", "target_id": w.other},
+        "evidence": {"target_type": "chapter", "target_id": w.ch[1]},
+        "scene": {"target_type": "chapter", "target_id": w.ch[2]},
+        "depends": {"target_type": "event", "target_id": w.events["heal"]["id"]},
+    }
+    raw = {}
+    for name, params in queries.items():
+        source, found = hits(**params)
+        assert source == "raw" and expected[name] in found
+        raw[name] = found
+    assert build(w)["status"] == "ready"
+    for name, params in queries.items():
+        source, found = hits(**params)
+        assert source == "index" and found == raw[name]
+    # A goal whose stage scene sits in chapter 3 is found by a chapter-3 range on both paths.
+    ranged = all_pages(w, kind="goal", chapter_from=w.ch[2], chapter_to=w.ch[2])
+    assert staged["id"] in ranged

@@ -55,6 +55,15 @@ def entry_of(record: Fact | Goal | Thread | Event | State, seq: int) -> Entry:
             ref("goal", parent, "parent_goal")
         for link in record.links:
             ref("chapter", link.chapter_id, "goal_link", link.chapter_revision_id)
+        # Integration C: P1-06 stages cite planned-scene chapters and the goals/events they
+        # depend on (thread, state and stage keys have no source target type).
+        for stage in record.stages:
+            for scene in stage.required_scenes:
+                ref("chapter", scene.chapter_id, "stage_scene")
+            for key in stage.depends_on:
+                node, _, node_id = key.partition(":")
+                if node in ("goal", "event"):
+                    ref(node, node_id, "stage_depends")
         extra = {
             "volume_id": record.volume_id,
             "status": record.status,
@@ -101,6 +110,10 @@ def entry_of(record: Fact | Goal | Thread | Event | State, seq: int) -> Entry:
         ref("character", record.character_id, "state_character")
         ref("event", record.start_event_id, "start")
         ref("event", record.end_event_id, "end")
+        # Integration C: P1-02 counterpart character and quoted evidence chapters.
+        ref("character", record.target_character_id, "state_target")
+        for evidence in record.evidence:
+            ref("chapter", evidence.chapter_id, "state_evidence", evidence.chapter_revision_id)
         for fact_id in record.fact_ids:
             ref("fact", fact_id, "state_fact")
         extra = {
