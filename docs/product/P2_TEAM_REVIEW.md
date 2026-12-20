@@ -6,7 +6,7 @@
 
 ## P2-01 统一审稿对象
 
-2026-12-20 · 分支 `codex/p2-01-review-target`，基线 `dba6c34`（main，迁移链到 0036），迁移 `0037_add_review_targets`（`down_revision` `0036_add_story_record_index`），草稿 PR base `codex/p2-team-review`。未合并，未跑 Windows 门禁与 E2E。
+2026-12-20 · 分支 `codex/p2-01-review-target`，基线 `dba6c34`（main，迁移链到 0036），迁移 `0037_add_review_targets`（`down_revision` `0036_add_story_record_index`），草稿 PR #75（base `codex/p2-team-review`）。未合并，未跑 Windows 门禁与 E2E。
 
 ### 取舍：审稿对象是冻结快照，不是第二套候选或正文
 
