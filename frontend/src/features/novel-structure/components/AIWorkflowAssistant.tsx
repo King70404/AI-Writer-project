@@ -450,7 +450,8 @@ export function AIWorkflowAssistant({
           章节规划有未保存修改；可保存并进入生成准备。此操作不会发送模型请求。
         </p>
       ) : null}
-      {!ai.upgradeRequired ? (
+      {/* 首次读取完成前不知道是否需要升级；此时不读取章节规划，避免升级前的 503。 */}
+      {!ai.loading && !ai.upgradeRequired ? (
         <SceneGoalPicker
           projectId={writing.state.snapshot.resource.project_id}
           chapterId={chapterId}
@@ -466,7 +467,7 @@ export function AIWorkflowAssistant({
           onMark={jobMatches ? (...args) => void markScene(...args) : undefined}
         />
       ) : null}
-      {!ai.upgradeRequired ? (
+      {!ai.loading && !ai.upgradeRequired ? (
         <StorySimulationPanel
           projectId={writing.state.snapshot.resource.project_id}
           chapterId={chapterId}

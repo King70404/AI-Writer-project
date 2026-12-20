@@ -679,6 +679,13 @@
 
 Linux 沙盒（aarch64，2 核）**不是目标 Windows 设备**，数值仅供参考，不能代替 P4-02 的设备测量。
 
+### Windows 门禁结果与修复（PR #74）
+
+- `4a2cedc`：push run 50616137985 的 Windows Default 通过；pull_request run 50616156272 的 Windows Default 通过，Windows Full 在浏览器端到端测试 E2E-INT-019 失败（后端 3583 项、前端 95 个文件 1233 项均通过；E2E 前 22 项通过，019 之后的 020–031 与 STARTUP-001 因中断未执行）。
+- 原因：写作页的 P1-03 本步目标场景选择（以及 P1-05 推演入口）只按 `upgradeRequired` 隐藏，而该标记要等首次读取模型和任务列表后才确定；首屏渲染时它还是 false，组件已读取一次 `GET /chapters/{id}/planning`，在升级 AI 工作流之前按设计返回 503，浏览器审计记为未预期的控制台错误。
+- 修复：两处改为首次读取完成（`!ai.loading`）且不需升级时才显示；新增前端测试“升级状态确定前不读取章节规划”（修前失败、修后通过）。只在 Linux 跑了相关 vitest、`tsc -b`、eslint、prettier，没有在 Linux 跑 Playwright。
+- Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-019 不再出现 planning 503，并确认此前未执行的 E2E-INT-020..031 与 E2E-STARTUP-001 通过。
+
 ### 未覆盖与未做
 
 - 没有在 Windows 上跑门禁、E2E 或 Playwright；未跑后端全量（只跑上述定向测试与 `tests/architecture`）。

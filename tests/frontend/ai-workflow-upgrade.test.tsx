@@ -261,6 +261,28 @@ it("keeps recovery visible when only task loading reports the missing schema", a
   expect(api.upgrade).not.toHaveBeenCalled();
 });
 
+it("does not read the chapter plan before the first workflow load says whether an upgrade is needed", async () => {
+  const api = oldDatabase();
+  const plan = vi.fn().mockRejectedValue(new Error("plan must not be read"));
+  function Harness() {
+    const writing = useChapterWriting(written("原有正文"), writingClient());
+    return (
+      <AIWorkflowAssistant
+        chapterId={chapterId}
+        writing={writing}
+        selection={null}
+        client={api}
+        preparationClient={{ plan }}
+      />
+    );
+  }
+  render(<Harness />);
+  expect(
+    await screen.findByRole("button", { name: "备份并启用 AI 协作" }),
+  ).toBeVisible();
+  expect(plan).not.toHaveBeenCalled();
+});
+
 it("sends explicit backup consent with CSRF proof and rejects malformed success responses", async () => {
   vi.spyOn(securitySession, "getValidSession").mockResolvedValue({
     csrfToken: "isolated-proof",
