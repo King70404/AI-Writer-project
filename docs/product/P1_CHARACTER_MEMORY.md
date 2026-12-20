@@ -424,3 +424,87 @@
 - 界面只提供添加阶段与改状态，未提供逐项改写阶段文字、挂接规划场景、编辑备选结局的表单（接口支持）；配角行动的联盟种类在界面固定为“盟友”，误判不能指向命题（接口支持）。
 - 构想的人物成长只能落到已有人物；不会为模型提出的新人物建档。
 - 未新增或运行 Playwright E2E，未跑 Windows 门禁；未在真实模型上评价构想质量。
+
+<a id="p1-07"></a>
+
+## P1-07 收场、纠错与后文复核
+
+2026-12-20 · 分支 `codex/p1-07-closure-review`，基线 `55b9a60`（P1-06，PR #72），迁移 `0035_add_closure_review`（`down_revision` `0034_add_book_plan`；与 P1-08 的 `0031` 集成时随整条链改接）。草稿 PR #73（base `codex/p1-character-memory`，依赖 #72）。未合并，未跑 Windows 门禁与 E2E。
+
+### 取舍：提取结果写回原有记录，不建第二套故事数据
+
+收场提取的变化只是候选；采用时逐张经原有接口的校验写入原有记录：事件写入时间线事件（本章、可带规划场景），资源与关系写入人物状态区间（`possession`/`resource`/`relation`，原文作为证据，开始时点取同批采用的事件，否则为“未知”），认知写入 P1-01 的命题与立场（相同文字的命题复用，读者立场的起点为本章），伏笔写入原伏笔的证据锚点或 P1-06 的去向（部分兑现/回收），新伏笔以“已埋设”新建。新增的只有三类：收场候选记录（候选，不是故事数据）、分层摘要的修订（带覆盖范围与来源）、作者的复核决定。正文从不由本任务写入。
+
+### 数据
+
+| 对象 | 保存 | 说明 |
+| --- | --- | --- |
+| 收场候选（新表 `story_closures`） | 章节范围：冻结的章节修订、选定字符区间与正文（≤3 万字）、本章规划场景及版本、人物表、未完伏笔、有效命题；卷/全书范围：冻结的下一层摘要（摘要 id + 修订 id）与未覆盖项；模型快照、回复卡片、作者修改、逐卡采用回执 | 以版本号做乐观并发，不加禁改触发器；每书最多 500 条。 |
+| 分层摘要（新表 `story_summary_revisions`） | 层级（场景/章/卷/全书）、目标、正文、覆盖范围（章节修订及字符区间、场景版本、下一层摘要的修订）、未覆盖项、是否只覆盖部分正文、来源（收场候选 id、卡片、模型名、是否作者修改）、撤回理由 | 追加式，触发器禁止改写和删除；同一目标再次采用为新修订；可查修订历史。 |
+| 复核决定（新表 `story_impact_reviews`） | 改动键、改动指纹（`键@当前版本`）、受影响项及其版本、决定（保留/补铺垫/局部改写）、说明、补铺垫建立的计划伏笔 | 追加式，触发器禁止改写和删除；决定只对作出时的改动版本有效。 |
+
+用量操作新增 `story_closure`（迁移扩充 `model_usage_attempts` 的操作约束）。降级时若已有收场用量或三表任一有记录则拒绝降级。
+
+### 收场提取（选定正式正文 → 有定位的变化与摘要）
+
+1. 准备（`POST …/story-closures`，`scope=chapter`）：整章或作者给定的字符区间（结束不含），冻结请求，**不调用模型**。正文为空或超过 3 万字拒绝（提示选更小的范围）。
+2. 预估（B-2）后发送（`If-Match` + CSRF）：在 `usage_attribution("story_closure")` 下经现有计量网关单次发送；严格预算超出时本地拒绝且保持“待发送”；云端模型须同意；**准备后正文已改动则拒绝发送**（409 `STORY_CLOSURE_STALE`）。回复须为严格 JSON（变化 ≤30 条，每条带逐字原文；场景摘要 ≤12；章摘要 ≤2000 字；待作者判断 ≤8 条），否则标为失败、保留原始回复，**不自动重试**。
+3. 卡片核对（不调用模型）：原文定位（相对整章的字符位置、第几段、出现次数与摘录；只能在选定区间内找到）；人物、场景、伏笔、命题与 `event_ref` 是否有效；已完结的伏笔不能再记录变化；**重复**（本章已有同名事件、相同的未结束状态、相同持有者与立场、伏笔已记录同一原文、同名伏笔、同一回复里的重复卡）；**冲突**（同一人物同一项目仍有未结束的不同值、同一命题的不同立场、与其仍相信的矛盾命题）。
+4. 采用（`POST …/adopt`，`If-Match`）：逐项或勾选；有硬问题的卡拒绝（422 `STORY_CLOSURE_CARD_INVALID`，一张都不写），冲突须在 `acknowledge_conflicts` 中确认才并存写入；可修改卡片后采用（保留原卡对照），已采用的卡不能再改。每张卡按确定 id 写入并立刻保存回执，重复采用不重复写入。准备后正文改动则整批拒绝（409 `STORY_CLOSURE_STALE`）。
+
+### 分层摘要
+
+- 场景摘要与章摘要来自章节收场提取；覆盖范围记下章节修订与字符区间（不是整章时标“只覆盖部分正文”），场景摘要另记场景版本。
+- 卷摘要（`scope=volume`）汇总本卷各章当前有效、未过期、覆盖整章的章摘要；全书摘要（`scope=book`）汇总各卷摘要。没有摘要、已过期或只覆盖部分正文的下一层列为“未覆盖”及原因，写入请求和摘要本身，提示词要求不补写。没有任何可用下一层摘要时拒绝准备。
+- 看板（`GET …/story-summaries`）逐条判断是否过期：覆盖的章节已改版、场景规划已改动、下一层摘要已改写/撤回，或下一层摘要覆盖的正文已改动（向上传递到卷与全书）。过期只标出，不自动重写。
+- 作者可改写摘要正文（`PUT`，`If-Match`，覆盖范围不变，来源标“作者修改”）或填写理由撤回。
+
+### 改动影响与复核（`GET …/story-impact?key=`，零模型请求）
+
+改动键为 `chapter:`（正文）、`fact:`、`event:`、`stance:`、`proposition:`、`state:`、`thread:`、`entity:`。结果分两栏：
+
+- **明确过期**：逐段任务（仍有待采用候选或未完成的）、整章候选稿、评审、外部交接所冻结的来源引用或 P1-04 选材清单引用了该项的旧版本（或已删除、已失效的事实）；改正文时，证据引用该章旧修订且**原文已不在当前正文**的认知、人物状态、伏笔、事实，以及引用了这些记录的上述请求；覆盖该章旧修订的摘要（及其上层）；依据旧正文、仍有未采用卡片的收场候选；固定/排除了已删除项的选材设置。
+- **可能受影响**：证据原文仍在但章节已改版的记录（需重新核对证据）；未直接引用、但引用了同一命题或同一事件相关记录的请求（如新增一位提前传话的证人）；时间窗口内正文逐字提到相关人物（名字及其词条别名）、名物或命题词的章节，附最多 3 处段落定位与摘录；提到这些词的摘要；以该事件为起止的状态与认知、同一命题的其他认知、窗口内涉及相同人物的事件；固定/排除了该项的选材设置。
+- 时间窗口：正文与事实取叙述顺序之后；事件、状态与人物认知取故事时间自起点之后（只讲述更早时刻的倒叙章节不算）；认知时点被调整时取调整前后较早者，读者认知按叙述顺序。未落在窗口内或没有提及的章节不列出，也不会被锁定；结果给出未受影响的章节数。
+- 复核（`POST …/story-impact/reviews`）：作者对某一项记录“保留”、“补铺垫”（建立一条“计划”状态的伏笔，可指定计划补在哪一章）或“局部改写”（须写明改哪里，只记录决定）。服务端重新计算影响，改动指纹或该项版本已变则拒绝（409 `STORY_IMPACT_CHANGED`）。任何决定都不改写正文；局部改写需到该章用 P0-04 的选区精修生成候选，再由作者确认。
+
+### 接口
+
+新增 11 个故事规划接口（总数 206 → 217，故事规划 76 → 87），写入需 CSRF，带版本的响应附强 `ETag`：
+
+- `GET/POST …/story-closures`（列表可按 `chapter_id` 过滤；准备）、`GET …/story-closures/{id}`、`GET …/estimate`、`POST …/send`、`POST …/adopt`（后两者 `If-Match`）
+- `GET …/story-summaries`、`PUT …/story-summaries/{id}`（`If-Match`，缺失 428，不符 412 `STORY_SUMMARY_VERSION_CONFLICT`）、`GET …/story-summaries/{id}/revisions`
+- `GET …/story-impact?key=`、`POST …/story-impact/reviews`
+
+其他错误码：`STORY_CLOSURE_CONFLICT/VERSION_CONFLICT/INVALID/NOT_FOUND/CONSENT_REQUIRED/OUTPUT_INVALID`、`STORY_SUMMARY_INVALID/NOT_FOUND`、`STORY_IMPACT_INVALID`。表 55 → 58，触发器 52 → 56。P1-01 的命题与立场保存新增可选的确定 id（仅供采用时防重复写入）。
+
+### 界面
+
+`frontend/src/features/story-control/components/ClosureReviewPanel.tsx`，挂在结构页“长篇规划与伏笔”底部，默认折叠、展开前不读取：收场提取（选章、可选字符区间、额外要求、模型、查看将发送的完整内容、预估后单次发送、失败查看原始回复、卡片逐张显示原文定位与问题、冲突须勾选“已看到冲突，仍要并存”、摘要卡可修改后采用）；分层摘要（准备卷/全书汇总、未覆盖项、已采用摘要的覆盖范围与来源、过期原因、填理由撤回）；改动影响与复核（选择正文或事件，或输入其他改动键；两栏列出过期与可能受影响、段落定位、提到的词、已有决定；逐项记录保留/补铺垫/局部改写）。客户端 `frontend/src/features/story-control/api/closureReview.ts` 严格解析并拒绝其他书的记录与未知枚举。用量面板补上 `story_closure` 标签。
+
+### 验收覆盖（自动化）
+
+后端 `tests/backend/test_closure_review.py`（7 项）：
+
+- `test_closure_extracts_located_changes_and_writes_only_what_the_author_adopts`：准备不发请求、单次计量发送、候选不改故事数据；原文定位（段落、字符位置、摘录）；引文找不到、本章已有同名事件（重复）、同一回复内重复、与未结束关系冲突；硬问题或未确认冲突时一张都不写；采用后事件、持有物（开始于同批事件、原文证据）、关系（冲突确认后并存，旧记录不变）、人物与读者认知、伏笔埋设、场景与章摘要（作者修改、覆盖修订）分别写入；重复采用不重复写；正文改动后剩余卡拒绝、摘要标过期。
+- `test_selected_range_send_failures_budget_and_validation`：字符区间只发送所选部分、区间外引文找不到、部分覆盖的章摘要；请求校验；`If-Match` 428/412；无效回复失败留证不重试；准备后正文改动拒绝发送且零请求；严格预算本地拒绝；输出解析与卡片校验。
+- `test_layered_summaries_record_coverage_gaps_and_go_stale_upward`：卷摘要只汇总有章摘要的章节并列出未覆盖；全书汇总卷摘要；改动章节后章、卷、全书摘要都标过期（原因逐层）；作者改写（`If-Match`、来源标修改、覆盖不变）、撤回、修订历史；禁改触发器。
+- `test_f_red_cord_to_blue_cord_lists_stale_results_and_spares_unrelated_chapters`（验收 F）：早章红绳改蓝绳后，后章的整章候选稿、逐段任务、评审、外部交接、早章摘要与该事实都列为明确过期，固定了该事实的选材设置列为可能受影响；无关的雨夜章节不列出；列出不改写任何正文。
+- `test_moving_the_message_scene_out_marks_dependents_and_review_never_rewrites`（故事实验 1·移走传话）：删去管家传话后，依据该原文的认知明确过期，引用该认知的逐段任务明确过期，提到弟弟与管家的后章列为可能受影响并给出段落摘录，未提及的章节不列；保留、补铺垫（建立计划伏笔并指定章节）、局部改写（须说明）都只记录决定，正文不变；指纹或项版本不符拒绝；再改正文后旧决定不再套用。
+- `test_new_witness_and_moved_reveal_list_possible_effects_without_false_alarms`（故事实验 1·新证人与改揭密时点）：新增证人后，未曾引用旧传话但引用同一命题的逐段任务列为可能受影响，窗口内提到证人的章节列出，之前的章节不列；读者获知时点后移时说明“已调整”，之前合理误信的章节不误报。
+- `test_migration_adds_closure_tables_triggers_and_ledger_operation_and_downgrades`。
+
+前端 `tests/frontend/closure-review.test.tsx`（6 项）：接口路径、CSRF、`If-Match` 与请求体；拒绝他书记录与未知枚举、可采用判断与错误映射；折叠前不读取；按所选区间准备→单次发送→冲突须确认→只采用所选并带摘要修改；摘要覆盖、过期原因与有理由撤回、卷摘要准备；影响两栏与段落定位，局部改写须说明，保留与补铺垫的记录参数。
+
+只在 Linux 跑了定向测试（假传输，未调用任何真实模型）：后端 `test_closure_review`（7）、`test_ai_workflow_upgrade`（28）、`test_novel_structure_migration`、`test_migrations`、`test_author_backup_service`（72）、`test_author_backup_http`（25）、`test_export_http`、`test_export_application`、`test_ai_writing_http`（38）、`test_novel_structure_http_contracts`（56）、OpenAPI 与表清单（character/project_list、`test_*_persistence_models`）、`test_story_control`、`test_book_plan`、`test_material_selection`、`test_story_simulation`、`test_story_knowledge`、`test_character_situation`、`test_timeline_extraction`、`test_usage_ledger`、`test_chapter_drafts`、`test_external_handoff`、`test_story_memory`，全部通过；ruff（format + check）通过；`mypy --platform win32 backend/src/aiwebnovel` 无问题（332 个文件）。`tests/architecture` 失败 78 项，失败集合与基线 `55b9a60` 临时检出逐条一致（Linux 缺 `powershell.exe` 等），无新增。前端 tsc、prettier 全量、eslint（改动文件）通过；vitest 定向 `closure-review`、`book-plan`、`story-control`、`novel-structure-workspace`、`model-usage-layout`、`usage-csv`、`story-simulation`、`story-knowledge`、`candidate-comparison-usage`、`character-situation`、`material-selection` 共 11 个文件 119 项通过。
+
+### 未做与已知限制
+
+- 分层摘要尚未进入写作、评审或交接上下文与 P1-04 选材（只用于覆盖核对与影响定位）；没有直接新建作者手写摘要的入口（只能改写已采用的摘要）。
+- 影响扫描未覆盖 P1-05 推演记录、P1-06 阶段与配角行动（它们有各自的需复核标记）、方法试写与写作任务；已全部采用或已完成的逐段任务视为历史，不列出。
+- “可能受影响”只按逐字词匹配（人物名、词条名与别名、出现在命题或引文中的词条，至少 2 个字），不做语义判断；改正文时，相关人物只取自原文已被删改的记录，若没有这样的记录，只列直接引用。
+- 每次影响查询都读取窗口内各章全文；未在 P1-08 的百万字样本上测过耗时。
+- 局部改写只记录决定，不自动生成改写候选；补铺垫只建立计划伏笔。收场采用不可撤销（需手动编辑或撤销对应记录）。
+- 重复与冲突是规则判断；引文出现多次时取第一处定位；场景摘要只在本章有规划场景时提供。
+- 界面的影响入口只列章节与事件，其他改动键须手动输入；没有从编辑正文处直接跳转查看影响。
+- 未新增或运行 Playwright E2E，未跑 Windows 门禁；未在真实模型上评价提取与摘要质量。
