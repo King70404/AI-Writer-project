@@ -413,7 +413,7 @@ def test_application_and_list_reader_imports_have_no_runtime_or_schema_side_effe
         '"outline_heads", "outline_revisions", "outlines", "plan_proposals", '
         '"project_budget_revisions", "project_heads", "project_revisions", "projects", '
         '"review_targets", "semantic_index_entries", "semantic_index_settings", '
-        '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "timeline_proposals", '
+        '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "team_role_attempts", "team_tasks", "timeline_proposals", '
         '"volume_heads", "volume_revisions", "volumes", '
         '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_references", "writing_rule_versions"]'
     )
@@ -458,7 +458,7 @@ def test_character_web_import_has_no_runtime_or_schema_side_effects(
         '"outline_heads", "outline_revisions", "outlines", "plan_proposals", '
         '"project_budget_revisions", "project_heads", "project_revisions", "projects", '
         '"review_targets", "semantic_index_entries", "semantic_index_settings", '
-        '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "timeline_proposals", '
+        '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "team_role_attempts", "team_tasks", "timeline_proposals", '
         '"volume_heads", "volume_revisions", "volumes", '
         '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_references", "writing_rule_versions"]'
     )

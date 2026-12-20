@@ -68,6 +68,7 @@ STORY_RECORD_INDEX_TABLE_NAMES = frozenset(
     {"story_record_index", "story_record_sources", "story_index_states"}
 )
 REVIEW_TARGET_TABLE_NAMES = frozenset({"review_targets"})
+TEAM_TASK_TABLE_NAMES = frozenset({"team_tasks", "team_role_attempts"})
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -105,6 +106,7 @@ BUSINESS_TABLE_NAMES = (
     | CLOSURE_REVIEW_TABLE_NAMES
     | STORY_RECORD_INDEX_TABLE_NAMES
     | REVIEW_TARGET_TABLE_NAMES
+    | TEAM_TASK_TABLE_NAMES
 )
 
 
@@ -174,6 +176,10 @@ def load_model_metadata() -> MetaData:
     from aiwebnovel.story_control.timeline_extraction_persistence import TimelineProposalRecord
     from aiwebnovel.story_memory.persistence import StoryMemoryRevisionRecord
     from aiwebnovel.team_review.target_persistence import ReviewTargetRecord
+    from aiwebnovel.team_review.team_persistence import (
+        TeamRoleAttemptRecord,
+        TeamTaskRecord,
+    )
     from aiwebnovel.usage.budget_persistence import (
         ModelBudgetReservationRecord,
         ModelPriceRevisionRecord,
@@ -224,6 +230,8 @@ def load_model_metadata() -> MetaData:
         StoryRecordSourceRecord,
         StoryIndexStateRecord,
         ReviewTargetRecord,
+        TeamTaskRecord,
+        TeamRoleAttemptRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,
