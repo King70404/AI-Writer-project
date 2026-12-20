@@ -29,6 +29,8 @@ import type { ForeshadowExtractionClient } from "../api/foreshadowExtraction";
 import type { PlanProposalClient } from "../api/planProposal";
 import type { StoryKnowledgeClient } from "../api/storyKnowledge";
 import type { TimelineExtractionClient } from "../api/timelineExtraction";
+import type { BookPlanClient } from "../api/bookPlan";
+import { BookPlanSection } from "./BookPlanPanel";
 import { ForeshadowExtractionPanel } from "./ForeshadowExtractionPanel";
 import { PlanProposalPanel } from "./PlanProposalPanel";
 import { StoryKnowledgeSection } from "./StoryKnowledgePanel";
@@ -45,6 +47,7 @@ const ROLE_LABELS: Record<AnchorRole, string> = {
   setup: "埋设",
   advance: "推进",
   payoff: "兑现",
+  partial_payoff: "部分兑现",
 };
 
 function Field({
@@ -867,6 +870,7 @@ export function StoryControlPanel({
   foreshadowClient,
   timelineClient,
   knowledgeClient,
+  bookPlanClient,
 }: {
   readonly projectId: string;
   readonly focusThreadId?: string;
@@ -876,6 +880,7 @@ export function StoryControlPanel({
   readonly foreshadowClient?: ForeshadowExtractionClient;
   readonly timelineClient?: TimelineExtractionClient;
   readonly knowledgeClient?: StoryKnowledgeClient;
+  readonly bookPlanClient?: BookPlanClient;
 }) {
   const [plan, setPlan] = useState<ArcPlan | null>(null);
   const [splitting, setSplitting] = useState<string | null>(null);
@@ -1353,6 +1358,13 @@ export function StoryControlPanel({
         plan={plan}
         events={events}
         client={knowledgeClient}
+      />
+      <BookPlanSection
+        projectId={projectId}
+        plan={plan}
+        events={events}
+        client={bookPlanClient}
+        onChanged={() => void load()}
       />
       {busy ? <p role="status">正在保存…</p> : null}
     </section>

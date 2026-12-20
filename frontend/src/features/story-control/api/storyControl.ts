@@ -12,7 +12,8 @@ export type LinkStatus = "planned" | "reflected" | "deferred" | "abandoned";
 export type ThreadStatus =
   "planned" | "planted" | "advancing" | "paid_off" | "abandoned";
 export type ThreadPriority = "high" | "normal" | "low";
-export type AnchorRole = "setup" | "advance" | "payoff";
+/** P1-06 新增“部分兑现”证据。 */
+export type AnchorRole = "setup" | "advance" | "payoff" | "partial_payoff";
 export type StateAttribute =
   | "identity"
   | "injury"
@@ -417,6 +418,7 @@ const anchorRole = oneOf<AnchorRole>({
   setup: "",
   advance: "",
   payoff: "",
+  partial_payoff: "",
 });
 const scope = oneOf<GoalScope>({ book: "", volume: "" });
 const goalStatus = oneOf<"active" | "archived">({ active: "", archived: "" });
