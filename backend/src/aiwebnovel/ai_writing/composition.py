@@ -143,6 +143,9 @@ def compose_ai_workflow(
         "story_record_index",
         "story_record_sources",
         "story_index_states",
+        "review_targets",
+        "team_tasks",
+        "team_role_attempts",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -435,6 +438,45 @@ def compose_ai_workflow(
             budgets.estimate,
         )
         service.chapter_drafts.selection_verifier = material.verify
+        from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
+        from aiwebnovel.team_review.target_persistence import SqlAlchemyReviewTargetRepository
+        from aiwebnovel.team_review.target_service import ReviewTargetService
+        from aiwebnovel.team_review.target_sources import dependency_checker, handoff_reader
+
+        # P2-01: one frozen review target per reviewed draft, read through the owning
+        # services (runs, chapter drafts) and a read-only handoff adapter; no model calls.
+        targets = ReviewTargetService(
+            SqlAlchemyReviewTargetRepository(session_factory, projects),
+            lambda chapter_id: structure.get_chapter_content(GetChapterContentQuery(chapter_id)),
+            service.get,
+            service.list,
+            drafts.get,
+            drafts.list_recent,
+            handoff_reader(session_factory),
+            dependency_checker(session_factory),
+        )
+        memory.review_targets = targets
+        memory.target_reader = targets.get
+        from aiwebnovel.team_review.consistency_role import ConsistencyReviewRole
+        from aiwebnovel.team_review.roles import RoleRegistry
+        from aiwebnovel.team_review.team_persistence import SqlAlchemyTeamTaskStore
+        from aiwebnovel.team_review.team_service import TeamTaskService
+
+        # P2-02: team tasks coordinate registered roles; each role sends its own single
+        # request through the metered gateway. The existing consistency review is the
+        # first registered role; P2-03..06 register theirs on the same registry.
+        roles = RoleRegistry()
+        roles.register(ConsistencyReviewRole(memory))
+        team = TeamTaskService(
+            SqlAlchemyTeamTaskStore(session_factory, projects),
+            roles,
+            lambda chapter_id: structure.get_chapter_content(GetChapterContentQuery(chapter_id)),
+            targets.get,
+            read_model,
+            budgets,
+        )
+        team.recover_interrupted()
+        memory.team_tasks = team
         return (
             service,
             gateway,

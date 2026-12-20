@@ -61,6 +61,20 @@ STORY_MEMORY_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/semantic-index"),
     ("PUT", "/api/v1/projects/{project_id}/semantic-index/settings"),
     ("POST", "/api/v1/projects/{project_id}/semantic-index/build"),
+    # P2-01 review targets: reads and freezing never call a model or write manuscript text.
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets/options"),
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets"),
+    ("POST", "/api/v1/chapters/{chapter_id}/review-targets"),
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets/{target_id}"),
+    # P2-02 team tasks: only ".../send" may make one model request, per role, per permission.
+    ("GET", "/api/v1/chapters/{chapter_id}/team-tasks/options"),
+    ("GET", "/api/v1/chapters/{chapter_id}/team-tasks"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks"),
+    ("GET", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/{action}"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/roles/{role_key}/prepare"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/roles/{role_key}/reuse"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/roles/{role_key}/send"),
 }
 
 BACKUP_OPERATIONS = {
