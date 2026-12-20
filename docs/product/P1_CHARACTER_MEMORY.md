@@ -245,3 +245,89 @@
 - 名物与别名词条只有接口，没有专门的编辑界面。
 - 未新增或运行 Playwright E2E，未跑 Windows 门禁；未在真实模型上评价选材效果。
 - 迁移 0032 接在 0030 之后；与 P1-08 的 0031 集成时需改接 `down_revision`。
+
+<a id="p1-05"></a>
+
+## P1-05 关键选择推演
+
+2026-12-20 · 分支 `codex/p1-05-simulation`，基线 `62db4e3`（P1-04，PR #70；#70 含 #64–#68），迁移 `0033_add_story_simulations`（`down_revision` `0032_add_story_entities`；P1-08 的 `0031` 集成时需改接）。未合并，未跑 Windows 门禁与 E2E。
+
+### 设计
+
+作者在写作台“本步目标”下展开“推演关键选择（可选）”，选 1–4 位人物，给出局面或结局，准备一次推演请求，确认预估后发送一次，得到 1–3 条方案作为候选。推演结果只是候选记录，不是故事事实；只有作者明确采用的一条会写入一个场景的本场目标。
+
+- **数据**：新表 `story_simulations`（`id`、`project_id`、`chapter_id`、`version`、`payload` JSON，按项目+章节索引；每书最多 300 条），保存冻结的逐人物请求、模型方案、作者的修改/合并/舍弃/异常与采用回执。用量操作新增 `story_simulation`（`model_usage_attempts` 的操作约束随迁移扩充，降级时若已有推演用量或推演记录则拒绝降级）。不建与正文、事实、人物状态或用量并行的第二套权威数据。
+- **服务**：`backend/src/aiwebnovel/story_control/simulation.py`（`SimulationService`），模型与校验在 `simulation_models.py`，持久化在 `simulation_persistence.py`，路由在 `story_control/web.py`。
+- **选材**：P1-04 的 `MaterialSelectionService` 新增用途 `character`。每位人物各自走一次选材，视角固定为该人物，只保留该人物可接触的资料（其认知标为“相信”、此刻处境、内在档案、亲历事件、相关名物），并给出每项纳入/省略理由。
+
+### 信息边界
+
+- 每位人物只得到自己的资料；其他人物的私密资料、其他人的认知不进入该人物的材料（`involve` 只纳入被推演者本人）。
+- 本章的作者固定项（为主笔选的）不被推演继承；作者的排除项仍生效。
+- 叙述上文正文、已确认的正文事实、设定与作者计划**不默认附带**：整段正文无法按人物认知安全切分，事实是否为该人物所知未记录。清单中列为省略并说明理由，需要时由作者把人物亲历的片段写进给定局面。
+- 秘密检查：对每位人物，凡是该人物不持有的有效命题（包括读者已知而该人物不知的）都视为秘密，逐字扫描其冻结的各项文本；作者给定局面须不含**任何一位**参与人物不持有的秘密。出现即拒绝准备（409 `AI_SELECTION_SECRET_LEAK`）。
+- 系统提示要求：人物只能引用自己材料中的键作为依据；给定局面是在场人物都可知的；给定结局是作者计划，人物并不知道，不能作为人物动机；缺能力/资源/信息/动机/时机时必须写明前提及如何补足，不得跳过。
+
+### 给定局面与给定结局
+
+- `mode=situation`（给定局面，≤2000 字）：推演在此局面下各人物可能的行动，`reaches_outcome` 为 `not_applicable`。
+- `mode=outcome`（给定结局，≤1000 字，必填）：逆推实现结局还缺的动机和条件，`reaches_outcome` 为 yes/partial/no，并列出缺失项（`missing`）与可在前文补写的铺垫（`setups`）。
+- 局面没有真正冲突或选择时，模型应返回 `quiet: true` 且只给一条方案；界面显示“模型认为本场没有真正的冲突或选择，可以直接写”。
+- 可选附推演要求（≤500 字）、本章场景及其版本、故事时点 `story_event_id`、分支 `branch_id`。
+
+### 发送与校验
+
+- 准备（`POST …/story-simulations`）冻结完整请求，不发送任何模型请求；返回每位人物的可接触资料与清单。
+- 预估（`GET …/estimate`）沿用 B-2 发送前预估；发送（`POST …/send`，`If-Match` + CSRF）在 `usage_attribution("story_simulation")` 下经现有计量网关单次发送，严格预算超出时本地拒绝且记录保持“待发送”（未发送）；云端模型需 `cloud_consent`（否则 409 `STORY_SIMULATION_CONSENT_REQUIRED`）。
+- 发送前逐项核对冻结资料的来源版本与场景版本：人物利益、认知或处境改动后，旧请求被拒（`AI_SELECTION_CHANGED` / `STORY_SIMULATION_SCENE_CHANGED`），需重新准备。
+- 回复必须是严格 JSON（1–3 条方案，各字段有长度与条数上限）；否则推演标为失败、保留原始回复（≤20000 字）作为证据，**不自动重试**。模型或网络失败同样标为失败。
+- 每条方案自动检查：引用了该人物不可接触的依据（`unreachable_basis`）、出现未参与推演的人物（`unknown_character`）、前提未满足却没写补足办法（`unsupplied_prerequisite`）。有问题的方案在界面标出且不能采用。
+- 其他错误码：`STORY_SIMULATION_VERSION_CONFLICT`（版本不符，缺 `If-Match` 为 428）、`STORY_SIMULATION_CONFLICT`（状态不允许）、`STORY_SIMULATION_INVALID`、`STORY_SIMULATION_NOT_FOUND`、`STORY_SIMULATION_OPTION_INVALID`、`STORY_SIMULATION_OUTPUT_INVALID`。
+
+### 作者处理与采用只写本场目标
+
+- 审阅（`PUT …/review`，`If-Match`）：修改方案、合并 2–3 条方案（合并时每位人物保留首个行动）、舍弃方案、记录最多 10 条“暂不解释的异常”。这一步不写任何故事数据。
+- 采用（`POST …/adopt`，`If-Match`，带 `choice` = `option:n`/`merged:n`、场景及场景版本）：再次核对资料版本与场景版本，经正常章节规划保存写入**该场景的本场目标**——行动目的写为“【推演选定】方案名 + 各人物行动与动机”，异常追加到未决问题并注明“本场不要解释”，开场局面与结束条件只在原本为空时填入给定局面/方案预期；超过字段上限时拒绝而不截断。同一选择重复采用不再写入，换选择须新推演。
+- 未选的方案留在推演记录里，不进入人物状态、事实或正文；推演不生成正文。
+
+### 接口
+
+新增 7 个（总数 187 → 194，故事规划 57 → 64），写入均需 CSRF，响应带强 `ETag`：
+
+- `GET/POST /api/v1/projects/{project_id}/story-simulations`（列表可按 `chapter_id` 过滤；准备）
+- `GET …/story-simulations/{simulation_id}`、`GET …/{simulation_id}/estimate`
+- `POST …/{simulation_id}/send`、`PUT …/{simulation_id}/review`、`POST …/{simulation_id}/adopt`（均需 `If-Match`）
+
+表 52 → 53（`story_simulations`），触发器保持 50（推演记录是可变的候选记录，以版本号做乐观并发，不加禁改触发器）。
+
+### 界面
+
+`frontend/src/features/story-control/components/StorySimulationPanel.tsx` 挂在写作台 AI 助手“本步目标”下，默认折叠，展开前不读取。选择人物（最多 4 位）、入口（给定局面/给定结局）、推演要求和模型；准备后显示“每位人物实际可接触的资料”和“查看将发送的完整内容”；预估后单次发送；方案逐条显示行动、动机、依据、前提、代价、预期、反应、风险与问题标记；可修改、合并、舍弃、记录异常；采用写入当前在“本步目标”选中的场景并刷新规划。发送被拒时保留冻结请求与错误提示；失败时可查看模型原始回复。API 客户端 `frontend/src/features/story-control/api/storySimulation.ts` 严格解析并拒绝其他书的记录与未知问题码。
+
+### 验收覆盖（自动化）
+
+后端 `tests/backend/test_story_simulation.py`（8 项）：
+
+- `test_each_character_gets_only_their_reach_and_preparation_sends_nothing`：每位人物只得到自己可接触的资料；准备不发请求。
+- `test_shared_situation_may_not_carry_a_secret_any_participant_lacks`：给定局面含任一人物不持有的秘密时拒绝。
+- `test_send_is_metered_once_and_options_stay_candidates`：单次计量发送，方案只是候选，不写故事数据。
+- `test_changing_a_characters_interests_changes_the_request_and_blocks_the_old_one`：人物利益变化后新请求不同、旧请求被拒。
+- `test_only_the_adopted_option_is_written_into_the_scene_goal`：只有采用项写入本场目标，未选方案不进入。
+- `test_outcome_entry_quiet_scene_and_invalid_reply`：给定结局入口、无冲突场景、无效回复保留证据且不重试。
+- `test_budget_consent_if_match_and_output_parsing`：严格预算拒绝、云端同意、`If-Match`、输出解析上限。
+- `test_migration_adds_the_table_and_ledger_operation_and_downgrades`：迁移建表与用量操作、可降级（无数据时）。
+
+前端 `tests/frontend/story-simulation.test.tsx`（7 项）：接口带 CSRF/If-Match 且严格解析；拒绝他书记录与未知问题码并映射错误；合并保留每人首个行动；展开前不读取、按所选场景准备并显示每人资料；给定结局须先填结果；舍弃/合并/记录异常并只采用所选方案；发送被拒不丢失冻结请求。
+
+只在 Linux 跑了定向测试（假传输，未调用任何真实模型）：后端 `test_story_simulation`（8）、`test_material_selection`（11）、`test_ai_workflow_upgrade`（28）、`test_ai_writing_http`（38）、`test_novel_structure_http_contracts`（56）、`test_migrations`、`test_*_migration`（novel_structure/character/story_bible/project）、OpenAPI 清单（character/project/project_list/story_bible/revision_history）、`test_*_persistence_models`（character/project/story_bible）、`test_author_backup_service`（72）/`test_author_backup_http`（25）、`test_export_http`/`test_export_application`，全部通过；ruff（format + check，backend/src、tests/backend、tests/architecture）通过；`mypy --platform win32 backend/src/aiwebnovel` 无问题（321 个文件）。`tests/architecture` 258 项通过、78 项失败，失败集合与基线 `62db4e3` 逐条一致（Linux 缺 `powershell.exe` 等），无新增。前端 tsc、prettier 全量、eslint（改动文件）通过；vitest 定向 `ai-workflow`、`ai-workflow-upgrade`、`scene-goal`、`chapter-draft`、`novel-structure-workspace`、`material-selection`、`writing-jobs`、`writing-jobs-client`、`story-control`、`story-simulation` 共 10 个文件 162 项通过。
+
+### 未做与已知限制
+
+- 秘密检查只做逐字匹配（沿用 P1-04）：改写、同义、拆分表述的泄露检测不到。
+- 推演不默认附带正文（上文结尾、已确认事实、设定、作者计划），只能由作者把人物亲历的片段写进给定局面。
+- 每次最多 4 位人物、3 条方案（合并方案最多 3 条），每书最多 300 条推演记录。
+- 推演不生成正文，也不自动修改人物状态、认知或事实；采用只写一个场景的本场目标。
+- 界面不能指定故事时点或分支：只能经准备接口的 `story_event_id`/`branch_id` 传入；采用只能写入“本步目标”当前选中的场景。
+- 未在真实模型上评价推演质量（方案是否真有差别、是否守住信息边界只由提示与结构校验约束，未做语义判断）。
+- 未新增或运行 Playwright E2E，未跑 Windows 门禁。
+- 迁移 0033 接在 0032 之后；与 P1-08 的 0031 集成时需改接迁移链。
