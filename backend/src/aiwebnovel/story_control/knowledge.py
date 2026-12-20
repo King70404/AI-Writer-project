@@ -17,8 +17,6 @@ from typing import Protocol
 from uuid import uuid4
 
 from aiwebnovel.story_control.knowledge_models import (
-    MAX_PROPOSITIONS,
-    MAX_STANCES,
     Alignment,
     EvidenceView,
     KnowledgeAtQuery,
@@ -40,7 +38,7 @@ from aiwebnovel.story_control.knowledge_models import (
     StanceView,
 )
 from aiwebnovel.story_control.models import Event
-from aiwebnovel.story_control.service import Layout, StoryControlService
+from aiwebnovel.story_control.service import AnyLayout, BookLayout, StoryControlService
 from aiwebnovel.story_control.story_time import StoryOrder
 
 
@@ -103,7 +101,6 @@ class KnowledgeService:
         expected_version: int,
         document: dict[str, object],
         validate: Callable[[tuple[KnowledgeItem, ...], T | None, T], None],
-        limit: int,
         create_id: str | None = None,
     ) -> T:
         def previous_of(items: Iterable[KnowledgeItem]) -> T | None:
@@ -129,10 +126,8 @@ class KnowledgeService:
         )
 
         def checked(items: tuple[KnowledgeItem, ...]) -> None:
-            current = previous_of(items)
-            if current is None and len(_of(items, kind)) >= limit:
-                raise KnowledgeInvalid
-            validate(items, current, item)
+            # P1-08: no whole-book total of propositions or stances.
+            validate(items, previous_of(items), item)
 
         checked(self._items(project_id))
         saved = self._repository.save(item, expected_version, checked)
@@ -179,7 +174,6 @@ class KnowledgeService:
             expected_version,
             data.model_dump(),
             self._validate_proposition,
-            MAX_PROPOSITIONS,
             create_id,
         )
 
@@ -188,7 +182,7 @@ class KnowledgeService:
     ) -> None:
         control = self._control
         project_id = stance.project_id
-        layout = control._layout(project_id)
+        layout = control._places(project_id)
         propositions = {item.id: item for item in _of(items, Proposition)}
         proposition = propositions.get(stance.proposition_id)
         if proposition is None or (stance.status == "active" and proposition.status != "active"):
@@ -251,7 +245,6 @@ class KnowledgeService:
             expected_version,
             data.model_dump(),
             self._validate_stance,
-            MAX_STANCES,
             create_id,
         )
 
@@ -266,7 +259,7 @@ class KnowledgeService:
         )
 
     @staticmethod
-    def _evidence_views(layout: Layout, stance: Stance) -> list[EvidenceView]:
+    def _evidence_views(layout: BookLayout, stance: Stance) -> list[EvidenceView]:
         views = []
         for evidence in stance.evidence:
             chapter = layout.chapter(evidence.chapter_id)
@@ -464,7 +457,7 @@ class KnowledgeService:
 
     @staticmethod
     def _reader_timing(
-        layout: Layout,
+        layout: AnyLayout,
         stance: Stance,
         query: KnowledgeAtQuery,
         cutoff: Event | None,

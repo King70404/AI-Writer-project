@@ -13,6 +13,8 @@ infer story order, so a flashback told in a later chapter keeps its earlier stor
 
 from collections import deque
 from collections.abc import Callable, Iterable
+from heapq import heapify, heappop, heappush
+from itertools import count
 from typing import Literal, Protocol
 
 Comparison = Literal["before", "same", "after", "unknown"]
@@ -149,6 +151,42 @@ class StoryOrder:
             return "after"
         return "unknown"
 
+    def relations_to(self, cutoff: str) -> dict[str, Comparison]:
+        """``compare(event, cutoff)`` for every event, with two graph walks in total.
+
+        P1-08: a point-in-time query compares every event with one cutoff; calling
+        ``compare`` per event walked the graph from each event. Here the groups after the
+        cutoff are its reachable set and the groups before it are those that reach it
+        (a reverse walk); the precedence (same, before, after, unknown) is ``compare``'s.
+        """
+        target = self._group.get(cutoff)
+        if target is None:
+            return dict.fromkeys(self._group, "unknown")
+        later = self._reachable(target)
+        reverse: dict[str, list[str]] = {}
+        for source, targets in self.edges.items():
+            for node in targets:
+                reverse.setdefault(node, []).append(source)
+        earlier: set[str] = set()
+        queue = deque(reverse.get(target, ()))
+        while queue:
+            node = queue.popleft()
+            if node in earlier:
+                continue
+            earlier.add(node)
+            queue.extend(reverse.get(node, ()))
+        result: dict[str, Comparison] = {}
+        for node, group in self._group.items():
+            if group == target:
+                result[node] = "same"
+            elif group in earlier:
+                result[node] = "before"
+            elif group in later:
+                result[node] = "after"
+            else:
+                result[node] = "unknown"
+        return result
+
     def at_or_before(self, first: str, second: str) -> bool:
         return self.compare(first, second) in ("before", "same")
 
@@ -170,19 +208,21 @@ class StoryOrder:
                 if target != source:
                     incoming[target] += 1
 
-        def group_key(group: str) -> tuple[int, ...]:
-            return key(groups[group][0])
-
-        ready = sorted((g for g, count in incoming.items() if count == 0), key=group_key)
+        # Each group's tie-break key is computed once (``key`` can be costly) and the ready
+        # set is a heap ordered by (key, arrival); equal keys leave in arrival order, exactly
+        # as the former stable ``sort`` + ``pop(0)`` did.
+        keys = {group: key(members[0]) for group, members in groups.items()}
+        arrival = count()
+        ready = [(keys[g], next(arrival), g) for g, n in incoming.items() if n == 0]
+        heapify(ready)
         ordered: list[list[str]] = []
         while ready:
-            group = ready.pop(0)
+            group = heappop(ready)[2]
             ordered.append(groups[group])
             for target in self.edges.get(group, ()):
                 if target == group:
                     continue
                 incoming[target] -= 1
                 if incoming[target] == 0:
-                    ready.append(target)
-            ready.sort(key=group_key)
+                    heappush(ready, (keys[target], next(arrival), target))
         return ordered

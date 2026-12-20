@@ -22,7 +22,7 @@ from aiwebnovel.storage.initializer import (
 )
 from aiwebnovel.storage.paths import StoragePaths
 
-CURRENT = "0035_add_closure_review"
+CURRENT = "0036_add_story_record_index"
 STUDIO = "0008_add_writing_studio"
 FIRST_TEXT = "雨落渡口，船夫😀收桨。"
 SECOND_TEXT = "雨落渡口，船夫😀收桨。远处灯火摇晃。"

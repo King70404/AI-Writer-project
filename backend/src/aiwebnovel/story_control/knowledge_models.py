@@ -25,8 +25,6 @@ from aiwebnovel.story_control.models import (
     Stored,
 )
 
-MAX_PROPOSITIONS = 2000
-MAX_STANCES = 4000
 MAX_EVIDENCE = 10
 
 PropositionText = Annotated[

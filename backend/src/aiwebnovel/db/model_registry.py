@@ -64,6 +64,9 @@ BOOK_PLAN_TABLE_NAMES = frozenset({"story_agenda_revisions", "book_blueprints"})
 CLOSURE_REVIEW_TABLE_NAMES = frozenset(
     {"story_closures", "story_summary_revisions", "story_impact_reviews"}
 )
+STORY_RECORD_INDEX_TABLE_NAMES = frozenset(
+    {"story_record_index", "story_record_sources", "story_index_states"}
+)
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -99,6 +102,7 @@ BUSINESS_TABLE_NAMES = (
     | STORY_SIMULATION_TABLE_NAMES
     | BOOK_PLAN_TABLE_NAMES
     | CLOSURE_REVIEW_TABLE_NAMES
+    | STORY_RECORD_INDEX_TABLE_NAMES
 )
 
 
@@ -158,6 +162,11 @@ def load_model_metadata() -> MetaData:
     from aiwebnovel.story_control.knowledge_persistence import StoryKnowledgeRevisionRecord
     from aiwebnovel.story_control.persistence import StoryControlRevisionRecord
     from aiwebnovel.story_control.proposal_persistence import PlanProposalRecord
+    from aiwebnovel.story_control.record_index_persistence import (
+        StoryIndexStateRecord,
+        StoryRecordIndexRecord,
+        StoryRecordSourceRecord,
+    )
     from aiwebnovel.story_control.retrieval_persistence import StoryEntityRevisionRecord
     from aiwebnovel.story_control.simulation_persistence import StorySimulationRecord
     from aiwebnovel.story_control.timeline_extraction_persistence import TimelineProposalRecord
@@ -208,6 +217,9 @@ def load_model_metadata() -> MetaData:
         StoryClosureRecord,
         StorySummaryRevisionRecord,
         StoryImpactReviewRecord,
+        StoryRecordIndexRecord,
+        StoryRecordSourceRecord,
+        StoryIndexStateRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

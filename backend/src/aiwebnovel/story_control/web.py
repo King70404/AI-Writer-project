@@ -161,6 +161,20 @@ from aiwebnovel.story_control.proposal_models import (
     UndoAdoption,
 )
 from aiwebnovel.story_control.proposals import PlanProposalService
+from aiwebnovel.story_control.record_index import RecordIndexService
+from aiwebnovel.story_control.record_index_models import (
+    RECORD_KINDS,
+    TARGET_TYPES,
+    IndexAction,
+    IndexActionInput,
+    IndexState,
+    RecordIndexConflict,
+    RecordPage,
+    RecordQuery,
+    RecordQueryInvalid,
+    SourcePage,
+    SourceQuery,
+)
 from aiwebnovel.story_control.retrieval_models import (
     EntityHistory,
     EntityList,
@@ -279,6 +293,8 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     SummaryInvalid: (422, "STORY_SUMMARY_INVALID"),
     ImpactChanged: (409, "STORY_IMPACT_CHANGED"),
     ImpactInvalid: (422, "STORY_IMPACT_INVALID"),
+    RecordIndexConflict: (409, "STORY_INDEX_CONFLICT"),
+    RecordQueryInvalid: (422, "INVALID_STORY_RECORD_QUERY"),
 }
 
 
@@ -630,7 +646,78 @@ def get_impact_query(request: Request) -> str:
     return key
 
 
+def get_record_index_service(request: Request) -> RecordIndexService:
+    records = get_story_control_service(request).record_index
+    if not isinstance(records, RecordIndexService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return records
+
+
+def get_record_query(request: Request) -> RecordQuery:
+    _only(
+        request,
+        frozenset(
+            {
+                "kind",
+                "limit",
+                "cursor",
+                "status",
+                "archived",
+                "character_id",
+                "chapter_from",
+                "chapter_to",
+                "at_chapter_id",
+                "at_event_id",
+            }
+        ),
+    )
+    kind = _single(request, "kind")
+    if kind not in RECORD_KINDS:
+        raise _invalid_query()
+    try:
+        return RecordQuery.model_validate(
+            {
+                "kind": kind,
+                "limit": _integer(request, "limit", 50, 200, 1),
+                "cursor": _single(request, "cursor", 200),
+                "status": _single(request, "status", 20),
+                "archived": _single(request, "archived", 10) or "include",
+                "character_id": _single(request, "character_id"),
+                "chapter_from": _single(request, "chapter_from"),
+                "chapter_to": _single(request, "chapter_to"),
+                "at_chapter_id": _single(request, "at_chapter_id"),
+                "at_event_id": _single(request, "at_event_id"),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
+def get_source_query(request: Request) -> SourceQuery:
+    _only(request, frozenset({"target_type", "target_id", "revision_id", "limit", "cursor"}))
+    target_type = _single(request, "target_type")
+    if target_type not in TARGET_TYPES:
+        raise _invalid_query()
+    try:
+        return SourceQuery.model_validate(
+            {
+                "target_type": target_type,
+                "target_id": _single(request, "target_id"),
+                "revision_id": _single(request, "revision_id"),
+                "limit": _integer(request, "limit", 50, 200, 1),
+                "cursor": _single(request, "cursor", 300),
+            }
+        )
+    except ValidationError:
+        raise _invalid_query() from None
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
+Records = Annotated[RecordIndexService, Depends(get_record_index_service)]
 Materials = Annotated[MaterialSelectionService, Depends(get_material_service)]
 Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
 Json = Annotated[None, Depends(require_json)]
@@ -1096,6 +1183,39 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
             lambda: service.search_facts(project_id, **query),  # type: ignore[arg-type]
             project=True,
         )
+
+    @router.get(project + "/story-records", response_model=RecordPage)
+    def story_records(
+        project_id: str,
+        response: Response,
+        records: Records,
+        query: Annotated[RecordQuery, Depends(get_record_query)],
+    ) -> RecordPage:
+        return _invoke(response, lambda: records.records(project_id, query), project=True)
+
+    @router.get(project + "/story-records/sources", response_model=SourcePage)
+    def story_record_sources(
+        project_id: str,
+        response: Response,
+        records: Records,
+        query: Annotated[SourceQuery, Depends(get_source_query)],
+    ) -> SourcePage:
+        return _invoke(response, lambda: records.sources(project_id, query), project=True)
+
+    @router.get(project + "/story-index", response_model=IndexState)
+    def story_index(project_id: str, response: Response, records: Records) -> IndexState:
+        return _invoke(response, lambda: records.state(project_id), project=True)
+
+    @router.post(project + "/story-index/{action}", response_model=IndexState)
+    def story_index_action(
+        project_id: str,
+        action: IndexAction,
+        payload: IndexActionInput,
+        response: Response,
+        records: Records,
+        _json: Json,
+    ) -> IndexState:
+        return _invoke(response, lambda: records.act(project_id, action, payload), project=True)
 
     chapter = "/chapters/{chapter_id}"
 

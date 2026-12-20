@@ -189,6 +189,10 @@ STORY_CONTROL_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/story-summaries/{summary_id}/revisions"),
     ("GET", "/api/v1/projects/{project_id}/story-impact"),
     ("POST", "/api/v1/projects/{project_id}/story-impact/reviews"),
+    ("GET", "/api/v1/projects/{project_id}/story-records"),
+    ("GET", "/api/v1/projects/{project_id}/story-records/sources"),
+    ("GET", "/api/v1/projects/{project_id}/story-index"),
+    ("POST", "/api/v1/projects/{project_id}/story-index/{action}"),
 }
 
 IMPORT_OPERATIONS = {

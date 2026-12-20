@@ -133,6 +133,11 @@ class StoryMemoryService:
         self.material_reader: SelectionReader | None = None
         self.material_verifier: SelectionVerifier | None = None
 
+    def observe_writes(self, observer: Callable[[object, str], None]) -> None:
+        """P1-08: let the derived record index follow fact writes in their transaction."""
+        if hasattr(self._repository, "after_write"):
+            self._repository.after_write = observer
+
     def _chapter(self, chapter_id: str) -> ChapterContentSnapshot:
         return self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
 
@@ -153,13 +158,11 @@ class StoryMemoryService:
         return item
 
     def save_fact(self, chapter_id: str, data: FactInput, fact_id: str | None = None) -> Fact:
-        chapter, items = self._list(chapter_id)
+        chapter = self._chapter(chapter_id)
         old = None if fact_id is None else cast(Fact, self._get(chapter_id, fact_id, Fact))
         if old is not None and old.version != data.expected_version:
             raise MemoryConflict
         if old is None and (data.expected_version != 0 or data.status != "pending"):
-            raise MemoryInvalid
-        if sum(isinstance(item, Fact) for item in items) >= 2000 and old is None:
             raise MemoryInvalid
         rejecting = data.status == "rejected" and old is not None
         if rejecting:

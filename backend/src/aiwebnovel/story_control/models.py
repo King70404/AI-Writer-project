@@ -20,10 +20,6 @@ Note = Annotated[str, StringConstraints(max_length=2000)]
 Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 SceneKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
-MAX_GOALS = 500
-MAX_THREADS = 1000
-MAX_EVENTS = 2000
-MAX_STATES = 2000
 MAX_PINNED = 24
 MAX_EXCLUDED = 200
 RECALL_ITEM_LIMIT = 24

@@ -80,7 +80,7 @@ from aiwebnovel.story_control.retrieval_models import (
     StoryEntityInvalid,
     StoryEntityNotFound,
 )
-from aiwebnovel.story_control.service import OPEN_THREAD_STATUSES, Layout, StoryControlService
+from aiwebnovel.story_control.service import OPEN_THREAD_STATUSES, BookLayout, StoryControlService
 from aiwebnovel.story_control.story_time import StoryOrder
 from aiwebnovel.story_memory.models import RecallFocus, RecallPinsInvalid
 
@@ -1390,7 +1390,7 @@ class MaterialSelectionService:
         point: Event | None,
         order: StoryOrder,
         events: dict[str, Event],
-        layout: Layout,
+        layout: BookLayout,
         propositions: dict[str, Proposition],
         stances: dict[str, Stance],
         items: tuple[object, ...],

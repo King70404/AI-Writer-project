@@ -50,7 +50,7 @@ from aiwebnovel.story_control.models import (
 )
 from aiwebnovel.story_control.service import (
     OPEN_THREAD_STATUSES,
-    Layout,
+    BookLayout,
     StoryControlService,
 )
 
@@ -203,7 +203,7 @@ class BookPlanService:
 
     # ------------------------------------------------------------------ board
 
-    def _scene_refs(self, layout: Layout, goal: Goal, stage_id: str) -> list[SceneRef]:
+    def _scene_refs(self, layout: BookLayout, goal: Goal, stage_id: str) -> list[SceneRef]:
         stage = next(item for item in goal.stages if item.id == stage_id)
         refs = []
         for scene in stage.required_scenes:
@@ -336,7 +336,7 @@ class BookPlanService:
 
     # ------------------------------------------------------------------ dormancy
 
-    def _last_written(self, layout: Layout) -> int | None:
+    def _last_written(self, layout: BookLayout) -> int | None:
         for index in range(len(layout.chapters) - 1, -1, -1):
             chapter = layout.chapters[index]
             content = self._control._structure.get_chapter_content(
@@ -348,7 +348,7 @@ class BookPlanService:
 
     def _dormancy(
         self,
-        layout: Layout,
+        layout: BookLayout,
         items: tuple[ControlItem, ...],
         names: dict[str, str],
         threshold: int,

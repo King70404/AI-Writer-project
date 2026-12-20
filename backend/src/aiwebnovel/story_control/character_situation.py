@@ -44,7 +44,7 @@ from aiwebnovel.story_control.models import (
     StateAttribute,
     StoryControlInvalid,
 )
-from aiwebnovel.story_control.service import Layout, StoryControlService
+from aiwebnovel.story_control.service import BookLayout, StoryControlService
 from aiwebnovel.story_control.story_time import StoryOrder
 
 
@@ -172,7 +172,7 @@ class CharacterSituationService:
     # ------------------------------------------------------------------ the query
 
     @staticmethod
-    def _evidence(layout: Layout, state: State) -> list[StateEvidenceView]:
+    def _evidence(layout: BookLayout, state: State) -> list[StateEvidenceView]:
         views = []
         for evidence in state.evidence:
             chapter = layout.chapter(evidence.chapter_id)
