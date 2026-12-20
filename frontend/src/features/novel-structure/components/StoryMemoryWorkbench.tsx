@@ -26,6 +26,8 @@ import {
 } from "../api/review-target";
 import { SemanticIndexPanel } from "./SemanticIndexPanel";
 import { MaterialSelectionList } from "./MaterialSelectionList";
+import { TeamTaskPanel } from "./TeamTaskPanel";
+import { teamTaskClient, type TeamTaskClient } from "../api/team-task";
 
 const ORIGIN_LABELS = {
   manuscript: "已保存正文",
@@ -51,6 +53,7 @@ export function StoryMemoryWorkbench({
   sceneGoal = null,
   client = storyMemoryClient,
   targetClient = reviewTargetClient,
+  teamClient = teamTaskClient,
 }: {
   readonly projectId: string;
   readonly chapterId: string;
@@ -65,6 +68,8 @@ export function StoryMemoryWorkbench({
   readonly client?: StoryMemoryClient;
   /** P2-01：审稿对象客户端（读取可审候选、冻结作者看到的那一版）。 */
   readonly targetClient?: ReviewTargetClient;
+  /** P2-02：团队任务客户端（岗位、预算与恢复）。 */
+  readonly teamClient?: TeamTaskClient;
   /** P1-03：本步目标场景；准备评审时作为评审依据冻结。 */
   readonly sceneGoal?: SceneGoalSelection | null;
 }) {
@@ -681,6 +686,13 @@ export function StoryMemoryWorkbench({
           ) : null}
         </section>
       ) : null}
+      <TeamTaskPanel
+        chapterId={chapterId}
+        profileId={profile?.id}
+        disabled={disabled}
+        client={teamClient}
+        targetClient={targetClient}
+      />
       <h5>需要复核的来源与后文章节</h5>
       {!workspace?.impacts.length ? (
         <p>当前没有检测到已记录来源的变化。</p>
