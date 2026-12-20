@@ -1,5 +1,6 @@
 """Story control HTTP: author-entered plans, plot threads, timeline and recall; no model calls."""
 
+import re
 from collections.abc import Callable
 from typing import Annotated, get_args
 
@@ -11,6 +12,34 @@ from aiwebnovel.api.etags import InvalidIfMatch, format_strong_etag, parse_stron
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
 from aiwebnovel.project.errors import ProjectNotFound
+from aiwebnovel.story_control.blueprint import BlueprintService
+from aiwebnovel.story_control.blueprint_models import (
+    AdoptBlueprint,
+    BlueprintCardInvalid,
+    BlueprintConflict,
+    BlueprintConsentRequired,
+    BlueprintInvalid,
+    BlueprintList,
+    BlueprintNotFound,
+    BlueprintOutputInvalid,
+    BlueprintStale,
+    BlueprintVersionConflict,
+    BlueprintView,
+    PrepareBlueprint,
+    SendBlueprint,
+)
+from aiwebnovel.story_control.book_plan import BookPlanService
+from aiwebnovel.story_control.book_plan_models import (
+    DEFAULT_DORMANT_AFTER,
+    AgendaHistory,
+    AgendaInvalid,
+    AgendaNotFound,
+    AgendaVersionConflict,
+    BookPlanBoard,
+    ImpactPreview,
+    SaveAgenda,
+    StoryAgenda,
+)
 from aiwebnovel.story_control.character_situation import CharacterSituationService
 from aiwebnovel.story_control.character_situation_models import (
     CharacterSituation,
@@ -57,11 +86,14 @@ from aiwebnovel.story_control.knowledge_models import (
     Stance,
 )
 from aiwebnovel.story_control.models import (
+    NODE_KEY_PATTERN,
     ArcPlan,
     ChapterGuide,
+    DisposeThread,
     Event,
     FactSearchPage,
     Goal,
+    PlotThreadVersionConflict,
     RecallPinsInvalid,
     RecallPolicyState,
     RecallPreview,
@@ -193,6 +225,18 @@ _ERRORS: dict[type[DomainError], tuple[int, str]] = {
     SimulationOptionInvalid: (422, "STORY_SIMULATION_OPTION_INVALID"),
     SimulationSceneChanged: (409, "STORY_SIMULATION_SCENE_CHANGED"),
     SimulationOutputInvalid: (422, "STORY_SIMULATION_OUTPUT_INVALID"),
+    PlotThreadVersionConflict: (412, "PLOT_THREAD_VERSION_CONFLICT"),
+    AgendaInvalid: (422, "STORY_AGENDA_INVALID"),
+    AgendaNotFound: (404, "STORY_AGENDA_NOT_FOUND"),
+    AgendaVersionConflict: (412, "STORY_AGENDA_VERSION_CONFLICT"),
+    BlueprintConflict: (409, "BOOK_BLUEPRINT_CONFLICT"),
+    BlueprintVersionConflict: (412, "BOOK_BLUEPRINT_VERSION_CONFLICT"),
+    BlueprintStale: (409, "BOOK_BLUEPRINT_STALE"),
+    BlueprintInvalid: (422, "BOOK_BLUEPRINT_INVALID"),
+    BlueprintNotFound: (404, "BOOK_BLUEPRINT_NOT_FOUND"),
+    BlueprintConsentRequired: (403, "BOOK_BLUEPRINT_CONSENT_REQUIRED"),
+    BlueprintCardInvalid: (422, "BOOK_BLUEPRINT_CARD_INVALID"),
+    BlueprintOutputInvalid: (422, "BOOK_BLUEPRINT_OUTPUT_INVALID"),
 }
 
 
@@ -474,6 +518,41 @@ def get_material_service(request: Request) -> MaterialSelectionService:
     return material
 
 
+def get_book_plan_service(request: Request) -> BookPlanService:
+    plans = get_story_control_service(request).book_plan_service
+    if not isinstance(plans, BookPlanService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return plans
+
+
+def get_blueprint_service(request: Request) -> BlueprintService:
+    blueprints = get_story_control_service(request).blueprint_service
+    if not isinstance(blueprints, BlueprintService):
+        raise AppError(
+            code="STORY_CONTROL_UNAVAILABLE",
+            message="Story planning is unavailable.",
+            status_code=503,
+        )
+    return blueprints
+
+
+def get_board_query(request: Request) -> int:
+    _only(request, frozenset({"dormant_after"}))
+    return _integer(request, "dormant_after", DEFAULT_DORMANT_AFTER, 1000, 1)
+
+
+def get_impact_query(request: Request) -> str:
+    _only(request, frozenset({"key"}))
+    key = _single(request, "key", 130)
+    if key is None or re.fullmatch(NODE_KEY_PATTERN, key) is None:
+        raise _invalid_query()
+    return key
+
+
 Service = Annotated[StoryControlService, Depends(get_story_control_service)]
 Materials = Annotated[MaterialSelectionService, Depends(get_material_service)]
 Situations = Annotated[CharacterSituationService, Depends(get_situation_service)]
@@ -483,6 +562,8 @@ Extractions = Annotated[ForeshadowExtractionService, Depends(get_foreshadow_serv
 Timelines = Annotated[TimelineExtractionService, Depends(get_timeline_extraction_service)]
 Simulations = Annotated[SimulationService, Depends(get_simulation_service)]
 IfMatch = Annotated[int, Depends(get_if_match_version)]
+BookPlans = Annotated[BookPlanService, Depends(get_book_plan_service)]
+Blueprints = Annotated[BlueprintService, Depends(get_blueprint_service)]
 
 
 def create_story_control_router(*, api_prefix: str) -> APIRouter:
@@ -1329,5 +1410,153 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
         # Read-only and model-free: the selection a preparation would freeze, and why a
         # preparation would be refused (budget conflict, blocked pin).
         return _invoke(response, lambda: service.preview(chapter_id, payload))
+
+    # ------------------------------------------------------------ P1-06 whole book
+
+    @router.get(project + "/book-plan", response_model=BookPlanBoard)
+    def book_plan(
+        project_id: str,
+        response: Response,
+        service: BookPlans,
+        dormant_after: Annotated[int, Depends(get_board_query)],
+    ) -> BookPlanBoard:
+        # Read-only and model-free: lines and stages, agendas, turns, dormancy, decisions.
+        return _invoke(response, lambda: service.board(project_id, dormant_after), project=True)
+
+    @router.get(project + "/book-plan/impact", response_model=ImpactPreview)
+    def book_plan_impact(
+        project_id: str,
+        response: Response,
+        service: BookPlans,
+        key: Annotated[str, Depends(get_impact_query)],
+    ) -> ImpactPreview:
+        return _invoke(response, lambda: service.impact(project_id, key), project=True)
+
+    agendas = project + "/story-agendas"
+
+    @router.post(agendas, response_model=StoryAgenda, status_code=201)
+    def create_agenda(
+        project_id: str, payload: SaveAgenda, response: Response, service: BookPlans, _json: Json
+    ) -> StoryAgenda:
+        saved = _invoke(
+            response, lambda: service.save_agenda(project_id, None, payload, 0), project=True
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.put(agendas + "/{agenda_id}", response_model=StoryAgenda)
+    def update_agenda(
+        project_id: str,
+        agenda_id: str,
+        payload: SaveAgenda,
+        response: Response,
+        service: BookPlans,
+        _json: Json,
+        version: IfMatch,
+    ) -> StoryAgenda:
+        saved = _invoke(
+            response,
+            lambda: service.save_agenda(project_id, agenda_id, payload, version),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    @router.get(agendas + "/{agenda_id}/revisions", response_model=AgendaHistory)
+    def agenda_history(
+        project_id: str, agenda_id: str, response: Response, service: BookPlans
+    ) -> AgendaHistory:
+        return _invoke(
+            response, lambda: service.agenda_history(project_id, agenda_id), project=True
+        )
+
+    @router.post(project + "/plot-threads/{thread_id}/dispositions", response_model=Thread)
+    def dispose_thread(
+        project_id: str,
+        thread_id: str,
+        payload: DisposeThread,
+        response: Response,
+        service: Service,
+        _json: Json,
+        version: IfMatch,
+    ) -> Thread:
+        # Delay, transform, partially pay off, pay off or abandon, always with a reason.
+        saved = _invoke(
+            response,
+            lambda: service.dispose_thread(project_id, thread_id, version, payload),
+            project=True,
+        )
+        response.headers["ETag"] = format_strong_etag(saved.version)
+        return saved
+
+    blueprints = project + "/book-blueprints"
+
+    def _blueprint_tag(response: Response, view: BlueprintView) -> BlueprintView:
+        response.headers["ETag"] = format_strong_etag(view.version)
+        return view
+
+    @router.get(blueprints, response_model=BlueprintList)
+    def list_blueprints(project_id: str, response: Response, service: Blueprints) -> BlueprintList:
+        return _invoke(response, lambda: service.list_blueprints(project_id), project=True)
+
+    @router.post(blueprints, response_model=BlueprintView, status_code=201)
+    def prepare_blueprint(
+        project_id: str,
+        payload: PrepareBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+    ) -> BlueprintView:
+        # Freezes one idea or the chosen chapters; no model request.
+        view = _invoke(response, lambda: service.prepare(project_id, payload), project=True)
+        return _blueprint_tag(response, view)
+
+    @router.get(blueprints + "/{blueprint_id}", response_model=BlueprintView)
+    def get_blueprint(
+        project_id: str, blueprint_id: str, response: Response, service: Blueprints
+    ) -> BlueprintView:
+        view = _invoke(response, lambda: service.get(project_id, blueprint_id), project=True)
+        return _blueprint_tag(response, view)
+
+    @router.get(blueprints + "/{blueprint_id}/estimate", response_model=SendEstimate)
+    def estimate_blueprint(
+        project_id: str, blueprint_id: str, response: Response, service: Blueprints
+    ) -> SendEstimate:
+        return _invoke(response, lambda: service.estimate(project_id, blueprint_id), project=True)
+
+    @router.post(blueprints + "/{blueprint_id}/send", response_model=BlueprintView)
+    def send_blueprint(
+        project_id: str,
+        blueprint_id: str,
+        payload: SendBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+        version: IfMatch,
+    ) -> BlueprintView:
+        view = _invoke(
+            response,
+            lambda: service.send(project_id, blueprint_id, version, payload.cloud_consent),
+            project=True,
+        )
+        return _blueprint_tag(response, view)
+
+    @router.post(blueprints + "/{blueprint_id}/adopt", response_model=BlueprintView)
+    def adopt_blueprint(
+        project_id: str,
+        blueprint_id: str,
+        payload: AdoptBlueprint,
+        response: Response,
+        service: Blueprints,
+        _json: Json,
+        version: IfMatch,
+    ) -> BlueprintView:
+        # Writes only the selected cards; endings become options, never the outcome.
+        view = _invoke(
+            response,
+            lambda: service.adopt(project_id, blueprint_id, version, payload),
+            project=True,
+        )
+        return _blueprint_tag(response, view)
 
     return router

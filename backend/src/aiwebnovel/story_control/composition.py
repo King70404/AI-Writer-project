@@ -58,6 +58,13 @@ def compose_story_control(
         plan_reader,
         scene_goal_reader,
     )
+    from aiwebnovel.story_control.agenda_persistence import SqlAlchemyStoryAgendaRepository
+    from aiwebnovel.story_control.book_plan import BookPlanService
+
+    # P1-06 supporting character agendas, the whole-book board, impact and dormancy.
+    service.book_plan_service = BookPlanService(
+        SqlAlchemyStoryAgendaRepository(sessions, projects), service, service.knowledge_service
+    )
     if provider is not None and model_reader is not None and budgets is not None:
         from aiwebnovel.story_control.proposal_persistence import SqlAlchemyPlanProposalStore
         from aiwebnovel.story_control.proposals import PlanProposalService
@@ -84,5 +91,14 @@ def compose_story_control(
         timelines.recover_interrupted()
         service.timeline_service = TimelineExtractionService(
             timelines, service, provider, model_reader, budgets
+        )
+        from aiwebnovel.story_control.blueprint import BlueprintService
+        from aiwebnovel.story_control.blueprint_persistence import SqlAlchemyBlueprintStore
+
+        blueprints = SqlAlchemyBlueprintStore(sessions, projects)
+        blueprints.recover_interrupted()
+        # P1-06 whole-book blueprint candidates; adoption writes only what the author picks.
+        service.blueprint_service = BlueprintService(
+            blueprints, service, provider, model_reader, budgets, service.situation_service
         )
     return service

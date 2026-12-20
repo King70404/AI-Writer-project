@@ -166,6 +166,18 @@ STORY_CONTROL_OPERATIONS = {
     ("POST", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/send"),
     ("PUT", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/review"),
     ("POST", "/api/v1/projects/{project_id}/story-simulations/{simulation_id}/adopt"),
+    ("GET", "/api/v1/projects/{project_id}/book-plan"),
+    ("GET", "/api/v1/projects/{project_id}/book-plan/impact"),
+    ("POST", "/api/v1/projects/{project_id}/story-agendas"),
+    ("PUT", "/api/v1/projects/{project_id}/story-agendas/{agenda_id}"),
+    ("GET", "/api/v1/projects/{project_id}/story-agendas/{agenda_id}/revisions"),
+    ("POST", "/api/v1/projects/{project_id}/plot-threads/{thread_id}/dispositions"),
+    ("GET", "/api/v1/projects/{project_id}/book-blueprints"),
+    ("POST", "/api/v1/projects/{project_id}/book-blueprints"),
+    ("GET", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}"),
+    ("GET", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/estimate"),
+    ("POST", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/send"),
+    ("POST", "/api/v1/projects/{project_id}/book-blueprints/{blueprint_id}/adopt"),
 }
 
 IMPORT_OPERATIONS = {

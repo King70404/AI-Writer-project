@@ -41,14 +41,17 @@ from aiwebnovel.story_control.models import (
     ChapterOption,
     CharacterOption,
     ControlItem,
+    DisposeThread,
     Event,
     EventView,
+    EvidenceAnchor,
     FactHit,
     FactSearchPage,
     Goal,
     GoalLink,
     GoalView,
     LinkView,
+    PlotThreadVersionConflict,
     RecallChoice,
     RecallOmission,
     RecallPolicy,
@@ -66,17 +69,21 @@ from aiwebnovel.story_control.models import (
     StoryControlInvalid,
     StoryControlNotFound,
     Thread,
+    ThreadDisposition,
     ThreadStatus,
     ThreadView,
     Timeline,
     TimelineWarning,
     VolumeOption,
+    stage_version,
 )
 from aiwebnovel.story_control.story_time import StoryOrder
 from aiwebnovel.story_memory.models import Fact, RecallSelectionPolicy
 from aiwebnovel.story_memory.service import StoryMemoryService
 
 if TYPE_CHECKING:
+    from aiwebnovel.story_control.blueprint import BlueprintService
+    from aiwebnovel.story_control.book_plan import BookPlanService
     from aiwebnovel.story_control.character_situation import CharacterSituationService
     from aiwebnovel.story_control.foreshadow import ForeshadowExtractionService
     from aiwebnovel.story_control.knowledge import KnowledgeService
@@ -187,6 +194,9 @@ class StoryControlService:
         self.material_service: MaterialSelectionService | None = None
         # P1-05 character action simulations; composed with planning and the gateway.
         self.simulation_service: SimulationService | None = None
+        # P1-06 agendas and the whole-book board; blueprint candidates need the gateway.
+        self.book_plan_service: BookPlanService | None = None
+        self.blueprint_service: BlueprintService | None = None
 
     # ------------------------------------------------------------------ helpers
 
@@ -301,6 +311,24 @@ class StoryControlService:
                 edges.setdefault(parent, set()).add(item.id)
         if _has_cycle(edges):
             raise StoryControlCycle
+        # P1-06: stage dependencies across all lines never form a cycle.
+        stage_edges: dict[str, set[str]] = {}
+        for item in [*(other for other in goals if other.id != goal.id), goal]:
+            for stage in item.stages:
+                for key in stage.depends_on:
+                    if key.startswith("stage:"):
+                        stage_edges.setdefault(key, set()).add(f"stage:{item.id}/{stage.id}")
+        if _has_cycle(stage_edges):
+            raise StoryControlCycle
+        old_scenes = (
+            set()
+            if previous is None
+            else {scene.chapter_id for stage in previous.stages for scene in stage.required_scenes}
+        )
+        for stage in goal.stages:
+            for scene in stage.required_scenes:
+                if scene.chapter_id is not None and scene.chapter_id not in old_scenes:
+                    self._require_chapter(layout, scene.chapter_id)
         old_links = {} if previous is None else {link.chapter_id: link for link in previous.links}
         for link in goal.links:
             old = old_links.get(link.chapter_id)
@@ -316,15 +344,89 @@ class StoryControlService:
                     )
 
     def save_goal(self, project_id: str, goal_id: str | None, data: SaveGoal) -> Goal:
+        # A new goal's id is chosen first so its stages can name each other.
+        own = goal_id or str(uuid4())
         return self._save(
             project_id,
             goal_id,
             Goal,
             data.expected_version,
-            data.model_dump(exclude={"expected_version"}),
+            self._goal_document(project_id, goal_id, own, data),
             self._validate_goal,
             MAX_GOALS,
+            create_id=None if goal_id is not None else own,
         )
+
+    # ------------------------------------------------------------------ P1-06 plan nodes
+
+    @staticmethod
+    def node_versions(items: Iterable[ControlItem]) -> dict[str, str]:
+        """Current version of every node a stage or an agenda may depend on."""
+        versions: dict[str, str] = {}
+        for item in items:
+            if isinstance(item, (Goal, Thread, Event, State)):
+                versions[f"{item.kind}:{item.id}"] = str(item.version)
+            if isinstance(item, Goal):
+                for stage in item.stages:
+                    versions[f"stage:{item.id}/{stage.id}"] = stage_version(stage)
+        return versions
+
+    def require_nodes(
+        self, items: Iterable[ControlItem], keys: Iterable[str], extra: Iterable[str] = ()
+    ) -> None:
+        known = set(self.node_versions(items)) | set(extra)
+        if any(key not in known for key in keys):
+            raise StoryControlInvalid
+
+    def _goal_document(
+        self, project_id: str, goal_id: str | None, own: str, data: SaveGoal
+    ) -> dict[str, object]:
+        """Resolve kept P1-06 fields and stamp each changed stage's dependency basis."""
+        items = self._items(project_id)
+        previous = next(
+            (item for item in self._of(items, Goal) if goal_id is not None and item.id == goal_id),
+            None,
+        )
+        document = data.model_dump(exclude={"expected_version", "reconfirm_stage_ids"})
+        if data.line is None:
+            document["line"] = "unspecified" if previous is None else previous.line
+        if data.ending_options is None:
+            document["ending_options"] = (
+                [] if previous is None else [item.model_dump() for item in previous.ending_options]
+            )
+        stages = (
+            list(data.stages)
+            if data.stages is not None
+            else ([] if previous is None else list(previous.stages))
+        )
+        if any(item not in {stage.id for stage in stages} for item in data.reconfirm_stage_ids):
+            raise StoryControlInvalid
+        own_keys = {f"stage:{own}/{stage.id}" for stage in stages}
+        if any(f"goal:{own}" in stage.depends_on for stage in stages):
+            raise StoryControlInvalid  # A stage never depends on its own goal's version.
+        self.require_nodes(
+            [item for item in items if not (isinstance(item, Goal) and item.id == goal_id)],
+            (key for stage in stages for key in stage.depends_on),
+            own_keys,
+        )
+        versions = self.node_versions(items)
+        for stage in stages:
+            versions[f"stage:{own}/{stage.id}"] = stage_version(stage)
+        before = {} if previous is None else {stage.id: stage for stage in previous.stages}
+        resolved = []
+        for stage in stages:
+            old = before.get(stage.id)
+            if (
+                old is not None
+                and old.content() == stage.content()
+                and stage.id not in data.reconfirm_stage_ids
+            ):
+                basis = [item.model_dump() for item in old.basis]
+            else:
+                basis = [{"key": key, "version": versions.get(key)} for key in stage.depends_on]
+            resolved.append({**stage.model_dump(exclude={"basis"}), "basis": basis})
+        document["stages"] = resolved
+        return document
 
     def create_goal_with_id(self, project_id: str, goal_id: str, data: SaveGoal) -> Goal:
         """Create a goal under a caller-chosen id; an existing id is a version conflict.
@@ -339,7 +441,7 @@ class StoryControlService:
             None,
             Goal,
             0,
-            data.model_dump(exclude={"expected_version"}),
+            self._goal_document(project_id, None, goal_id, data),
             self._validate_goal,
             MAX_GOALS,
             create_id=goal_id,
@@ -468,13 +570,27 @@ class StoryControlService:
                     layout, anchor.chapter_id, anchor.chapter_revision_id, anchor.quote
                 )
 
+    def _thread_document(
+        self, project_id: str, thread_id: str | None, data: SaveThread
+    ) -> dict[str, object]:
+        """Keep recorded dispositions; a save can never rewrite or invent them."""
+        previous = next(
+            (item for item in self.list_threads(project_id) if item.id == thread_id), None
+        )
+        kept = [] if previous is None else list(previous.dispositions)
+        if data.dispositions is not None and list(data.dispositions) != kept:
+            raise StoryControlInvalid
+        document = data.model_dump(exclude={"expected_version"})
+        document["dispositions"] = [item.model_dump() for item in kept]
+        return document
+
     def save_thread(self, project_id: str, thread_id: str | None, data: SaveThread) -> Thread:
         return self._save(
             project_id,
             thread_id,
             Thread,
             data.expected_version,
-            data.model_dump(exclude={"expected_version"}),
+            self._thread_document(project_id, thread_id, data),
             self._validate_thread,
             MAX_THREADS,
         )
@@ -492,11 +608,92 @@ class StoryControlService:
             None,
             Thread,
             0,
-            data.model_dump(exclude={"expected_version"}),
+            self._thread_document(project_id, None, data),
             self._validate_thread,
             MAX_THREADS,
             create_id=thread_id,
         )
+
+    def dispose_thread(
+        self, project_id: str, thread_id: str, expected_version: int, data: DisposeThread
+    ) -> Thread:
+        """Record one P1-06 turn of a thread with its reason; the earlier values are kept.
+
+        Delay moves the planned payoff, transform rewrites the thread's title/content,
+        partial payoff and payoff append verbatim evidence, abandon closes it. Only open
+        threads take a turn; a paid-off or abandoned thread is reopened by a normal edit.
+        """
+        current = next(
+            (item for item in self.list_threads(project_id) if item.id == thread_id), None
+        )
+        if current is None:
+            raise StoryControlNotFound
+        if current.version != expected_version:
+            raise PlotThreadVersionConflict
+        if current.status not in OPEN_THREAD_STATUSES:
+            raise StoryControlInvalid
+        document = current.model_dump(
+            include=set(SaveThread.model_fields) - {"expected_version", "dispositions"}
+        )
+        evidence: EvidenceAnchor | None = None
+        if data.kind == "delayed":
+            target = (data.payoff_chapter_id, data.payoff_volume_id)
+            if target == (current.planned_payoff_chapter_id, current.planned_payoff_volume_id):
+                raise StoryControlInvalid  # A delay names a different payoff.
+            document["planned_payoff_chapter_id"] = data.payoff_chapter_id
+            document["planned_payoff_volume_id"] = data.payoff_volume_id
+        elif data.kind == "transformed":
+            title = current.title if data.title is None else data.title
+            content = current.content if data.content is None else data.content
+            if (title, content) == (current.title, current.content):
+                raise StoryControlInvalid
+            document["title"], document["content"] = title, content
+        elif data.kind in ("partial_payoff", "paid_off"):
+            assert data.evidence is not None
+            evidence = EvidenceAnchor(
+                role="partial_payoff" if data.kind == "partial_payoff" else "payoff",
+                chapter_id=data.evidence.chapter_id,
+                chapter_revision_id=data.evidence.chapter_revision_id,
+                quote=data.evidence.quote,
+            )
+            if evidence in current.anchors:
+                raise StoryControlInvalid
+            document["anchors"] = [*document["anchors"], evidence.model_dump()]
+            if data.kind == "paid_off":
+                document["status"] = "paid_off"
+            elif current.status == "planted":
+                document["status"] = "advancing"
+        else:
+            note = current.note.strip()
+            document["status"] = "abandoned"
+            document["note"] = f"{note}\n放弃理由:{data.reason}" if note else data.reason
+        turn = ThreadDisposition(
+            kind=data.kind,
+            reason=data.reason,
+            at=_now(),
+            previous_title=current.title,
+            previous_content=current.content,
+            previous_status=current.status,
+            previous_payoff_chapter_id=current.planned_payoff_chapter_id,
+            previous_payoff_volume_id=current.planned_payoff_volume_id,
+            evidence=evidence,
+        )
+        document["dispositions"] = [
+            *(item.model_dump() for item in current.dispositions),
+            turn.model_dump(),
+        ]
+        try:
+            return self._save(
+                project_id,
+                thread_id,
+                Thread,
+                expected_version,
+                document,
+                self._validate_thread,
+                MAX_THREADS,
+            )
+        except ValueError:
+            raise StoryControlInvalid from None
 
     def retract_thread(self, project_id: str, thread_id: str, expected_version: int) -> None:
         """Remove a plot thread only at the expected version (undo of an adopted suggestion)."""

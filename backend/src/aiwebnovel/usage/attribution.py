@@ -23,6 +23,7 @@ UsageOperation = Literal[
     "semantic_index",
     "timeline_extraction",
     "story_simulation",
+    "book_blueprint",
 ]
 
 

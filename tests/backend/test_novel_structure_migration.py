@@ -33,6 +33,7 @@ from aiwebnovel.db.model_registry import (
     STORY_KNOWLEDGE_TABLE_NAMES,
     STORY_MEMORY_TABLE_NAMES,
     STORY_SIMULATION_TABLE_NAMES,
+    BOOK_PLAN_TABLE_NAMES,
     TIMELINE_PROPOSAL_TABLE_NAMES,
     USAGE_TABLE_NAMES,
     WORKBENCH_TABLE_NAMES,
@@ -61,6 +62,7 @@ _PRE_AI_TABLE_NAMES = (
     - CHARACTER_TRAIT_TABLE_NAMES
     - STORY_ENTITY_TABLE_NAMES
     - STORY_SIMULATION_TABLE_NAMES
+    - BOOK_PLAN_TABLE_NAMES
     - AI_WORKFLOW_TABLE_NAMES
     - WRITING_STUDIO_TABLE_NAMES
     - STORY_MEMORY_TABLE_NAMES
@@ -179,7 +181,7 @@ def _migrated_database_fixture(
 def test_metadata_registers_authorized_tables_with_unchanged_author_schema() -> None:
     metadata = load_model_metadata()
 
-    assert len(BUSINESS_TABLE_NAMES) == 53
+    assert len(BUSINESS_TABLE_NAMES) == 55
     assert len(_PRE_AI_TABLE_NAMES) == 18
     assert frozenset(metadata.tables) == BUSINESS_TABLE_NAMES
     assert _NEW_TABLES <= BUSINESS_TABLE_NAMES

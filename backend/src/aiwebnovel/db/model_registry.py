@@ -60,6 +60,7 @@ STORY_KNOWLEDGE_TABLE_NAMES = frozenset({"story_knowledge_revisions"})
 CHARACTER_TRAIT_TABLE_NAMES = frozenset({"character_trait_revisions"})
 STORY_ENTITY_TABLE_NAMES = frozenset({"story_entity_revisions"})
 STORY_SIMULATION_TABLE_NAMES = frozenset({"story_simulations"})
+BOOK_PLAN_TABLE_NAMES = frozenset({"story_agenda_revisions", "book_blueprints"})
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -93,6 +94,7 @@ BUSINESS_TABLE_NAMES = (
     | CHARACTER_TRAIT_TABLE_NAMES
     | STORY_ENTITY_TABLE_NAMES
     | STORY_SIMULATION_TABLE_NAMES
+    | BOOK_PLAN_TABLE_NAMES
 )
 
 
@@ -138,6 +140,8 @@ def load_model_metadata() -> MetaData:
         StoryBibleRecord,
         StoryBibleRevisionRecord,
     )
+    from aiwebnovel.story_control.agenda_persistence import StoryAgendaRevisionRecord
+    from aiwebnovel.story_control.blueprint_persistence import BookBlueprintRecord
     from aiwebnovel.story_control.character_traits_persistence import (
         CharacterTraitRevisionRecord,
     )
@@ -190,6 +194,8 @@ def load_model_metadata() -> MetaData:
         CharacterTraitRevisionRecord,
         StoryEntityRevisionRecord,
         StorySimulationRecord,
+        StoryAgendaRevisionRecord,
+        BookBlueprintRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,
