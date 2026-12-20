@@ -686,13 +686,13 @@ export const bookPlanClient = {
       agenda === null
         ? postJson(
             `${project(projectId)}/story-agendas`,
-            { ...document, reconfirm },
+            { ...agendaDocument(document), reconfirm },
             parseAgenda,
             await csrf(),
           )
         : putJson(
             `${project(projectId)}/story-agendas/${id(agenda.id)}`,
-            { ...document, reconfirm },
+            { ...agendaDocument(document), reconfirm },
             parseAgenda,
             await csrf(agenda.version),
           ),
@@ -788,7 +788,8 @@ export function nodeOptions(
   ];
 }
 
-export function agendaDocument(agenda: Agenda): AgendaDocument {
+/** Only the document fields: ids and versions never travel in the body. */
+export function agendaDocument(agenda: AgendaDocument): AgendaDocument {
   return {
     character_id: agenda.character_id,
     title: agenda.title,
