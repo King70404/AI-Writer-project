@@ -331,3 +331,96 @@
 - 未在真实模型上评价推演质量（方案是否真有差别、是否守住信息边界只由提示与结构校验约束，未做语义判断）。
 - 未新增或运行 Playwright E2E，未跑 Windows 门禁。
 - 迁移 0033 接在 0032 之后；与 P1-08 的 0031 集成时需改接迁移链。
+
+<a id="p1-06"></a>
+
+## P1-06 全书、分卷与配角行动
+
+2026-12-20 · 分支 `codex/p1-06-wholebook`，基线 `5b58845`（P1-05，PR #71），迁移 `0034_add_book_plan`（`down_revision` `0033_add_story_simulations`；与 P1-08 的 `0031` 集成时随整条链改接）。未合并，未跑 Windows 门禁与 E2E。
+
+### 取舍：不建第二套规划
+
+主支线、阶段与结局仍是原有的全书/分卷目标（`story_control_revisions` 里的目标修订），伏笔去向仍写在原伏笔修订里：都是可选新字段，无表结构变化。P1-06 之前保存的目标读回为“线别未标注、无阶段、无备选结局”，伏笔读回为“无去向记录”，不补造。旧客户端只改原目标字段时（不带 `line`/`stages`/`ending_options`），服务端保留已存的这些字段；伏笔的去向记录只能由去向动作追加，普通保存带了不同的去向列表会被拒绝（422），不带则保留。新增的两张表：配角场外行动（追加式修订）和全书构想候选记录（候选，不是故事数据）。降级时若已有构想、配角行动、构想用量或带 P1-06 字段的目标/伏笔修订，拒绝降级。
+
+### 数据
+
+| 对象 | 保存 | 说明 |
+| --- | --- | --- |
+| 目标（原表 JSON） | `line`（主线/支线/未标注）；`stages`（最多 30 个：阶段名、变化、兑现条件、所需场景〔可指向章节与规划场景〕、依赖节点、状态〔计划/进行中/已达成/延后/放弃，后两者须理由〕、服务端维护的依赖基准 `basis`）；`ending_options`（仅全书目标，最多 5 个备选结局，来源为作者或构想） | `outcome` 仍是作者定下的结局，备选结局从不写入它。阶段版本为阶段内容的哈希（不含基准），其他阶段或目标其他字段的改动不改变它。 |
+| 伏笔（原表 JSON） | `dispositions`：每次去向的种类（延迟/变形/部分兑现/回收/放弃）、理由、时间、改动前的标题、说明、状态与计划兑现章/卷、证据 | 新证据类型 `partial_payoff`（部分兑现，伏笔保持未完）。 |
+| 配角场外行动（新表 `story_agenda_revisions`） | 人物、标题、计划、想要什么、联盟（盟友/对手/未定/利用）、误判（关于什么、误以为什么，可指向 P1-01 命题）、依赖节点、反应（未定/配合/拒绝/谈判/离开 + 做法 + 理由）、作者已定/暂定、状态（在场/离开）、备注、撤销原因、服务端维护的依赖基准 | 追加式，触发器禁止改写和删除，可查修订历史；更新需 `If-Match`。非“未定”的反应须写理由；“离开”与离场状态相互约束。暂定（默认）的场外行动在看板上列为“暂定，不作为场外事实”。 |
+| 全书构想候选（新表 `book_blueprints`） | 冻结的灵感或旧稿章节（版本+正文）、人物表、已有目标标题、模型快照、模型卡片、作者修改、逐卡采用回执 | 候选记录，以版本号做乐观并发，不加禁改触发器；每书最多 200 条。 |
+
+### 只重排受影响部分
+
+依赖节点是目标、伏笔、事件、人物状态和阶段（`stage:<目标>/<阶段>`）。阶段或配角行动保存时，服务端为它的依赖记下当时的版本（基准）；之后只要某个依赖的版本变了或被删除，它就显示“需复核”并列出是哪一个节点（已改动/已删除）。基准只在作者新建、改动该阶段（或改动配角的反应/依赖）、或明确“确认仍成立”（`reconfirm_stage_ids` / `reconfirm`）时重新记下，只改计划文字不会悄悄清除需复核。因此改动主角的选择后：直接依赖它的阶段和配角被标出，未依赖它的阶段、配角和更深一层的阶段保持原样。影响预览（`GET …/book-plan/impact?key=`）沿依赖链列出所有受影响的阶段（含层级）、配角和所需场景，以及不受影响的阶段与配角数量；改动前后都可以查。阶段之间的依赖不得成环，阶段不能依赖自己所在的目标。
+
+系统不会自动重写或重排受影响的阶段与配角反应：作者逐个确认仍成立，或为配角记录新的反应（拒绝、谈判、离开或配合）。
+
+### 伏笔去向
+
+`POST …/plot-threads/{id}/dispositions`（`If-Match` 为伏笔版本，不符 412 `PLOT_THREAD_VERSION_CONFLICT`）只对未完结伏笔（计划/已埋设/推进中）：
+
+- 延迟：须给新的兑现章或兑现卷（不能与原计划相同），记下原计划；
+- 变形：改标题或说明（须真有变化），记下原文字；
+- 部分兑现：原文须逐字出自该章当前保存正文，追加 `partial_payoff` 证据，已埋设的伏笔转为推进中；
+- 回收：同样逐字核对，追加兑现证据，转为已兑现；
+- 放弃：理由写入伏笔备注（伏笔原有“放弃须写理由”的规则照旧）。
+
+每一步都须写理由；已兑现或已放弃的伏笔不能再记录去向（需要时由作者正常编辑重开）。
+
+### 长期搁置
+
+看板按阅读顺序找到最后一个有正文的章节，列出在此之前超过 N 章（`dormant_after`，默认 10，1–1000）没有再出现的：未完伏笔（看原文证据所在章）、未结束的承诺（人物状态“承诺”的证据所在章）、人物（事件所在章、状态证据、伏笔证据）。没有任何带章节记录的列为“无法判断”及原因，不当作搁置。
+
+### 全书构想候选
+
+1. 准备（`POST …/book-blueprints`）：一句灵感（≤2000 字）或旧稿章节（≤10 章、合计 ≤3 万字、不含空章），可附额外要求；冻结请求与人物表、已有目标标题，**不调用模型**。
+2. 预估（B-2）后发送（`If-Match` + CSRF）：在 `usage_attribution("book_blueprint")` 下经现有计量网关单次发送；严格预算超出时本地拒绝且记录保持“待发送”；云端模型须同意（否则 403 `BOOK_BLUEPRINT_CONSENT_REQUIRED`）。回复须为严格 JSON（核心矛盾 ≤3、阅读期待 ≤8、人物成长 ≤8、结局选项 ≤3、主支线 ≤6 且每条 ≤8 个阶段、待作者决定的问题 ≤8），否则标为失败并保留原始回复作证据，**不自动重试**；系统提示要求不得替作者定结局或编造场外事实，拿不准的写进问题。
+3. 卡片自动核对：旧稿模式下卡片引文须逐字出自冻结正文；人物成长只能落到已有人物（模型给 `null` 时标“需要选定人物”）。有问题的卡不能采用；作者可在采用时修改卡片（保留模型原卡对照）。
+4. 采用（`If-Match`）：勾选的卡逐张经正常校验写入，按卡确定的 id 幂等（重复采用不重复写入，已采用的卡不能再改）。核心矛盾 → 全书目标（结局为空，“未决定”）；主支线 → 带线别与阶段的全书目标（阶段依次依赖前一阶段，若本构想只采用了一条核心矛盾则挂在其下）；阅读期待 → 高优先级、状态“计划”的伏笔；人物成长 → 该人物内在档案的成长节点（时点未知）；结局选项 → 指定（或本构想唯一采用的核心矛盾）全书目标的**备选结局**，从不写入 `outcome`。旧稿引文所在章在准备后被修改则 409 `BOOK_BLUEPRINT_STALE`，一张都不写。未采用的卡和问题只留在构想记录里。
+
+结局只有作者在目标上写下 `outcome` 后才算“已决定”；看板“等待作者决定”列出结局未定的全书目标、反应未定的配角和暂定的场外行动。
+
+### 接口
+
+新增 12 个故事规划接口（总数 194 → 206，故事规划 64 → 76），写入需 CSRF，带版本的响应附强 `ETag`：
+
+- `GET /api/v1/projects/{project_id}/book-plan?dormant_after=`（看板：主支线与阶段及需复核、配角行动及需复核、伏笔去向、长期搁置、等待作者决定）
+- `GET …/book-plan/impact?key=`（影响预览）
+- `POST …/story-agendas`、`PUT …/story-agendas/{agenda_id}`（`If-Match`，缺失 428、不符 412 `STORY_AGENDA_VERSION_CONFLICT`）、`GET …/story-agendas/{agenda_id}/revisions`
+- `POST …/plot-threads/{thread_id}/dispositions`（`If-Match`）
+- `GET/POST …/book-blueprints`、`GET …/book-blueprints/{blueprint_id}`、`GET …/estimate`、`POST …/send`、`POST …/adopt`（后两者 `If-Match`）
+
+阶段、线别与备选结局经原有目标接口（`POST/PUT …/arc-plans`）保存，`PUT` 可带 `reconfirm_stage_ids`。其他错误码：`STORY_AGENDA_INVALID`、`STORY_AGENDA_NOT_FOUND`、`BOOK_BLUEPRINT_CONFLICT/VERSION_CONFLICT/STALE/INVALID/NOT_FOUND/CARD_INVALID/OUTPUT_INVALID`。表 53 → 55，触发器 50 → 52，用量操作新增 `book_blueprint`。看板、影响预览、配角行动与伏笔去向都不调用模型。
+
+### 界面
+
+`frontend/src/features/story-control/components/BookPlanPanel.tsx`，挂在结构页“长篇规划与伏笔”底部，默认折叠、展开前不读取：等待作者决定；全书构想候选（来源、灵感或旧稿章节、模型、查看将发送的完整内容、预估后单次发送、失败查看原始回复、卡片勾选、为人物成长选定已有人物、为结局选项选择挂靠的全书目标、采用所选）；主支线与阶段（线别、结局已定/未定及备选、阶段详情、需复核原因与“确认仍成立”、改状态〔延后/放弃须理由〕、添加阶段〔依赖节点勾选〕、查看改动影响）；配角场外行动（作者已定/暂定、联盟、误判、反应、需复核提示、记录反应〔离开即离场，非未定须理由〕、“原反应仍成立”、新建/修改）；伏笔去向（记录去向表单与历史）；长期搁置（阈值、搁置列表与“无法判断”）。客户端 `frontend/src/features/story-control/api/bookPlan.ts` 严格解析并拒绝其他书的记录与未知枚举。用量面板补上 `story_simulation`（P1-05 遗漏）与 `book_blueprint` 的标签，否则这两类用量会让面板解析失败。
+
+### 验收覆盖（自动化）
+
+后端 `tests/backend/test_book_plan.py`（7 项）：
+
+- `test_stage_basis_marks_only_dependents_and_impact_lists_them`：主角选择阶段改动后只有直接依赖它的阶段和配角需复核，更深一层和无关的不受影响；影响预览列出层级、配角与不受影响数；依赖自身目标、成环、未知节点被拒；旧客户端保存保留阶段；“确认仍成立”才清除。
+- `test_supporting_characters_refuse_negotiate_or_leave_after_the_choice_changes`：改主角选择后两位配角需复核，只改计划文字不清除；作者为一人记录谈判、另一人先拒绝后离开；暂定场外行动与未定结局列入等待决定；校验、`If-Match`、修订历史、撤销与禁改触发器。
+- `test_threads_delay_transform_partially_pay_off_pay_off_or_are_abandoned_with_reason`：延迟、变形、部分兑现（逐字证据）、回收、放弃须理由；保留原值；普通保存不能改写去向；已完结不再记录。
+- `test_long_dormant_promises_threads_and_characters`：12 章中第 1 章后再未出现的伏笔、承诺、人物列为搁置，近章出现的人物不列，无记录的列为无法判断。
+- `test_blueprint_from_one_idea_is_a_candidate_and_never_decides_the_ending`：准备不发请求、单次计量发送、卡片不改故事数据；成长卡须选定已有人物；采用写成目标/阶段/伏笔/成长节点/备选结局，结局保持未决定直到作者写入；重复采用不重复写入。
+- `test_blueprint_from_old_manuscript_checks_quotes_staleness_failures_and_budget`：旧稿引文逐字核对、修改后采用、准备后改正文 409、无效回复失败留证不重试、严格预算本地拒绝、`If-Match`。
+- `test_migration_adds_agendas_blueprints_and_ledger_operation_and_downgrades`。
+
+前端 `tests/frontend/book-plan.test.tsx`（7 项）：接口路径、CSRF、`If-Match`、阶段保存带齐原目标字段、配角保存不带 id/版本；拒绝他书记录与未知去向；折叠前不读取；只有需复核的阶段有“确认仍成立”并按该阶段重核、影响预览；配角离开须理由并以离场保存；伏笔放弃须理由、搁置与无法判断显示；构想准备→单次发送→成长须选人物→只采用所选并指定结局挂靠目标。
+
+只在 Linux 跑了定向测试（假传输，未调用任何真实模型）：后端 `test_book_plan`（7）、`test_story_control`、`test_foreshadow_extraction`、`test_plan_proposals`、`test_proposal_card_edit_undo`（共 62）、`test_story_simulation`、`test_material_selection`、`test_migrations`、`test_novel_structure_migration`、OpenAPI/接口/表清单（character/project/project_list/story_bible、`test_*_persistence_models`、`test_novel_structure_http_contracts`、`test_ai_writing_http`）、`test_export_http`/`test_export_application`、`test_character_situation`、`test_story_knowledge`、`test_timeline_extraction`、`test_chapter_drafts`、`test_usage_ledger`（共 234）、`test_ai_workflow_upgrade`、`test_author_backup_service`、`test_author_backup_http`（共 125），全部通过；ruff（format + check）通过；`mypy --platform win32 backend/src/aiwebnovel` 无问题（327 个文件）。`tests/architecture` 258 项通过、78 项失败，失败集合与基线 `5b58845` 逐条一致（Linux 缺 `powershell.exe` 等），无新增。前端 tsc、prettier 全量、eslint（改动文件）通过；vitest 定向 `book-plan`、`story-control`、`story-simulation`、`story-knowledge`、`character-situation`、`plan-proposal`、`foreshadow-extraction`、`timeline-extraction`、`model-usage-layout`、`usage-csv`、`candidate-comparison-usage`、`novel-structure-workspace`、`ai-workflow`、`scene-goal`、`chapter-draft`、`material-selection`、`semantic-index` 共 17 个文件 208 项通过。
+
+### 未做与已知限制
+
+- 不自动重排或改写受影响的阶段与配角反应：系统只标出需复核、列出影响，重排和新反应由作者完成；也没有“由模型为受影响配角生成反应候选”的入口（可手动用 P1-05 推演该配角）。
+- 构想采用不可撤销（无撤销接口），已采用的卡不能再改；想撤回须手动编辑或删除对应目标/伏笔/成长节点。
+- 阶段、配角场外行动、备选结局尚未进入写作、评审或交接上下文与 P1-04 选材（写作上下文里的目标仍只取原有字段，`outcome` 为作者定下的结局）。
+- 依赖只认作者显式登记的节点；未登记依赖的阶段或配角不会被标出。人物状态可作为依赖节点，但界面的依赖勾选只列阶段、目标、伏笔和事件。
+- 长期搁置只看带章节的记录（证据、事件所在章），不扫描正文里的名字或别名；按章节位置计距离，空章也计入。
+- 界面只提供添加阶段与改状态，未提供逐项改写阶段文字、挂接规划场景、编辑备选结局的表单（接口支持）；配角行动的联盟种类在界面固定为“盟友”，误判不能指向命题（接口支持）。
+- 构想的人物成长只能落到已有人物；不会为模型提出的新人物建档。
+- 未新增或运行 Playwright E2E，未跑 Windows 门禁；未在真实模型上评价构想质量。

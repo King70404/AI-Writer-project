@@ -26,6 +26,7 @@ from aiwebnovel.db.ai_workflow_upgrade import (
 from aiwebnovel.db.engine import create_database_engine
 from aiwebnovel.db.model_registry import (
     AI_WORKFLOW_TABLE_NAMES,
+    BOOK_PLAN_TABLE_NAMES,
     BUSINESS_TABLE_NAMES,
     CANDIDATE_BUDGET_TABLE_NAMES,
     CHAPTER_DRAFT_TABLE_NAMES,
@@ -41,7 +42,6 @@ from aiwebnovel.db.model_registry import (
     STORY_KNOWLEDGE_TABLE_NAMES,
     STORY_MEMORY_TABLE_NAMES,
     STORY_SIMULATION_TABLE_NAMES,
-    BOOK_PLAN_TABLE_NAMES,
     TIMELINE_PROPOSAL_TABLE_NAMES,
     USAGE_TABLE_NAMES,
     WORKBENCH_TABLE_NAMES,
