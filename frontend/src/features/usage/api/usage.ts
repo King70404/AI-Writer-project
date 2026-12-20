@@ -19,7 +19,8 @@ export type UsageOperation =
   | "semantic_index"
   | "timeline_extraction"
   | "story_simulation"
-  | "book_blueprint";
+  | "book_blueprint"
+  | "story_closure";
 export type AttemptStatus =
   "running" | "completed" | "failed" | "timeout" | "interrupted";
 export type UsageSource = "provider_reported" | "unknown";
@@ -37,6 +38,7 @@ export const OPERATION_LABELS: Record<UsageOperation, string> = {
   timeline_extraction: "批量提取事件与人物状态",
   story_simulation: "推演关键选择",
   book_blueprint: "全书构想候选",
+  story_closure: "收场提取与分层摘要",
 };
 export const STATUS_LABELS: Record<AttemptStatus, string> = {
   running: "进行中",
