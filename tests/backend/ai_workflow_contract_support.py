@@ -61,6 +61,11 @@ STORY_MEMORY_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/semantic-index"),
     ("PUT", "/api/v1/projects/{project_id}/semantic-index/settings"),
     ("POST", "/api/v1/projects/{project_id}/semantic-index/build"),
+    # P2-01 review targets: reads and freezing never call a model or write manuscript text.
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets/options"),
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets"),
+    ("POST", "/api/v1/chapters/{chapter_id}/review-targets"),
+    ("GET", "/api/v1/chapters/{chapter_id}/review-targets/{target_id}"),
 }
 
 BACKUP_OPERATIONS = {

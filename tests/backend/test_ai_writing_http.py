@@ -173,7 +173,7 @@ def test_openapi_preserves_all_m5_operations_adds_exactly_two(tmp_path: Path) ->
         if m in {"get", "post", "put", "patch", "delete"}
     }
     old = {(i["method"], i["path"]) for i in baseline["production_api_operations"]}
-    assert len(operations) == 221
+    assert len(operations) == 225
     assert len(AI_WORKFLOW_OPERATIONS) == 21
     assert len(WRITING_PREPARATION_OPERATIONS) == 23
     assert len(BACKUP_OPERATIONS) == 5
