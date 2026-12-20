@@ -95,7 +95,7 @@
 
 ## P2-02 协调岗位、预算与恢复
 
-2026-12-20 · 分支 `codex/p2-02-team-roles`，基线 `8d7c968`（P2-01 分支 `codex/p2-01-review-target`，迁移链到 0037），迁移 `0038_add_team_tasks`（`down_revision` `0037_add_review_targets`），草稿 PR（base `codex/p2-team-review`，依赖 #75）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-20 · 分支 `codex/p2-02-team-roles`，基线 `8d7c968`（P2-01 分支 `codex/p2-01-review-target`，迁移链到 0037），迁移 `0038_add_team_tasks`（`down_revision` `0037_add_review_targets`），草稿 PR #76（base `codex/p2-team-review`，依赖 #75）。未合并，未跑 Windows 门禁与 E2E。
 
 ### 取舍：只做协调，岗位各管自己的一次请求
 
