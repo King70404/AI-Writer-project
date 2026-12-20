@@ -687,8 +687,10 @@ Linux 沙盒（aarch64，2 核）**不是目标 Windows 设备**，数值仅供�
 - （`4a2cedc` 时的）Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-019 不再出现 planning 503，并确认此前未执行的 E2E-INT-020..031 与 E2E-STARTUP-001 通过。
 - `66e09f3`：push run 50622062842 的 Windows Default 通过；pull_request run 50622066228 的 Windows Default 通过，Windows Full 中 E2E-INT-001..020 通过（INT-019 已无 planning 503），E2E-INT-021 失败（后端 3583 项、前端 95 个文件 1234 项均通过；022–031 与 STARTUP-001 因中断未执行）。
 - 原因：P1-03 把评审过期提示改为“正文、依据事实或本步目标已变化，此评审仅供追溯。请重新准备评审。”，组件测试已跟进，但 `tests/e2e/integrated/story-memory.spec.ts` 仍断言旧文案“正文或依据事实已变化……”。这是断言过期，不是 Windows 专有问题；失败时的 trace 中没有 4xx/5xx 响应与控制台错误。
-- 修复：E2E-INT-021 断言改为现行文案。另用脚本比对了 `51fca84` 以来前端删去的中文界面文案与全部 E2E 断言，没有发现其他过期文案。只在 Linux 跑了该文件的 prettier、eslint，没有在 Linux 跑 Playwright。
-- Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-021 通过，并确认此前未执行的 E2E-INT-022..031 与 E2E-STARTUP-001 通过。
+- 修复：E2E-INT-021 断言改为现行文案。另用脚本比对了 `51fca84` 以来前端删去的中文界面文案与全部 E2E 断言，没有发现其他过期文案。
+- 为免再等一轮 Windows 才发现后面的问题，在 Linux 沙盒用仓库的 Playwright 配置按 `run_e2e_service.ps1` 的环境变量手工起后端（每个场景新数据目录、迁移到 head、托管已构建前端）逐个跑了 E2E-INT-019..031 与 E2E-STARTUP-001（STARTUP 用空的前端构建目录）。由此发现 E2E-INT-027 也会失败：P1-06 在“新建事件”表单加了“场景（叙述所在章内，可留空）”输入框，`getByLabel("叙述所在章")` 同时匹配下拉框和该输入框，触发严格模式冲突。改为 `getByRole("combobox", { name: /^叙述所在章/u })`（下拉框的可访问名称含选项文字，`exact` 不适用）。
+- 修复后 Linux 结果（`a208620` 之后的工作区）：E2E-INT-020..031 与 E2E-STARTUP-001 全部通过；E2E-INT-019 在 Linux 上因保存云端密钥需要 Windows DPAPI 而返回 503，属已知 Linux 基线（该场景在 `66e09f3` 的 Windows Full 中已通过）。这只是 Linux 手工起服务的近似运行，没有执行 Windows 脚本里的逐场景数据库断言与日志金丝雀检查。两个 spec 已过 tsc（`tsconfig.e2e.json`）、eslint、prettier。
+- Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-021、E2E-INT-027 通过，并确认此前未在 Windows 执行的 E2E-INT-022..031 与 E2E-STARTUP-001 通过（含脚本中的逐场景数据库断言与日志金丝雀检查）。
 
 ### 未覆盖与未做
 
