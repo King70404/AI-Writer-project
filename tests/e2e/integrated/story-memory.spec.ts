@@ -178,7 +178,7 @@ test("E2E-INT-021 story memory review and guarded rewrite", async ({
     await memory.getByRole("button", { name: "刷新记忆与评审" }).click();
     await expect(
       memory.getByText(
-        "正文或依据事实已变化，此评审仅供追溯。请重新准备评审。",
+        "正文、依据事实或本步目标已变化，此评审仅供追溯。请重新准备评审。",
       ),
     ).toBeVisible();
     await expect(

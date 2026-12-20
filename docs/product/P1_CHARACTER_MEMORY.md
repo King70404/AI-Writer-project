@@ -684,7 +684,11 @@ Linux 沙盒（aarch64，2 核）**不是目标 Windows 设备**，数值仅供�
 - `4a2cedc`：push run 50616137985 的 Windows Default 通过；pull_request run 50616156272 的 Windows Default 通过，Windows Full 在浏览器端到端测试 E2E-INT-019 失败（后端 3583 项、前端 95 个文件 1233 项均通过；E2E 前 22 项通过，019 之后的 020–031 与 STARTUP-001 因中断未执行）。
 - 原因：写作页的 P1-03 本步目标场景选择（以及 P1-05 推演入口）只按 `upgradeRequired` 隐藏，而该标记要等首次读取模型和任务列表后才确定；首屏渲染时它还是 false，组件已读取一次 `GET /chapters/{id}/planning`，在升级 AI 工作流之前按设计返回 503，浏览器审计记为未预期的控制台错误。
 - 修复：两处改为首次读取完成（`!ai.loading`）且不需升级时才显示；新增前端测试“升级状态确定前不读取章节规划”（修前失败、修后通过）。只在 Linux 跑了相关 vitest、`tsc -b`、eslint、prettier，没有在 Linux 跑 Playwright。
-- Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-019 不再出现 planning 503，并确认此前未执行的 E2E-INT-020..031 与 E2E-STARTUP-001 通过。
+- （`4a2cedc` 时的）Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-019 不再出现 planning 503，并确认此前未执行的 E2E-INT-020..031 与 E2E-STARTUP-001 通过。
+- `66e09f3`：push run 50622062842 的 Windows Default 通过；pull_request run 50622066228 的 Windows Default 通过，Windows Full 中 E2E-INT-001..020 通过（INT-019 已无 planning 503），E2E-INT-021 失败（后端 3583 项、前端 95 个文件 1234 项均通过；022–031 与 STARTUP-001 因中断未执行）。
+- 原因：P1-03 把评审过期提示改为“正文、依据事实或本步目标已变化，此评审仅供追溯。请重新准备评审。”，组件测试已跟进，但 `tests/e2e/integrated/story-memory.spec.ts` 仍断言旧文案“正文或依据事实已变化……”。这是断言过期，不是 Windows 专有问题；失败时的 trace 中没有 4xx/5xx 响应与控制台错误。
+- 修复：E2E-INT-021 断言改为现行文案。另用脚本比对了 `51fca84` 以来前端删去的中文界面文案与全部 E2E 断言，没有发现其他过期文案。只在 Linux 跑了该文件的 prettier、eslint，没有在 Linux 跑 Playwright。
+- Windows 本地检查项：重跑 `scripts/run_e2e.ps1 -Mode All`，确认 E2E-INT-021 通过，并确认此前未执行的 E2E-INT-022..031 与 E2E-STARTUP-001 通过。
 
 ### 未覆盖与未做
 
