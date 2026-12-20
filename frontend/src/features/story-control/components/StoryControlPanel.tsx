@@ -31,6 +31,7 @@ import type { StoryKnowledgeClient } from "../api/storyKnowledge";
 import type { TimelineExtractionClient } from "../api/timelineExtraction";
 import type { BookPlanClient } from "../api/bookPlan";
 import { BookPlanSection } from "./BookPlanPanel";
+import { ClosureReviewSection } from "./ClosureReviewPanel";
 import { ForeshadowExtractionPanel } from "./ForeshadowExtractionPanel";
 import { PlanProposalPanel } from "./PlanProposalPanel";
 import { StoryKnowledgeSection } from "./StoryKnowledgePanel";
@@ -1364,6 +1365,12 @@ export function StoryControlPanel({
         plan={plan}
         events={events}
         client={bookPlanClient}
+        onChanged={() => void load()}
+      />
+      <ClosureReviewSection
+        projectId={projectId}
+        plan={plan}
+        events={events}
         onChanged={() => void load()}
       />
       {busy ? <p role="status">正在保存…</p> : null}
