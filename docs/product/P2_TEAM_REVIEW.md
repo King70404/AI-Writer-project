@@ -221,7 +221,7 @@
 
 ## P2-04 三岗独立审阅
 
-2026-12-22 · 分支 `codex/p2-04-three-reviewers`，基线 `7989e87`（P2-02 分支，迁移链到 0038），迁移 `0040_add_team_reviews`（`down_revision` `0038_add_team_tasks`；并行的 P2-03 用 0039，集成时改接），草稿 PR（base `codex/p2-team-review`，依赖 #76）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估审阅质量。
+2026-12-22 · 分支 `codex/p2-04-three-reviewers`，基线 `7989e87`（P2-02 分支，迁移链到 0038），迁移 `0040_add_team_reviews`（`down_revision` `0038_add_team_tasks`；并行的 P2-03 用 0039，集成时改接），草稿 PR #77（base `codex/p2-team-review`，依赖 #76）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估审阅质量。
 
 ### 取舍：三个独立岗位，各自一条记录、一次请求
 
