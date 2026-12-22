@@ -221,7 +221,7 @@
 
 ## P2-03 主笔按行动写作
 
-2026-12-22 · 分支 `codex/p2-03-drafter`，基线 `7989e87`（P2-02 分支 `codex/p2-02-team-roles`，迁移链到 0038），迁移 `0039_add_action_draft_usage`（`down_revision` `0038_add_team_tasks`；P2-04 的 `0040` 也接在 0038 上，集成时须改接）。草稿 PR 见分支说明（base `codex/p2-team-review`，依赖 #76）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-22 · 分支 `codex/p2-03-drafter`，基线 `7989e87`（P2-02 分支 `codex/p2-02-team-roles`，迁移链到 0038），迁移 `0039_add_action_draft_usage`（`down_revision` `0038_add_team_tasks`；P2-04 的 `0040` 也接在 0038 上，集成时须改接）。草稿 PR #78（base `codex/p2-team-review`，依赖 #76）。未合并，未跑 Windows 门禁与 E2E。
 
 ### 取舍：扩展整章候选稿，不新建稿件表
 
