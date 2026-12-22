@@ -140,15 +140,17 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
     assert options.status_code == 200 and options.headers["cache-control"] == "no-store"
     modes = {item["mode"]: item for item in options.json()["modes"]}
     assert modes["single_check"]["available"] and modes["single_check"]["needs_target"]
-    # P2-04: a single check may pick any registered reviewer role.
+    # P2-04/P2-05: a single check may pick any registered reviewer or arc review role.
     assert [item["kind"] for item in modes["single_check"]["check_kinds"] if item["available"]] == [
         "consistency",
         "character_causality",
         "continuity",
         "language_narrative",
+        "chapter_review",
+        "volume_review",
     ]
     assert not modes["full_team"]["available"]
-    assert modes["full_team"]["missing"] == ["主笔", "总编裁决"]
+    assert modes["full_team"]["missing"] == ["主笔"]
     assert (
         modes["full_team"]["planned_requests"] == 5
         and "14 次" in modes["full_team"]["cost_example"]
@@ -156,10 +158,10 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
     assert not modes["quick_draft"]["available"]
     target = freeze_manuscript(w)
     # A mode with an unregistered role is refused, never run with fewer roles.
-    refused = create(w, 422, mode="full_team", target_id=target["id"])
+    refused = create(w, 422, mode="full_team")
     assert refused["error"]["code"] == "TEAM_ROLE_UNAVAILABLE"
-    # With a target the full team needs no drafter; it still lacks the chief editor.
-    assert refused["error"]["details"]["missing"] == ["总编裁决(P2-05)"]
+    # Without a target the full team needs the drafter (P2-03), still not registered.
+    assert refused["error"]["details"]["missing"] == ["主笔(P2-03)"]
     assert create(w, 422)["error"]["code"] == "TEAM_TASK_INVALID"  # single check needs a target
     assert create(w, 422, target_id=target["id"], cost_limit="1")["error"]["code"] == (
         "TEAM_TASK_INVALID"

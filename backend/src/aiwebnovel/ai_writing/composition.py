@@ -155,6 +155,12 @@ def compose_ai_workflow(
         for item in inspector.get_check_constraints("ai_workflow_candidates")
     ):
         raise AIWorkflowSchemaRequired
+    # Revision 0040 has the same tables but cannot keep chief editor or arc review records.
+    if not any(
+        item["name"] == "ck_team_review_kind" and "chief_editor" in item["sqltext"]
+        for item in inspector.get_check_constraints("team_reviews")
+    ):
+        raise AIWorkflowSchemaRequired
     # Revision 0029 (P1-03) records the basis of scene completion.
     if "basis" not in {
         column["name"] for column in inspector.get_columns("writing_job_scene_marks")
@@ -458,8 +464,13 @@ def compose_ai_workflow(
         )
         memory.review_targets = targets
         memory.target_reader = targets.get
+        from aiwebnovel.team_review.arc_sources import arc_reader
+        from aiwebnovel.team_review.chief_editor_service import (
+            ChiefEditorRole,
+            ChiefEditorService,
+        )
         from aiwebnovel.team_review.consistency_role import ConsistencyReviewRole
-        from aiwebnovel.team_review.reviewer_models import REVIEWER_KINDS
+        from aiwebnovel.team_review.reviewer_models import ARC_KINDS, REVIEWER_KINDS
         from aiwebnovel.team_review.reviewer_persistence import SqlAlchemyTeamReviewStore
         from aiwebnovel.team_review.reviewer_service import ReviewerRole, TeamReviewerService
         from aiwebnovel.team_review.roles import RoleRegistry
@@ -473,16 +484,24 @@ def compose_ai_workflow(
         roles.register(ConsistencyReviewRole(memory))
         # P2-04: three independent reviewers, each with its own material share, record,
         # usage operation and single request; none reads another reviewer's opinion.
+        review_store = SqlAlchemyTeamReviewStore(session_factory, projects)
         reviewers = TeamReviewerService(
-            SqlAlchemyTeamReviewStore(session_factory, projects),
+            review_store,
             targets.get,
             material.select,
             material.verify,
             read_model,
             generate,
+            arc_reader(structure, control),
         )
         for kind in REVIEWER_KINDS:
             roles.register(ReviewerRole(kind, reviewers))
+        # P2-05: chapter/volume reviews on author request (single checks) and the chief
+        # editor, who reads only its dependencies' records in the same store.
+        for arc_kind in ARC_KINDS:
+            roles.register(ReviewerRole(arc_kind, reviewers))
+        chief = ChiefEditorService(review_store, targets.get, read_model, generate)
+        roles.register(ChiefEditorRole(chief))
         # Requests left in flight are marked interrupted before the coordinator reconciles.
         reviewers.recover()
         team = TeamTaskService(
@@ -496,6 +515,7 @@ def compose_ai_workflow(
         team.recover_interrupted()
         memory.team_tasks = team
         memory.team_reviews = reviewers
+        memory.chief_editor = chief
         return (
             service,
             gateway,

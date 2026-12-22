@@ -121,11 +121,20 @@ KNOWN_KINDS: dict[str, tuple[str, str]] = {
     "continuity": ("连续性", "P2-04"),
     "language_narrative": ("语言叙事", "P2-04"),
     "chief_editor": ("总编裁决", "P2-05"),
+    "chapter_review": ("章末评审", "P2-05"),
+    "volume_review": ("卷末评审", "P2-05"),
     "revision": ("定向返修", "P2-06"),
 }
 
 MODE_LABELS = {"quick_draft": "快速起草", "single_check": "单项检查", "full_team": "完整团队"}
-SINGLE_CHECK_KINDS = ("consistency", "character_causality", "continuity", "language_narrative")
+SINGLE_CHECK_KINDS = (
+    "consistency",
+    "character_causality",
+    "continuity",
+    "language_narrative",
+    "chapter_review",
+    "volume_review",
+)
 
 
 def plan_roles(mode: str, check_kind: str | None, has_target: bool) -> tuple[PlannedRole, ...]:

@@ -28,6 +28,9 @@ UsageOperation = Literal[
     "character_review",
     "continuity_review",
     "language_review",
+    "chief_editor_review",
+    "chapter_review",
+    "volume_review",
 ]
 
 

@@ -30,7 +30,8 @@ class TeamReviewRecord(Base):
     __tablename__ = "team_reviews"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('character_causality','continuity','language_narrative')",
+            "kind IN ('character_causality','continuity','language_narrative',"
+            "'chief_editor','chapter_review','volume_review')",
             name="ck_team_review_kind",
         ),
         CheckConstraint("version > 0", name="ck_team_review_version"),

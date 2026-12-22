@@ -455,21 +455,28 @@ def test_three_roles_send_concurrently_and_ledger_uses_their_own_operations(work
     assert [item["ref"] for item in reusable] == [role_of(results[1], "check")["result_ref"]]
 
 
-def test_full_team_with_reviewers_registered_still_needs_the_chief_editor(workflow):
+def test_full_team_with_reviewers_and_chief_editor_needs_only_the_drafter_without_target(workflow):
     w = workflow
     options = w.client.get(w.base + "/team-tasks/options").json()
     full = next(item for item in options["modes"] if item["mode"] == "full_team")
     available = {item["kind"]: item["available"] for item in full["roles"]}
     assert available["character_causality"] and available["continuity"]
-    assert available["language_narrative"] and not available["chief_editor"]
+    # P2-05 registered the chief editor; only the drafter (P2-03) is still missing.
+    assert available["language_narrative"] and available["chief_editor"]
+    response = w.client.post(
+        w.base + "/team-tasks",
+        headers=w.headers,
+        json={"mode": "full_team", "idempotency_key": "team-full-0000"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["details"]["missing"] == ["主笔(P2-03)"]
     target = freeze(w)
     response = w.client.post(
         w.base + "/team-tasks",
         headers=w.headers,
         json={"mode": "full_team", "target_id": target["id"], "idempotency_key": "team-full-0001"},
     )
-    assert response.status_code == 422
-    assert response.json()["error"]["details"]["missing"] == ["总编裁决(P2-05)"]
+    assert response.status_code == 201, response.text
 
 
 def test_restart_marks_in_flight_reviews_interrupted_without_resending(workflow, monkeypatch):

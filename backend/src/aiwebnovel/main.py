@@ -104,7 +104,10 @@ from aiwebnovel.story_bible.web import (
 )
 from aiwebnovel.story_control.web import create_story_control_router
 from aiwebnovel.story_memory.web import create_story_memory_router
-from aiwebnovel.team_review.reviewer_web import create_team_review_router
+from aiwebnovel.team_review.reviewer_web import (
+    create_chief_ruling_router,
+    create_team_review_router,
+)
 from aiwebnovel.team_review.team_web import create_team_task_router
 from aiwebnovel.team_review.web import create_review_target_router
 from aiwebnovel.usage.budget_web import create_budget_router
@@ -689,6 +692,7 @@ def create_app(
     application.include_router(create_review_target_router(api_prefix=api_prefix))
     application.include_router(create_team_task_router(api_prefix=api_prefix))
     application.include_router(create_team_review_router(api_prefix=api_prefix))
+    application.include_router(create_chief_ruling_router(api_prefix=api_prefix))
     application.include_router(create_semantic_index_router(api_prefix=api_prefix))
     application.include_router(create_workbench_router(api_prefix=api_prefix))
     application.include_router(create_import_router(api_prefix=api_prefix))

@@ -23,15 +23,32 @@ REVIEWER_KINDS: tuple[ReviewerKind, ...] = (
     "continuity",
     "language_narrative",
 )
-OPERATIONS: dict[str, Literal["character_review", "continuity_review", "language_review"]] = {
+# P2-05: chapter-end and volume-end reviews (章末/卷末评审) reuse the reviewer record,
+# request and strict parse, with their own aspects, plan/summary material and rules.
+ARC_KINDS: tuple[str, ...] = ("chapter_review", "volume_review")
+ReviewOperation = Literal[
+    "character_review",
+    "continuity_review",
+    "language_review",
+    "chapter_review",
+    "volume_review",
+    "chief_editor_review",
+]
+OPERATIONS: dict[str, ReviewOperation] = {
     "character_causality": "character_review",
     "continuity": "continuity_review",
     "language_narrative": "language_review",
+    "chapter_review": "chapter_review",
+    "volume_review": "volume_review",
+    "chief_editor": "chief_editor_review",
 }
 LABELS = {
     "character_causality": "人物与因果",
     "continuity": "连续性",
     "language_narrative": "语言叙事",
+    "chapter_review": "章末评审",
+    "volume_review": "卷末评审",
+    "chief_editor": "总编裁决",
 }
 ASPECTS: dict[str, tuple[str, ...]] = {
     "character_causality": ("动机", "利益", "选择", "代价", "因果"),
@@ -45,6 +62,24 @@ ASPECTS: dict[str, tuple[str, ...]] = {
         "重复动作",
         "重复句",
         "跨章句式",
+    ),
+    "chapter_review": (
+        "开篇承诺",
+        "有效推进",
+        "紧张与舒缓",
+        "高潮代价",
+        "伏笔兑现",
+        "追读理由",
+        "套路重复",
+    ),
+    "volume_review": (
+        "开篇承诺",
+        "有效推进",
+        "紧张与舒缓",
+        "高潮代价",
+        "伏笔兑现",
+        "追读理由",
+        "套路重复",
     ),
 }
 # Which material sources each role receives (names from the P1-04 selection).
@@ -64,8 +99,16 @@ ROLE_SOURCES: dict[str, tuple[str, ...]] = {
         "due_threads",
     ),
     "language_narrative": ("character_situation", "previous_chapter"),
+    "chapter_review": ("previous_chapter", "due_threads", "open_actions"),
+    "volume_review": ("due_threads", "open_actions"),
 }
-ROLE_FACTS = {"character_causality": True, "continuity": True, "language_narrative": False}
+ROLE_FACTS = {
+    "character_causality": True,
+    "continuity": True,
+    "language_narrative": False,
+    "chapter_review": False,
+    "volume_review": False,
+}
 SOURCE_LABELS = {
     "character_situation": "处境",
     "character_knowledge": "认知与信息传播",
@@ -75,7 +118,43 @@ SOURCE_LABELS = {
     "previous_chapter": "上文",
     "due_threads": "到期伏笔",
     "story_memory": "已确认事实",
+    "volume_outline": "本卷章节与卷纲",
+    "book_plan": "全书分卷计划(主线、阶段与伏笔)",
+    "layered_summaries": "分层摘要",
 }
+PACING_LABELS = {
+    "quiet": "安静/收束",
+    "transition": "过渡",
+    "rising": "推进/升级",
+    "climax": "高潮",
+    "unknown": "难以判断",
+}
+QUIET_PACING = ("quiet", "transition")
+# Aspects a quiet chapter may legitimately leave low: never a certain conflict there.
+QUIET_ASPECTS = ("紧张与舒缓", "追读理由", "高潮代价")
+QUIET_DEMANDS = ("反转", "爆点", "高潮", "钩子", "悬念", "打脸")
+QUIET_NOTE = "安静或过渡章节可以合理收束，不要求每章反转或高潮; 已改为审美建议"
+# Reader expectation and commercial effect are hypotheses, never established facts.
+ASSUMPTION_WORDS = (
+    "读者期待",
+    "读者会",
+    "读者可能",
+    "读者反应",
+    "读者想",
+    "追读",
+    "留存",
+    "订阅",
+    "商业",
+    "市场",
+    "爽感",
+    "爽点",
+    "期待感",
+    "流量",
+    "付费",
+    "弃书",
+)
+ASSUMPTION_NOTE = "涉及读者期待或商业效果，只能作为假设(服务端标注)"
+ASSUMPTION_DOWNGRADE_NOTE = "假设不能定为确定冲突，已降为可能风险"
 NATURE_LABELS = {
     "fact_conflict": "事实冲突",
     "deliberate_lie": "故意谎言",
@@ -159,6 +238,20 @@ class ReviewReply(Strict):
     opinions: list[OpinionOut] = Field(max_length=MAX_OPINIONS)
 
 
+class ArcOpinionOut(OpinionOut):
+    # Reader expectation / commercial effect: a hypothesis, not a finding.
+    assumption: bool = False
+    assumption_note: str = Field(default="", max_length=500)
+
+
+class ArcReviewReply(Strict):
+    verdict: Literal["issues", "no_issues", "insufficient_evidence"]
+    summary: str = Field(max_length=1000)
+    # What this chapter/volume ending is for; a quiet ending is legitimate.
+    pacing: Literal["quiet", "transition", "rising", "climax", "unknown"]
+    opinions: list[ArcOpinionOut] = Field(max_length=MAX_OPINIONS)
+
+
 # ---------------------------------------------------------------------- views
 
 
@@ -186,6 +279,10 @@ class OpinionView(Strict):
     downgraded: bool
     downgrade_note: str | None
     locations: list[TargetLocation]
+    # P2-05 chapter/volume reviews only.
+    assumption: bool = False
+    assumption_note: str = ""
+    notes: list[str] = Field(default_factory=list)
 
 
 class MaterialSummary(Strict):
@@ -232,6 +329,9 @@ class TeamReviewView(Strict):
     verdict_label: str | None
     summary: str | None
     opinions: list[OpinionView]
+    # P2-05 chapter/volume reviews: the reviewer's reading of the ending's pacing.
+    pacing: str | None = None
+    pacing_label: str | None = None
     error: str | None
     raw_reply: str | None
     raw_reply_truncated: bool

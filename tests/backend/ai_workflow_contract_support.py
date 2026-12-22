@@ -77,6 +77,8 @@ STORY_MEMORY_OPERATIONS = {
     ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/roles/{role_key}/send"),
     # P2-04 reviewer records: read only (opinions, locations, frozen material, raw failures).
     ("GET", "/api/v1/chapters/{chapter_id}/team-reviews/{review_id}"),
+    # P2-05 chief editor rulings: read only (rulings per reviewer opinion, raw failures).
+    ("GET", "/api/v1/chapters/{chapter_id}/chief-rulings/{ruling_id}"),
 }
 
 BACKUP_OPERATIONS = {

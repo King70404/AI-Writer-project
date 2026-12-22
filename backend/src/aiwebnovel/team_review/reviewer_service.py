@@ -43,7 +43,11 @@ from aiwebnovel.ai_writing.errors import AIProviderUnavailable
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.story_memory.models import snapshot_model
 from aiwebnovel.team_review.reviewer_models import (
+    ARC_KINDS,
     ASPECTS,
+    ASSUMPTION_DOWNGRADE_NOTE,
+    ASSUMPTION_NOTE,
+    ASSUMPTION_WORDS,
     DISPOSITION_LABELS,
     JUDGEMENT_LABELS,
     LABELS,
@@ -52,11 +56,17 @@ from aiwebnovel.team_review.reviewer_models import (
     MAX_REPLY_CHARACTERS,
     NATURE_LABELS,
     OPERATIONS,
+    PACING_LABELS,
+    QUIET_ASPECTS,
+    QUIET_DEMANDS,
+    QUIET_NOTE,
+    QUIET_PACING,
     ROLE_FACTS,
     ROLE_SOURCES,
     SOURCE_LABELS,
     STATS_DOWNGRADE_NOTE,
     VERDICT_LABELS,
+    ArcReviewReply,
     EvidenceView,
     MaterialSummary,
     OpinionView,
@@ -85,6 +95,9 @@ from aiwebnovel.usage.attribution import usage_attribution
 Provider = Callable[
     [str | None, tuple[GenerationMessage, ...], int, ModelSnapshot | None], GeneratedText
 ]
+# P2-05: (chapter id, "chapter" | "volume") -> plan, outline and summary material, each
+# ``{"source", "text", "references"}``; reads saved author data only, never a model.
+ArcReader = Callable[[str, str], list[dict[str, Any]]]
 MAX_MATERIAL = 20_000
 
 COMMON_PROMPT = """你是长篇小说写作团队里的「{label}」审稿岗。你独立审阅 review_target.text，\
@@ -124,7 +137,26 @@ ROLE_PROMPTS = {
         "本岗查人物口吻、节奏、视角、套话、解释过度、重复动作、重复句和与上章重复的句式。"
         "structure_stats 是本地确定性统计，只是线索; 刻意的反复可建议保留。"
     ),
+    "chapter_review": (
+        "本岗是作者在章末显式发起的章评: 结合 story_material 里的本卷章节、全书分卷计划、"
+        "分层摘要与到期伏笔，查本章对开篇承诺的回应、有效推进、紧张与舒缓、高潮的代价、"
+        "伏笔兑现、追读理由和同类套路重复。"
+    ),
+    "volume_review": (
+        "本岗是作者在卷末显式发起的卷评: 结合 story_material 里的本卷章节、卷纲、全书分卷"
+        "计划、分层摘要与伏笔，查本卷对开篇承诺的兑现、有效推进、紧张与舒缓的节奏、"
+        "高潮代价、伏笔兑现、追读理由和全卷同类套路重复。"
+    ),
 }
+ARC_PROMPT = """
+章卷评审另外的要求:
+- 顶层再加 "pacing":"quiet|transition|rising|climax|unknown"，说明这一章(卷末)的收尾属于\
+安静收束、过渡、推进升级、高潮还是难以判断。
+- 安静章节可以合理收束，不能要求每章都有反转、爆点或钩子; 这类意见最多是审美建议。
+- 每条意见可加 "assumption":true|false 与 "assumption_note"。凡涉及读者期待、追读、留存、\
+商业效果的判断都只是假设，assumption 必须为 true，且不能是 certain_conflict。
+- story_material 中标"需重新核对"的摘要可能已过期; 资料缺失时用 insufficient_evidence。
+"""
 
 
 def _now() -> str:
@@ -151,7 +183,9 @@ class TeamReviewerService:
         material_verifier: SelectionVerifier | None,
         model_reader: Callable[[str | None], ModelSnapshot],
         provider: Provider,
+        arc_reader: ArcReader | None = None,
     ) -> None:
+        self._arc = arc_reader
         self._store = store
         self._target = target_reader
         self._material = material_reader
@@ -163,7 +197,7 @@ class TeamReviewerService:
 
     def prepare(self, kind: str, context: RoleContext) -> ReviewRow:
         """Freeze one reviewer request. Reads no other role's result; calls no model."""
-        if kind not in OPERATIONS:
+        if kind not in ROLE_SOURCES:
             raise TeamReviewConflict(("未知审稿岗位",))
         if context.target_id is None:
             raise TeamReviewConflict(("审阅岗位需要审稿对象",))
@@ -197,6 +231,11 @@ class TeamReviewerService:
             ):
                 facts_text = memory.text
                 fact_ids = list(dict.fromkeys(str(item[0]) for item in memory.references))
+        if kind in ARC_KINDS and self._arc is not None:
+            # P2-05: the book/volume plan (P1-06), layered summaries (P1-07) and the
+            # volume's chapter outline, as saved by the author; nothing is generated.
+            scope = "volume" if kind == "volume_review" else "chapter"
+            material.extend(self._arc(context.chapter_id, scope))
         size = sum(len(item["text"]) for item in material) + len(facts_text)
         if size > MAX_MATERIAL:
             raise TeamReviewConflict(
@@ -278,6 +317,7 @@ class TeamReviewerService:
         system = (
             COMMON_PROMPT.format(label=LABELS[row.kind], aspects="、".join(ASPECTS[row.kind]))
             + ROLE_PROMPTS[row.kind]
+            + (ARC_PROMPT if row.kind in ARC_KINDS else "")
         )
         return (
             GenerationMessage("system", system),
@@ -301,8 +341,14 @@ class TeamReviewerService:
         row.updated_at = _now()
         return self._store.save(row, expected)
 
+    @staticmethod
+    def _handles(kind: str) -> bool:
+        return kind in ROLE_SOURCES
+
     def send(self, chapter_id: str, review_id: str, cloud_consent: bool) -> ReviewRow:
         row = self._store.get(chapter_id, review_id)
+        if not self._handles(row.kind):
+            raise TeamReviewNotFound
         if row.payload["status"] != "ready" or row.payload["attempts"]:
             raise TeamReviewConflict(("每条审阅记录只能发送一次; 请重新准备",))
         model = row.payload["model"]
@@ -360,10 +406,16 @@ class TeamReviewerService:
     def _parse(self, row: ReviewRow, text: str) -> dict[str, Any]:
         if len(text) > MAX_REPLY_CHARACTERS:
             raise TeamReviewOutputInvalid
+        arc = row.kind in ARC_KINDS
         try:
-            reply = ReviewReply.model_validate_json(text)
+            reply: ReviewReply | ArcReviewReply = (
+                ArcReviewReply.model_validate_json(text)
+                if arc
+                else ReviewReply.model_validate_json(text)
+            )
         except (ValidationError, ValueError):
             raise TeamReviewOutputInvalid from None
+        pacing = reply.pacing if isinstance(reply, ArcReviewReply) else None
         if (reply.verdict == "issues" and not reply.opinions) or (
             reply.verdict == "no_issues" and reply.opinions
         ):
@@ -405,17 +457,25 @@ class TeamReviewerService:
             locations = locate(target, pieces, opinion.quote)
             if opinion.occurrence is not None:
                 locations = [item for item in locations if item.occurrence == opinion.occurrence]
-            opinions.append(
-                {
-                    **opinion.model_dump(),
-                    "judgement": judgement,
-                    "model_judgement": opinion.judgement,
-                    "downgraded": downgraded,
-                    "downgrade_note": STATS_DOWNGRADE_NOTE if downgraded else None,
-                    "locations": [item.model_dump() for item in locations],
-                }
-            )
-        return {"verdict": reply.verdict, "summary": reply.summary, "opinions": opinions}
+            entry = {
+                **opinion.model_dump(),
+                "judgement": judgement,
+                "model_judgement": opinion.judgement,
+                "downgraded": downgraded,
+                "downgrade_note": STATS_DOWNGRADE_NOTE if downgraded else None,
+                "locations": [item.model_dump() for item in locations],
+            }
+            if arc:
+                _arc_rules(entry, pacing or "unknown")
+            opinions.append(entry)
+        result: dict[str, Any] = {
+            "verdict": reply.verdict,
+            "summary": reply.summary,
+            "opinions": opinions,
+        }
+        if pacing is not None:
+            result["pacing"] = pacing
+        return result
 
     # ------------------------------------------------------------------ reads
 
@@ -438,10 +498,8 @@ class TeamReviewerService:
         }.get(status, "failed")
         current, note = self._current(row)
         result = row.payload.get("result")
-        findings = None if result is None else len(result["opinions"])
-        summary = (
-            "" if result is None else f"{VERDICT_LABELS[result['verdict']]} · {findings} 条意见"
-        )
+        findings = None if result is None else self._findings(result)
+        summary = "" if result is None else self._summary_of(result)
         return RoleResult(
             ref=row.id,
             state=state,  # type: ignore[arg-type]
@@ -453,6 +511,14 @@ class TeamReviewerService:
             model=dict(row.payload["model"]),
             created_at=row.updated_at,
         )
+
+    @staticmethod
+    def _findings(result: Mapping[str, Any]) -> int:
+        return len(result["opinions"])
+
+    @staticmethod
+    def _summary_of(result: Mapping[str, Any]) -> str:
+        return f"{VERDICT_LABELS[result['verdict']]} · {len(result['opinions'])} 条意见"
 
     def reusable(
         self, kind: str, context: RoleContext, model: Mapping[str, str | int]
@@ -474,6 +540,8 @@ class TeamReviewerService:
 
     def view(self, chapter_id: str, review_id: str) -> TeamReviewView:
         row = self._store.get(chapter_id, review_id)
+        if row.kind not in ROLE_SOURCES:
+            raise TeamReviewNotFound
         payload = row.payload
         current, note = self._current(row)
         target = payload["target"]
@@ -563,9 +631,18 @@ class TeamReviewerService:
                     downgraded=bool(item["downgraded"]),
                     downgrade_note=item.get("downgrade_note"),
                     locations=[TargetLocation.model_validate(loc) for loc in item["locations"]],
+                    assumption=bool(item.get("assumption", False)),
+                    assumption_note=str(item.get("assumption_note", "")),
+                    notes=list(item.get("notes", [])),
                 )
                 for item in opinions
             ],
+            pacing=None if result is None else result.get("pacing"),
+            pacing_label=(
+                None
+                if result is None or result.get("pacing") is None
+                else PACING_LABELS[result["pacing"]]
+            ),
             error=payload.get("error"),
             raw_reply=payload.get("raw_reply"),
             raw_reply_truncated=bool(payload.get("raw_reply_truncated")),
@@ -592,14 +669,42 @@ class TeamReviewerService:
         return count
 
 
+def _arc_rules(item: dict[str, Any], pacing: str) -> None:
+    """P2-05 chapter/volume rules the server enforces whatever the model replied."""
+    notes: list[str] = []
+    words = " ".join(str(item.get(key, "")) for key in ("impact", "suggestion", "uncertainty_note"))
+    if not item.get("assumption") and (
+        item["aspect"] == "追读理由" or any(word in words for word in ASSUMPTION_WORDS)
+    ):
+        item["assumption"] = True
+        item["assumption_note"] = item.get("assumption_note") or ASSUMPTION_NOTE
+        notes.append(ASSUMPTION_NOTE)
+    if item.get("assumption") and item["judgement"] == "certain_conflict":
+        item["judgement"] = "possible_risk"
+        notes.append(ASSUMPTION_DOWNGRADE_NOTE)
+    if (
+        pacing in QUIET_PACING
+        and (
+            item["aspect"] in QUIET_ASPECTS
+            or any(word in str(item.get("suggestion", "")) for word in QUIET_DEMANDS)
+        )
+        and item["judgement"] != "aesthetic"
+    ):
+        item["judgement"] = "aesthetic"
+        notes.append(QUIET_NOTE)
+    item["notes"] = notes
+
+
 class ReviewerRole:
-    """One of the three reviewer roles, registered on the P2-02 role registry."""
+    """A single reviewer role (P2-04 three reviewers, P2-05 chapter/volume reviews)."""
 
     def __init__(self, kind: str, service: TeamReviewerService) -> None:
         descriptions = {
             "character_causality": "查动机、利益、选择、代价与因果",
             "continuity": "查时间、位置、资源、关系、认知与信息传播",
             "language_narrative": "查口吻、节奏、视角、套话、解释过度、重复与跨章句式",
+            "chapter_review": "章末按需查开篇承诺、推进、张弛、高潮代价、伏笔、追读理由与套路",
+            "volume_review": "卷末按需查开篇承诺、推进、张弛、高潮代价、伏笔、追读理由与套路",
         }
         self.spec = RoleSpec(kind=kind, label=LABELS[kind], description=descriptions[kind])
         self._service = service
