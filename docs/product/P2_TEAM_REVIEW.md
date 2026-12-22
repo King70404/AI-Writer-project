@@ -305,7 +305,7 @@
 
 ## P2-05 章卷评审和总编裁决
 
-2026-12-22 · 分支 `codex/p2-05-chief-editor`，基线 `ff8b221`（P2-04 分支 `codex/p2-04-three-reviewers`，迁移链到 0040），迁移 `0041_add_chief_editor`（`down_revision` `0040_add_team_reviews`；并行的 P2-03 用 0039 接 0038，集成时统一改接），草稿 PR #__PR__（base `codex/p2-team-review`，依赖 #77）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估裁决与章评质量。
+2026-12-22 · 分支 `codex/p2-05-chief-editor`，基线 `ff8b221`（P2-04 分支 `codex/p2-04-three-reviewers`，迁移链到 0040），迁移 `0041_add_chief_editor`（`down_revision` `0040_add_team_reviews`；并行的 P2-03 用 0039 接 0038，集成时统一改接），草稿 PR #79（base `codex/p2-team-review`，依赖 #77）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估裁决与章评质量。
 
 ### 取舍：复用审阅记录，不建第二套
 

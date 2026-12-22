@@ -257,7 +257,7 @@ M7/V1 已验收：本地 Windows 单用户运行、SQLite 持久化、小说/设
 
 ## P2-05 章卷评审和总编裁决（分支，未合并）
 
-分支 `codex/p2-05-chief-editor`（基线 `ff8b221`，即 P2-04 分支；迁移 `0041_add_chief_editor`，`down_revision` 为 `0040_add_team_reviews`，与并行的 P2-03（0039）集成时统一改接；草稿 PR #__PR__，base `codex/p2-team-review`，依赖 #77，未合并、未跑 Windows 门禁与 E2E）。详见 [P2-05 实施记录](product/P2_TEAM_REVIEW.md#p2-05)。
+分支 `codex/p2-05-chief-editor`（基线 `ff8b221`，即 P2-04 分支；迁移 `0041_add_chief_editor`，`down_revision` 为 `0040_add_team_reviews`，与并行的 P2-03（0039）集成时统一改接；草稿 PR #79，base `codex/p2-team-review`，依赖 #77，未合并、未跑 Windows 门禁与 E2E）。详见 [P2-05 实施记录](product/P2_TEAM_REVIEW.md#p2-05)。
 
 - 已实现：总编岗注册后，指定审稿对象的完整团队可以创建并走通（三岗 → 总编）。总编只读三岗已完成的意见记录与冻结稿/资料，经计量网关单次请求；每条岗位意见必须恰好裁决一次（可合并重复），决定为采信/驳回/留给作者/要求补证，类别为确定冲突/可能风险/审美建议；服务端按证据而不是票数（无独立证据的意见再多也不能是确定冲突），读者期待与商业效果标为假设，岗位没提的问题只能作为“总编新增”要求补证；不产生通过结论；解析失败保留原文、不自动重试。章末/卷末评审作为作者显式发起的单项检查，读本卷章节与卷纲、全书分卷计划、分层摘要与到期伏笔，安静/过渡章节不要求反转。界面“查看总编裁决”逐条对应岗位意见，单项检查可选章卷评审。
 - 接口：新增 1 个（234 → 235）；表与触发器不变（65、64，复用 `team_reviews`）；用量操作新增 `chief_editor_review`、`chapter_review`、`volume_review`。
