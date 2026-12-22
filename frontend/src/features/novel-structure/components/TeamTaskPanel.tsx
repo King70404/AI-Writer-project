@@ -19,11 +19,16 @@ import {
   type TeamTaskClient,
 } from "../api/team-task";
 import {
-  REVIEWER_KINDS,
+  ARC_REVIEW_KINDS,
+  REVIEW_RECORD_KINDS,
   teamReviewClient,
   type TeamReviewClient,
 } from "../api/team-review";
+import { chiefRulingClient, type ChiefRulingClient } from "../api/chief-ruling";
+import { ChiefRulingPanel } from "./ChiefRulingPanel";
 import { TeamReviewOpinions } from "./TeamReviewOpinions";
+
+const VIEWABLE = ["completed", "reused", "failed", "timeout", "interrupted"];
 
 function optionKey(option: ReviewTargetOption): string {
   return `${option.kind}:${option.source_id ?? ""}:${option.item_ids.join(",")}`;
@@ -44,6 +49,7 @@ export function TeamTaskPanel({
   client = teamTaskClient,
   targetClient = reviewTargetClient,
   reviewClient = teamReviewClient,
+  chiefClient = chiefRulingClient,
 }: {
   readonly chapterId: string;
   readonly profileId: string | undefined;
@@ -51,6 +57,7 @@ export function TeamTaskPanel({
   readonly client?: TeamTaskClient;
   readonly targetClient?: ReviewTargetClient;
   readonly reviewClient?: TeamReviewClient;
+  readonly chiefClient?: ChiefRulingClient;
 }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<TeamOptions | null>(null);
@@ -262,6 +269,15 @@ export function TeamTaskPanel({
               </select>
             </label>
           ) : null}
+          {mode === "single_check" &&
+          (ARC_REVIEW_KINDS as readonly string[]).includes(checkKind) ? (
+            <p>
+              章卷评审：章末或卷末由作者按需发起，查开篇承诺、有效推进、紧张与舒缓、
+              高潮代价、伏笔兑现、追读理由和同类套路重复；会读取本卷章节与卷纲、
+              全书分卷计划与分层摘要（若已保存）。安静章节可以合理收束，不要求每章反转；
+              读者期待与商业效果只作假设。
+            </p>
+          ) : null}
           <p>{options.note}</p>
           <label>
             审稿对象
@@ -444,20 +460,23 @@ export function TeamTaskPanel({
                           {item.error ? ` · ${item.error}` : ""}
                           {item.note ? ` · ${item.note}` : ""}
                           {item.ref &&
-                          (REVIEWER_KINDS as readonly string[]).includes(
+                          (REVIEW_RECORD_KINDS as readonly string[]).includes(
                             role.kind,
                           ) &&
-                          [
-                            "completed",
-                            "reused",
-                            "failed",
-                            "timeout",
-                            "interrupted",
-                          ].includes(item.status) ? (
+                          VIEWABLE.includes(item.status) ? (
                             <TeamReviewOpinions
                               chapterId={chapterId}
                               reviewRef={item.ref}
                               client={reviewClient}
+                            />
+                          ) : null}
+                          {item.ref &&
+                          role.kind === "chief_editor" &&
+                          VIEWABLE.includes(item.status) ? (
+                            <ChiefRulingPanel
+                              chapterId={chapterId}
+                              rulingRef={item.ref}
+                              client={chiefClient}
                             />
                           ) : null}
                         </li>

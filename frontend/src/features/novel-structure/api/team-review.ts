@@ -1,5 +1,5 @@
 /**
- * P2-04 三岗独立审阅：读取一个审阅岗位（人物与因果、连续性、语言叙事）的记录。
+ * P2-04 三岗独立审阅与 P2-05 章末/卷末评审：读取一个审阅岗位的记录。
  * 只读，不发请求；意见只是记录，不代表通过或否决，是否修改由作者决定。
  */
 import { getJson } from "../../../api/client";
@@ -13,7 +13,11 @@ export const REVIEWER_KINDS = [
   "continuity",
   "language_narrative",
 ] as const;
-export type ReviewerKind = (typeof REVIEWER_KINDS)[number];
+/** P2-05 章末/卷末评审：作者按需发起的单项检查，记录形状与三岗相同。 */
+export const ARC_REVIEW_KINDS = ["chapter_review", "volume_review"] as const;
+/** 有可读审阅记录（“查看意见”）的岗位。 */
+export const REVIEW_RECORD_KINDS = [...REVIEWER_KINDS, ...ARC_REVIEW_KINDS];
+export type ReviewerKind = (typeof REVIEW_RECORD_KINDS)[number];
 export type TeamReviewStatus =
   "ready" | "running" | "completed" | "failed" | "interrupted";
 const STATUSES: readonly TeamReviewStatus[] = [
@@ -66,6 +70,11 @@ export interface ReviewOpinion {
   readonly downgraded: boolean;
   readonly downgrade_note: string | null;
   readonly locations: readonly ReviewLocation[];
+  /** P2-05 章卷评审：读者期待/追读等判断只作假设。 */
+  readonly assumption: boolean;
+  readonly assumption_note: string;
+  /** 服务端按规则调整判断时的说明（如安静章节不要求反转）。 */
+  readonly notes: readonly string[];
 }
 export interface ReviewStatsLine {
   readonly kind: string;
@@ -100,6 +109,8 @@ export interface TeamReview {
   readonly verdict_label: string | null;
   readonly summary: string | null;
   readonly opinions: readonly ReviewOpinion[];
+  /** P2-05 章卷评审对收尾节奏的判断（安静/过渡/推进/高潮/难以判断）。 */
+  readonly pacing_label: string | null;
   readonly error: string | null;
   readonly raw_reply: string | null;
   readonly raw_reply_truncated: boolean;
@@ -165,7 +176,7 @@ export function parseTeamReview(
   const target = obj(item.target);
   return {
     id: ref,
-    kind: oneOf(item.kind, REVIEWER_KINDS),
+    kind: oneOf(item.kind, REVIEW_RECORD_KINDS),
     label: str(item.label),
     status: oneOf(item.status, STATUSES),
     model: {
@@ -229,8 +240,12 @@ export function parseTeamReview(
         downgraded: bool(entry.downgraded),
         downgrade_note: nstr(entry.downgrade_note),
         locations: list(entry.locations).map(location),
+        assumption: bool(entry.assumption),
+        assumption_note: str(entry.assumption_note),
+        notes: list(entry.notes).map(str),
       };
     }),
+    pacing_label: nstr(item.pacing_label),
     error: nstr(item.error),
     raw_reply: nstr(item.raw_reply),
     raw_reply_truncated: bool(item.raw_reply_truncated),

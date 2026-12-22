@@ -23,7 +23,10 @@ export type UsageOperation =
   | "story_closure"
   | "character_review"
   | "continuity_review"
-  | "language_review";
+  | "language_review"
+  | "chief_editor_review"
+  | "chapter_review"
+  | "volume_review";
 export type AttemptStatus =
   "running" | "completed" | "failed" | "timeout" | "interrupted";
 export type UsageSource = "provider_reported" | "unknown";
@@ -45,6 +48,9 @@ export const OPERATION_LABELS: Record<UsageOperation, string> = {
   character_review: "人物与因果审阅",
   continuity_review: "连续性审阅",
   language_review: "语言叙事审阅",
+  chief_editor_review: "总编裁决",
+  chapter_review: "章末评审",
+  volume_review: "卷末评审",
 };
 export const STATUS_LABELS: Record<AttemptStatus, string> = {
   running: "进行中",

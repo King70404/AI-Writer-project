@@ -29,7 +29,7 @@ function where(locations: readonly ReviewLocation[]): string {
 }
 
 /**
- * P2-04 一个审阅岗位的意见：点击“查看意见”才读取，不发请求。
+ * P2-04/P2-05 一个审阅岗位（含章末/卷末评审）的意见：点击“查看意见”才读取，不发请求。
  * 失败时显示原始回复；意见只是记录，不代表通过或否决。
  */
 export function TeamReviewOpinions({
@@ -99,6 +99,12 @@ export function TeamReviewOpinions({
           </p>
           <p>{review.independence_note}</p>
           {review.summary ? <p>摘要：{review.summary}</p> : null}
+          {review.pacing_label ? (
+            <p>
+              收尾节奏：{review.pacing_label}
+              （安静章节可以合理收束，不要求每章反转）
+            </p>
+          ) : null}
           {review.opinions.length ? (
             <ol>
               {review.opinions.map((item, index) => (
@@ -115,6 +121,14 @@ export function TeamReviewOpinions({
                     {item.judgement_label} · 处理意见：{item.disposition_label}
                   </p>
                   {item.downgraded ? <p>{item.downgrade_note}</p> : null}
+                  {item.assumption ? (
+                    <p>
+                      假设：{item.assumption_note || "涉及读者期待或商业效果"}
+                    </p>
+                  ) : null}
+                  {item.notes.map((note) => (
+                    <p key={note}>说明：{note}</p>
+                  ))}
                   <p>
                     证据：
                     {item.evidence
