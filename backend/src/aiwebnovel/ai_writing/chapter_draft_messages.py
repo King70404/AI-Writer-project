@@ -1,5 +1,6 @@
 """Single source for chapter draft previews, estimates, request snapshots and sends."""
 
+from aiwebnovel.ai_writing.action_draft import brief_text, system_prompt
 from aiwebnovel.ai_writing.application.models import GenerationMessage
 from aiwebnovel.ai_writing.application.services import (
     CONTINUE_PROMPT,
@@ -22,7 +23,9 @@ def freeze(draft: ChapterDraft, attempt: int) -> DraftRequest:
     """Keep the actual messages. Only the immutable original context is shared."""
     ids = pending_ids(draft)
     target = draft.rewrite_index
-    if target is None:
+    if target is None and draft.mode != "segment":
+        prompt = system_prompt(draft, step_upper(draft))
+    elif target is None:
         prompt = (
             CONTINUE_PROMPT + "本次任务是章节候选稿:在作者确认的单章范围内，逐段续写当前章节。"
             "只推进紧接本次候选稿之后的下一小段，不要重复已有内容，不要把整章剩余情节压缩在一段内。"
@@ -42,6 +45,8 @@ def freeze(draft: ChapterDraft, attempt: int) -> DraftRequest:
         DraftMessage(role="system", content=prompt + DATA_BOUNDARY),
         DraftMessage(role="user", content=None),
     ]
+    if draft.mode != "segment" and draft.action_brief is not None:
+        messages.append(DraftMessage(role="user", content=brief_text(draft.action_brief)))
     adopted = [segment_text(draft.segments[i]) for i in adopted_ids(draft)]
     if adopted:
         messages.append(

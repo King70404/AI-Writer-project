@@ -15,15 +15,30 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import uuid4
 
+from aiwebnovel.ai_writing.action_draft import (
+    ActionReplyInvalid,
+    brief,
+    chapter_status,
+    parse_reply,
+)
 from aiwebnovel.ai_writing.application.context import ChapterWritingContextBuilder
-from aiwebnovel.ai_writing.application.models import GeneratedText, SelectionManifest
+from aiwebnovel.ai_writing.application.models import (
+    GeneratedText,
+    GenerationMessage,
+    SelectionManifest,
+)
 from aiwebnovel.ai_writing.application.selection import SelectionVerifier
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
 from aiwebnovel.ai_writing.chapter_draft_editor import layout, segment_hash
 from aiwebnovel.ai_writing.chapter_draft_messages import messages, thaw
 from aiwebnovel.ai_writing.chapter_draft_models import (
+    ACTION_CAPS,
+    ACTION_DEFAULTS,
+    CHAPTER_GOAL_DEFAULT,
     EVIDENCE_LIMIT,
-    MAX_SEGMENT_EDIT_CHARACTERS,
+    MAX_ACTION_DRAFT_CHARACTERS,
+    MAX_DRAFT_CHARACTERS,
+    MAX_SEGMENTS,
     SEGMENT_MIN_CHARACTERS,
     AdoptChapterDraft,
     ChapterDraft,
@@ -33,12 +48,15 @@ from aiwebnovel.ai_writing.chapter_draft_models import (
     ChapterDraftSummary,
     ChapterDraftView,
     DraftFailure,
+    DraftMode,
     DraftSegment,
     DraftStatus,
     FrozenContext,
     SegmentAction,
+    edit_limit,
     has_quota,
     remaining,
+    step_minimum,
     step_upper,
 )
 from aiwebnovel.ai_writing.errors import AIContextChanged, AIProviderUnavailable
@@ -48,7 +66,7 @@ from aiwebnovel.novel_structure.application.queries import GetChapterContentQuer
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
 from aiwebnovel.novel_structure.identifiers import ChapterId
 from aiwebnovel.story_memory.models import snapshot_model
-from aiwebnovel.usage.attribution import usage_attribution
+from aiwebnovel.usage.attribution import UsageOperation, usage_attribution
 from aiwebnovel.usage.budget import BudgetRefused, SendEstimate
 
 Estimator = Callable[..., SendEstimate]
@@ -65,7 +83,11 @@ class ChapterDraftStore(Protocol):
         self, chapter_id: str, draft_id: str, expected_version: int | None
     ) -> tuple[ChapterDraft, int, DraftStatus]: ...
 
-    def finish(self, chapter_id: str, draft_id: str, segment: DraftSegment) -> ChapterDraft: ...
+    def finish(
+        self, chapter_id: str, draft_id: str, segment: DraftSegment, reply: str | None = None
+    ) -> ChapterDraft: ...
+
+    def bind_target(self, chapter_id: str, draft_id: str, target_id: str) -> None: ...
 
     def fail(self, chapter_id: str, draft_id: str, failure: DraftFailure) -> ChapterDraft: ...
 
@@ -126,6 +148,7 @@ def _view(draft: ChapterDraft, version: int) -> ChapterDraftView:
             "next_request_preview": "\n\n".join(
                 f"[{item.role}]\n{item.content}" for item in messages(draft)
             ),
+            "chapter_status": chapter_status(draft),
         }
     )
 
@@ -143,7 +166,54 @@ def _summary(draft: ChapterDraft, version: int) -> ChapterDraftSummary:
         writing_job_id=draft.writing_job_id,
         scene_target=draft.scene_target,
         created_at=draft.created_at,
+        mode=draft.mode,
+        team_task_id=draft.team_task_id,
     )
+
+
+def _lengths(
+    mode: DraftMode,
+    max_segments: int,
+    max_output_characters: int | None,
+    length_min: int | None,
+    length_max: int | None,
+    length_cap: int | None,
+    chapter_min: int | None,
+    chapter_max: int | None,
+) -> dict[str, int | None]:
+    """Validate the author's length goals; short segments keep the 200-300 contract."""
+    if mode == "segment":
+        if any(
+            v is not None for v in (length_min, length_max, length_cap, chapter_min, chapter_max)
+        ):
+            raise ChapterDraftInvalid
+        total = MAX_DRAFT_CHARACTERS if max_output_characters is None else max_output_characters
+        if not SEGMENT_MIN_CHARACTERS <= total <= MAX_DRAFT_CHARACTERS:
+            raise ChapterDraftInvalid
+        return {"max_output_characters": total}
+    low, high, cap = ACTION_DEFAULTS[mode]
+    low = length_min if length_min is not None else low
+    high = length_max if length_max is not None else max(high, low)
+    cap = length_cap if length_cap is not None else max(cap, high)
+    goal_low = chapter_min if chapter_min is not None else CHAPTER_GOAL_DEFAULT[0]
+    goal_high = chapter_max if chapter_max is not None else max(CHAPTER_GOAL_DEFAULT[1], goal_low)
+    if not (1 <= low <= high <= cap <= ACTION_CAPS[mode] and 1 <= goal_low <= goal_high):
+        raise ChapterDraftInvalid
+    total = (
+        min(MAX_ACTION_DRAFT_CHARACTERS, cap * max_segments)
+        if max_output_characters is None
+        else max_output_characters
+    )
+    if not 1 <= total <= MAX_ACTION_DRAFT_CHARACTERS:
+        raise ChapterDraftInvalid
+    return {
+        "max_output_characters": total,
+        "length_min": low,
+        "length_max": high,
+        "length_cap": cap,
+        "chapter_min": goal_low,
+        "chapter_max": goal_high,
+    }
 
 
 class ChapterDraftService:
@@ -172,13 +242,20 @@ class ChapterDraftService:
         *,
         profile_id: str,
         instruction: str = "",
-        max_segments: int = 10,
-        max_output_characters: int = 3000,
+        max_segments: int = MAX_SEGMENTS,
+        max_output_characters: int | None = None,
         writing_job_id: str | None = None,
         scene_id: str | None = None,
         scene_version: str | None = None,
         story_event_id: str | None = None,
         branch_id: str | None = None,
+        mode: DraftMode = "segment",
+        length_min: int | None = None,
+        length_max: int | None = None,
+        length_cap: int | None = None,
+        chapter_min: int | None = None,
+        chapter_max: int | None = None,
+        team_task_id: str | None = None,
     ) -> ChapterDraftView:
         """Freeze the chapter's saved revision, context and quota; never calls a model."""
         chapter_id = str(ChapterId.parse(chapter_id))
@@ -186,6 +263,18 @@ class ChapterDraftService:
             scene_version is None
         ):
             raise ChapterDraftInvalid
+        if mode not in ("segment", "unit", "chapter") or not 1 <= max_segments <= MAX_SEGMENTS:
+            raise ChapterDraftInvalid
+        lengths = _lengths(
+            mode,
+            max_segments,
+            max_output_characters,
+            length_min,
+            length_max,
+            length_cap,
+            chapter_min,
+            chapter_max,
+        )
         before = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
         context = self._context_builder.build(
             chapter_id,
@@ -207,8 +296,11 @@ class ChapterDraftService:
             model=snapshot_model(self._models(profile_id)),
             instruction=instruction,
             max_segments=max_segments,
-            max_output_characters=max_output_characters,
             attempts=0,
+            max_output_characters=int(lengths.pop("max_output_characters") or 0),
+            mode=mode,
+            base_characters=None if mode == "segment" else _count(before.content),
+            team_task_id=team_task_id,
             generated_characters=0,
             base_revision_id=before.current_revision_id,
             base_version=before.concurrency_version,
@@ -240,6 +332,9 @@ class ChapterDraftService:
             created_at=now,
             updated_at=now,
         )
+        if mode != "segment":
+            # P2-03: freeze the action brief from the P1-03 scene goal before any send.
+            draft = draft.model_copy(update={**lengths, "action_brief": brief(draft.scene_target)})
         return _view(*self._store.create(draft))
 
     def get(self, chapter_id: str, draft_id: str) -> ChapterDraftView:
@@ -280,8 +375,10 @@ class ChapterDraftService:
         draft, _, previous = self._store.claim(chapter_id, draft_id, expected_version)
         limit = step_upper(draft)
         model = self._model(draft)
+        # P2-03: action units and the team drafter are metered as ``action_draft``.
+        operation: UsageOperation = "chapter_draft" if draft.mode == "segment" else "action_draft"
         try:
-            with usage_attribution("chapter_draft", draft.id, chapter_id=chapter_id):
+            with usage_attribution(operation, draft.id, chapter_id=chapter_id):
                 generated = self._provider(model.id, thaw(draft, draft.requests[-1]), limit, model)
         except BudgetRefused:
             # Refused locally before sending: the request is returned, nothing was charged.
@@ -300,19 +397,27 @@ class ChapterDraftService:
             if isinstance(error, DomainError):
                 raise
             raise AIProviderUnavailable from None
-        text = generated.text if type(generated) is GeneratedText else ""
+        raw = generated.text if type(generated) is GeneratedText else ""
+        text, action = raw, None
+        code = "ChapterDraftOutputInvalid"
+        if draft.mode != "segment" and draft.rewrite_index is None:
+            # Strict JSON (text, stop reason, scene state, self-check); never retried.
+            code = "ActionDraftOutputInvalid"
+            try:
+                text, action = parse_reply(raw, draft, limit, edit_limit(draft))
+            except ActionReplyInvalid:
+                text = ""
         count = _count(text)
-        minimum = 1 if draft.rewrite_index is not None else SEGMENT_MIN_CHARACTERS
-        if not minimum <= count <= limit or len(text) > MAX_SEGMENT_EDIT_CHARACTERS:
-            # The wrong-length reply is kept as evidence; the draft stops here.
+        if not step_minimum(draft) <= count <= limit or len(text) > edit_limit(draft):
+            # The wrong-length or malformed reply is kept as evidence; the draft stops here.
             return self._store.fail(
                 chapter_id,
                 draft_id,
                 DraftFailure(
                     attempt=draft.attempts,
-                    error="ChapterDraftOutputInvalid",
-                    evidence=text[:EVIDENCE_LIMIT],
-                    evidence_truncated=len(text) > EVIDENCE_LIMIT,
+                    error=code,
+                    evidence=raw[:EVIDENCE_LIMIT],
+                    evidence_truncated=len(raw) > EVIDENCE_LIMIT,
                     at=_now(),
                 ),
             )
@@ -325,7 +430,9 @@ class ChapterDraftService:
                 text=text,
                 characters=count,
                 model=generated.model,
+                action=action,
             ),
+            None if action is None else raw,
         )
 
     def send(
@@ -399,6 +506,15 @@ class ChapterDraftService:
                 chapter_id, draft_id, index, expected_version, action, text, split_at
             )
         )
+
+    def request_messages(self, chapter_id: str, draft_id: str) -> tuple[GenerationMessage, ...]:
+        """The exact messages of the next request (pre-send estimate); sends nothing."""
+        draft, _ = self._store.get(str(ChapterId.parse(chapter_id)), draft_id)
+        return messages(draft)
+
+    def bind_target(self, chapter_id: str, draft_id: str, target_id: str) -> None:
+        """Record the review target frozen from this draft's output (P2-03 drafter role)."""
+        self._store.bind_target(str(ChapterId.parse(chapter_id)), draft_id, target_id)
 
     def recover_interrupted(self) -> None:
         """Call once during exclusive application startup, never per request."""
