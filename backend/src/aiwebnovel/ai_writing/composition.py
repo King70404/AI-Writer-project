@@ -146,6 +146,7 @@ def compose_ai_workflow(
         "review_targets",
         "team_tasks",
         "team_role_attempts",
+        "team_reviews",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -458,6 +459,9 @@ def compose_ai_workflow(
         memory.review_targets = targets
         memory.target_reader = targets.get
         from aiwebnovel.team_review.consistency_role import ConsistencyReviewRole
+        from aiwebnovel.team_review.reviewer_models import REVIEWER_KINDS
+        from aiwebnovel.team_review.reviewer_persistence import SqlAlchemyTeamReviewStore
+        from aiwebnovel.team_review.reviewer_service import ReviewerRole, TeamReviewerService
         from aiwebnovel.team_review.roles import RoleRegistry
         from aiwebnovel.team_review.team_persistence import SqlAlchemyTeamTaskStore
         from aiwebnovel.team_review.team_service import TeamTaskService
@@ -467,6 +471,20 @@ def compose_ai_workflow(
         # first registered role; P2-03..06 register theirs on the same registry.
         roles = RoleRegistry()
         roles.register(ConsistencyReviewRole(memory))
+        # P2-04: three independent reviewers, each with its own material share, record,
+        # usage operation and single request; none reads another reviewer's opinion.
+        reviewers = TeamReviewerService(
+            SqlAlchemyTeamReviewStore(session_factory, projects),
+            targets.get,
+            material.select,
+            material.verify,
+            read_model,
+            generate,
+        )
+        for kind in REVIEWER_KINDS:
+            roles.register(ReviewerRole(kind, reviewers))
+        # Requests left in flight are marked interrupted before the coordinator reconciles.
+        reviewers.recover()
         team = TeamTaskService(
             SqlAlchemyTeamTaskStore(session_factory, projects),
             roles,
@@ -477,6 +495,7 @@ def compose_ai_workflow(
         )
         team.recover_interrupted()
         memory.team_tasks = team
+        memory.team_reviews = reviewers
         return (
             service,
             gateway,

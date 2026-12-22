@@ -140,10 +140,15 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
     assert options.status_code == 200 and options.headers["cache-control"] == "no-store"
     modes = {item["mode"]: item for item in options.json()["modes"]}
     assert modes["single_check"]["available"] and modes["single_check"]["needs_target"]
+    # P2-04: a single check may pick any registered reviewer role.
     assert [item["kind"] for item in modes["single_check"]["check_kinds"] if item["available"]] == [
-        "consistency"
+        "consistency",
+        "character_causality",
+        "continuity",
+        "language_narrative",
     ]
-    assert not modes["full_team"]["available"] and "主笔" in modes["full_team"]["missing"]
+    assert not modes["full_team"]["available"]
+    assert modes["full_team"]["missing"] == ["主笔", "总编裁决"]
     assert (
         modes["full_team"]["planned_requests"] == 5
         and "14 次" in modes["full_team"]["cost_example"]
@@ -153,13 +158,8 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
     # A mode with an unregistered role is refused, never run with fewer roles.
     refused = create(w, 422, mode="full_team", target_id=target["id"])
     assert refused["error"]["code"] == "TEAM_ROLE_UNAVAILABLE"
-    assert any("人物与因果" in item for item in refused["error"]["details"]["missing"])
-    assert (
-        create(w, 422, mode="single_check", check_kind="continuity", target_id=target["id"])[
-            "error"
-        ]["code"]
-        == "TEAM_ROLE_UNAVAILABLE"
-    )
+    # With a target the full team needs no drafter; it still lacks the chief editor.
+    assert refused["error"]["details"]["missing"] == ["总编裁决(P2-05)"]
     assert create(w, 422)["error"]["code"] == "TEAM_TASK_INVALID"  # single check needs a target
     assert create(w, 422, target_id=target["id"], cost_limit="1")["error"]["code"] == (
         "TEAM_TASK_INVALID"
@@ -615,6 +615,8 @@ def test_full_team_runs_only_independent_roles_together_and_names_shared_models(
         "chief_editor": FakeRole("chief_editor", "总编裁决", provider),
     }
     for handler in roles.values():
+        # Replace the registered role of the same kind (P2-04 reviewers) with a test double.
+        service.registry._handlers.pop(handler.spec.kind, None)
         handler._model = lambda local=local: {
             key: local[key]
             for key in ("id", "name", "kind", "base_url", "model", "max_output_tokens")

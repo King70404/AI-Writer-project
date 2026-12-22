@@ -151,6 +151,8 @@ class StoryMemoryService:
         self.target_reader: Callable[[str, str], ReviewTargetView] | None = None
         # P2-02: the team task coordinator, attached at composition.
         self.team_tasks: object | None = None
+        # P2-04: the three independent reviewer roles' records, attached at composition.
+        self.team_reviews: object | None = None
 
     def observe_writes(self, observer: Callable[[object, str], None]) -> None:
         """P1-08: let the derived record index follow fact writes in their transaction."""

@@ -133,6 +133,7 @@ def test_model_registry_is_exact_idempotent_and_uses_shared_metadata() -> None:
         "review_targets",
         "team_tasks",
         "team_role_attempts",
+        "team_reviews",
     }
     assert "alembic_version" not in first.tables
     assert all(table.metadata is first for table in first.tables.values())
@@ -172,7 +173,7 @@ def test_domain_import_does_not_register_models_or_create_database(tmp_path: Pat
             "outline_heads,outline_revisions,outlines,plan_proposals,"
             "project_budget_revisions,project_heads,project_revisions,projects,"
             "review_targets,semantic_index_entries,semantic_index_settings,"
-            "story_agenda_revisions,story_bible_heads,story_bible_revisions,story_bibles,story_closures,story_control_revisions,story_entity_revisions,story_impact_reviews,story_index_states,story_knowledge_revisions,story_memory_revisions,story_record_index,story_record_sources,story_simulations,story_summary_revisions,team_role_attempts,team_tasks,timeline_proposals,"
+            "story_agenda_revisions,story_bible_heads,story_bible_revisions,story_bibles,story_closures,story_control_revisions,story_entity_revisions,story_impact_reviews,story_index_states,story_knowledge_revisions,story_memory_revisions,story_record_index,story_record_sources,story_simulations,story_summary_revisions,team_reviews,team_role_attempts,team_tasks,timeline_proposals,"
             "volume_heads,volume_revisions,volumes,writing_job_budgets,writing_job_runs,writing_job_scene_marks,writing_jobs,writing_references,writing_rule_versions"
         ),
     ]

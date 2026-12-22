@@ -23,6 +23,7 @@ from aiwebnovel.story_memory.models import (
     MemoryNotFound,
 )
 from aiwebnovel.story_memory.web import get_memory_service
+from aiwebnovel.team_review.reviewer_models import TeamReviewConflict, TeamReviewNotFound
 from aiwebnovel.team_review.roles import TeamRoleUnavailable
 from aiwebnovel.team_review.target_models import ReviewTargetNotFound
 from aiwebnovel.team_review.team_models import (
@@ -67,6 +68,13 @@ def _error(error: DomainError) -> AppError:
             status_code=409,
             details={"reasons": list(error.reasons)[:20]},
         )
+    if isinstance(error, TeamReviewConflict):
+        return AppError(
+            code="TEAM_REVIEW_CONFLICT",
+            message=error.message,
+            status_code=409,
+            details={"reasons": list(error.reasons)[:20]},
+        )
     if isinstance(error, TeamRolesMissing):
         return AppError(
             code="TEAM_ROLE_UNAVAILABLE",
@@ -100,6 +108,7 @@ def _error(error: DomainError) -> AppError:
         TeamTaskNotFound: (404, "TEAM_TASK_NOT_FOUND"),
         TeamConsentRequired: (403, "TEAM_CLOUD_CONSENT_REQUIRED"),
         TeamRoleUnavailable: (422, "TEAM_ROLE_UNAVAILABLE"),
+        TeamReviewNotFound: (404, "TEAM_REVIEW_NOT_FOUND"),
         ReviewTargetNotFound: (404, "REVIEW_TARGET_NOT_FOUND"),
         MemoryConflict: (409, "MEMORY_CONFLICT"),
         MemoryInvalid: (422, "MEMORY_INVALID"),

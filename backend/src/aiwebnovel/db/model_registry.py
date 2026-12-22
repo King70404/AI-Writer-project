@@ -69,6 +69,7 @@ STORY_RECORD_INDEX_TABLE_NAMES = frozenset(
 )
 REVIEW_TARGET_TABLE_NAMES = frozenset({"review_targets"})
 TEAM_TASK_TABLE_NAMES = frozenset({"team_tasks", "team_role_attempts"})
+TEAM_REVIEW_TABLE_NAMES = frozenset({"team_reviews"})
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -107,6 +108,7 @@ BUSINESS_TABLE_NAMES = (
     | STORY_RECORD_INDEX_TABLE_NAMES
     | REVIEW_TARGET_TABLE_NAMES
     | TEAM_TASK_TABLE_NAMES
+    | TEAM_REVIEW_TABLE_NAMES
 )
 
 
@@ -175,6 +177,7 @@ def load_model_metadata() -> MetaData:
     from aiwebnovel.story_control.simulation_persistence import StorySimulationRecord
     from aiwebnovel.story_control.timeline_extraction_persistence import TimelineProposalRecord
     from aiwebnovel.story_memory.persistence import StoryMemoryRevisionRecord
+    from aiwebnovel.team_review.reviewer_persistence import TeamReviewRecord
     from aiwebnovel.team_review.target_persistence import ReviewTargetRecord
     from aiwebnovel.team_review.team_persistence import (
         TeamRoleAttemptRecord,
@@ -232,6 +235,7 @@ def load_model_metadata() -> MetaData:
         ReviewTargetRecord,
         TeamTaskRecord,
         TeamRoleAttemptRecord,
+        TeamReviewRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

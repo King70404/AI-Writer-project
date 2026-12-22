@@ -66,7 +66,8 @@ class ModelUsageAttemptRecord(Base):
             "operation IN ('generation','reference_analysis','story_review','connection_check',"
             "'method_trial','plan_proposal','foreshadow_extraction',"
             "'chapter_draft','semantic_index','timeline_extraction','story_simulation',"
-            "'book_blueprint','story_closure')",
+            "'book_blueprint','story_closure','character_review','continuity_review',"
+            "'language_review')",
             name="ck_model_usage_operation",
         ),
         CheckConstraint("model_kind IN ('local','cloud')", name="ck_model_usage_kind"),

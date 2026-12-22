@@ -87,6 +87,7 @@ def test_registry_contains_exactly_authorized_business_tables() -> None:
         "review_targets",
         "team_tasks",
         "team_role_attempts",
+        "team_reviews",
     }
     assert "alembic_version" not in metadata.tables
 
