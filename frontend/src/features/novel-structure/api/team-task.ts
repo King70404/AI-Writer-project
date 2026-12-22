@@ -172,6 +172,18 @@ export interface TeamTask {
     readonly roles: readonly string[];
   }[];
   readonly independence_note: string;
+  /** P2-03：创建时给主笔的设置；未给为 null。 */
+  readonly drafter: DrafterSettings | null;
+}
+/** P2-03：团队任务里主笔的写法、要求与长度（留空用默认值）。 */
+export interface DrafterSettings {
+  readonly mode: "unit" | "chapter";
+  readonly instruction: string;
+  readonly length_min: number | null;
+  readonly length_max: number | null;
+  readonly length_cap: number | null;
+  readonly chapter_min: number | null;
+  readonly chapter_max: number | null;
 }
 export interface TeamModeOption {
   readonly mode: TeamMode;
@@ -309,6 +321,26 @@ function role(value: unknown): TeamRole {
   };
 }
 
+function length(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    invalid();
+  return value;
+}
+function drafterSettings(value: unknown): DrafterSettings {
+  const item = obj(value);
+  if (item.mode !== "unit" && item.mode !== "chapter") invalid();
+  return {
+    mode: item.mode,
+    instruction: str(item.instruction),
+    length_min: length(item.length_min),
+    length_max: length(item.length_max),
+    length_cap: length(item.length_cap),
+    chapter_min: length(item.chapter_min),
+    chapter_max: length(item.chapter_max),
+  };
+}
+
 export function parseTeamTask(value: unknown, chapter: string): TeamTask {
   const item = obj(value);
   if (item.chapter_id !== chapter) invalid();
@@ -385,6 +417,10 @@ export function parseTeamTask(value: unknown, chapter: string): TeamTask {
       };
     }),
     independence_note: str(item.independence_note),
+    drafter:
+      item.drafter === null || item.drafter === undefined
+        ? null
+        : drafterSettings(item.drafter),
   };
 }
 
@@ -492,6 +528,13 @@ export interface CreateTeamTaskInput {
   readonly cost_limit: string | null;
   readonly currency: string | null;
   readonly idempotency_key: string;
+  /** 只在计划含主笔时给（快速起草，或无审稿对象的完整团队）。 */
+  readonly drafter?: {
+    readonly mode: "unit" | "chapter";
+    readonly instruction: string;
+    readonly length_min?: number;
+    readonly length_max?: number;
+  };
 }
 
 export const teamTaskClient = {
@@ -519,6 +562,7 @@ export const teamTaskClient = {
         cost_limit: input.cost_limit,
         currency: input.currency,
         idempotency_key: input.idempotency_key,
+        ...(input.drafter ? { drafter: input.drafter } : {}),
       },
       (value) => parseTeamTask(value, chapter),
     ),
