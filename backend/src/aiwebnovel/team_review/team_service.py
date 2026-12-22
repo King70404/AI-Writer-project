@@ -196,20 +196,18 @@ class TeamTaskService:
         self, task: TaskRow, role: dict[str, Any], attempts: list[AttemptRow]
     ) -> RoleContext:
         dependencies: dict[str, RoleResult] = {}
-        output = task.payload.get("target_id")
         for key in role["depends_on"]:
             done = [row for row in self._of(attempts, key) if row.status in DONE]
             if done:
                 last = done[-1]
-                result = RoleResult(
+                dependencies[key] = RoleResult(
                     ref=str(last.payload.get("ref")),
                     state="completed",
                     summary=str(last.payload.get("summary") or ""),
                     findings=last.payload.get("findings"),
                     output_target_id=last.payload.get("output_target_id"),
                 )
-                dependencies[key] = result
-                output = result.output_target_id or output
+        output = self._input_target(task, role, attempts)
         return RoleContext(
             project_id=task.project_id,
             chapter_id=task.chapter_id,
@@ -220,6 +218,24 @@ class TeamTaskService:
             dependencies=dependencies,
             settings=dict(task.payload.get("drafter") or {}) if role["kind"] == "drafter" else {},
         )
+
+    def _input_target(
+        self, task: TaskRow, role: dict[str, Any], attempts: list[AttemptRow]
+    ) -> str | None:
+        """The review target a role reads: a dependency's own output (the draft a drafter
+        froze), else the target its dependencies read, else the task's target.
+
+        Integration A: in a full team without a given target the chief editor depends only
+        on the reviewers, who produce no draft; it must still read the drafter's target,
+        so the target passes through roles that only review."""
+        output = task.payload.get("target_id")
+        for key in role["depends_on"]:
+            done = [row for row in self._of(attempts, key) if row.status in DONE]
+            if not done:
+                continue
+            produced = done[-1].payload.get("output_target_id")
+            output = produced or self._input_target(task, self._role(task, key), attempts) or output
+        return output
 
     def _state(
         self, task: TaskRow, role: dict[str, Any], attempts: list[AttemptRow]
