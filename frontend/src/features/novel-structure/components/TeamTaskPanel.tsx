@@ -18,6 +18,12 @@ import {
   type TeamTask,
   type TeamTaskClient,
 } from "../api/team-task";
+import {
+  REVIEWER_KINDS,
+  teamReviewClient,
+  type TeamReviewClient,
+} from "../api/team-review";
+import { TeamReviewOpinions } from "./TeamReviewOpinions";
 
 function optionKey(option: ReviewTargetOption): string {
   return `${option.kind}:${option.source_id ?? ""}:${option.item_ids.join(",")}`;
@@ -37,12 +43,14 @@ export function TeamTaskPanel({
   disabled,
   client = teamTaskClient,
   targetClient = reviewTargetClient,
+  reviewClient = teamReviewClient,
 }: {
   readonly chapterId: string;
   readonly profileId: string | undefined;
   readonly disabled: boolean;
   readonly client?: TeamTaskClient;
   readonly targetClient?: ReviewTargetClient;
+  readonly reviewClient?: TeamReviewClient;
 }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<TeamOptions | null>(null);
@@ -50,6 +58,7 @@ export function TeamTaskPanel({
   const [tasks, setTasks] = useState<readonly TeamTask[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [mode, setMode] = useState<TeamMode>("single_check");
+  const [checkKind, setCheckKind] = useState("consistency");
   const [targetKey, setTargetKey] = useState("");
   const [limit, setLimit] = useState("");
   const [currency, setCurrency] = useState("CNY");
@@ -120,6 +129,7 @@ export function TeamTaskPanel({
     const created = await client.create(chapterId, {
       mode,
       target_id: targetId,
+      check_kind: mode === "single_check" ? checkKind : null,
       profile_id: profileId,
       cost_limit: limit.trim() ? limit.trim() : null,
       currency: limit.trim() ? currency : null,
@@ -231,6 +241,26 @@ export function TeamTaskPanel({
               {modeOption.description}计划 {modeOption.planned_requests}{" "}
               次请求（每岗 1 次，重试另计）。{modeOption.cost_example}
             </p>
+          ) : null}
+          {mode === "single_check" && modeOption?.check_kinds.length ? (
+            <label>
+              检查岗位
+              <select
+                value={checkKind}
+                onChange={(event) => setCheckKind(event.target.value)}
+              >
+                {modeOption.check_kinds.map((item) => (
+                  <option
+                    key={item.kind}
+                    value={item.kind}
+                    disabled={!item.available}
+                  >
+                    {item.label}
+                    {item.available ? "" : "（未接入）"}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : null}
           <p>{options.note}</p>
           <label>
@@ -413,6 +443,23 @@ export function TeamTaskPanel({
                             : ""}
                           {item.error ? ` · ${item.error}` : ""}
                           {item.note ? ` · ${item.note}` : ""}
+                          {item.ref &&
+                          (REVIEWER_KINDS as readonly string[]).includes(
+                            role.kind,
+                          ) &&
+                          [
+                            "completed",
+                            "reused",
+                            "failed",
+                            "timeout",
+                            "interrupted",
+                          ].includes(item.status) ? (
+                            <TeamReviewOpinions
+                              chapterId={chapterId}
+                              reviewRef={item.ref}
+                              client={reviewClient}
+                            />
+                          ) : null}
                         </li>
                       ))}
                     </ul>

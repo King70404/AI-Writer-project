@@ -183,6 +183,12 @@ export interface TeamModeOption {
   readonly planned_requests: number;
   readonly cost_example: string;
   readonly roles: readonly { label: string; available: boolean }[];
+  /** 单项检查可选的岗位（P2-04 起含三个审阅岗位）。 */
+  readonly check_kinds: readonly {
+    kind: string;
+    label: string;
+    available: boolean;
+  }[];
 }
 export interface TeamOptions {
   readonly chapter_id: string;
@@ -412,6 +418,14 @@ export function parseTeamOptions(value: unknown, chapter: string): TeamOptions {
             available: bool(roleItem.available),
           };
         }),
+        check_kinds: list(mode.check_kinds).map((entry) => {
+          const kindItem = obj(entry);
+          return {
+            kind: str(kindItem.kind),
+            label: str(kindItem.label),
+            available: bool(kindItem.available),
+          };
+        }),
       };
     }),
   };
@@ -488,6 +502,8 @@ async function post<T>(
 export interface CreateTeamTaskInput {
   readonly mode: TeamMode;
   readonly target_id: string | null;
+  /** 单项检查的岗位；省略为一致性评审。 */
+  readonly check_kind?: string | null;
   readonly profile_id: string;
   readonly cost_limit: string | null;
   readonly currency: string | null;
@@ -515,6 +531,9 @@ export const teamTaskClient = {
       {
         mode: input.mode,
         target_id: input.target_id,
+        ...(input.mode === "single_check" && input.check_kind
+          ? { check_kind: input.check_kind }
+          : {}),
         profile_id: input.profile_id,
         cost_limit: input.cost_limit,
         currency: input.currency,
