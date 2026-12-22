@@ -438,3 +438,44 @@
 - 章卷评审只读已保存的计划与摘要（缺失时只说明缺失），不自动生成摘要；卷评不逐章读全卷正文，只看卷纲、章纲、摘要与当前审稿对象；同类套路重复只靠模型阅读，没有跨章统计。
 - 裁决没有“作者采纳/驳回”记录，也没有从裁决跳到正文位置或生成修改候选（属 P2-06）；返修多轮与总编再裁决未做。主笔（P2-03）未接入，未指定审稿对象的完整团队仍不能创建。
 - 无 Playwright E2E，未跑 Windows 门禁。
+
+<a id="p2-integ-a"></a>
+
+## 集成 A（P2-01..05，仅门禁，勿合并）
+
+2026-12-22 · 分支 `codex/p2-integ-a`，草稿 PR #80（base `codex/p2-team-review`），作为 P2-06 的基线。未合并，未跑 Windows 门禁与 Playwright E2E。
+
+### 组成与迁移链
+
+- 从 `4d375c7`（#79 P2-05，链上含 #75 P2-01 `8d7c968`、#76 P2-02 `7989e87`、#77 P2-04 `ff8b221`）以合并提交并入 #78 P2-03（`11804e5`）。
+- 迁移链：0036 → 0037 → 0038 → `0039_add_action_draft_usage` → `0040_add_team_reviews` → `0041_add_chief_editor`。0040 的 `down_revision` 由 `0038_add_team_tasks` 改为 `0039_add_action_draft_usage`；0040、0041 重建 `model_usage_attempts` 操作约束时的“上一状态”都加入 `action_draft`，所以升级不会丢掉 0039 加的种类，降级也恢复到含 `action_draft` 的上一状态。当前迁移仍为 `0041_add_chief_editor`。
+- 实测（临时 SQLite）：升级到 0041 → 降到 0040 → 0039 → 0038 → 再升到 0041 每步成功；表 65/65/64/64/65、迁移内触发器 64/64/62/62/64，账本约束在 0041 含 `action_draft` 与六种审阅操作，在 0039 只多 `action_draft`，在 0038 不含。有 `action_draft` 用量时降到 0038 仍被拒（`test_action_drafter`）。
+- 计数：生产 API **235**、业务表 **65**、触发器 **64**（P2-03 不增接口、表与触发器，与 P2-05 分支相同）。
+
+### 冲突处理
+
+- 组合根依次注册主笔（P2-03）、三岗（P2-04）、章卷评审与总编（P2-05）；整章稿的中断恢复仍在三岗与团队任务恢复之前。
+- 用量操作：后端枚举、账本检查约束、前端 `usage.ts` 类型与标签同时保留 `action_draft`（“主笔按行动写作”）与六种审阅操作。
+- 测试预期：完整团队现在“可用、无缺岗”，不指定审稿对象也可创建（首岗为主笔）；指定审稿对象时不含主笔。`test_team_tasks` 不再能用真实注册表演示缺岗拒绝，改由 `test_team_full_flow` 临时移除总编岗验证“缺岗拒绝、不缩减、不建任务”。
+- 文档：本记录与功能现状矩阵的 P2-03、P2-04、P2-05 各节原样保留（P2-03/04/05 节中“完整团队不能创建 / 主笔未接入”等说法是各自分支当时的状态，以本节为准）。
+
+### 集成中发现并修正的问题
+
+完整团队不指定审稿对象时，计划为“主笔 → 三岗 → 总编”，总编只依赖三岗。协调器原先只把**直接依赖**产出的审稿对象交给岗位；三岗不产出稿件，于是总编拿到的审稿对象为空，准备被拒（409 `TEAM_REVIEW_CONFLICT`“总编裁决需要审稿对象”）。改为 `TeamTaskService._input_target` 沿依赖链传递：依赖岗位自己产出的对象优先，否则取该依赖所读的对象，最后才是任务指定的对象。指定审稿对象的完整团队与单项检查行为不变。
+
+### 端到端测试
+
+新增 `tests/backend/test_team_full_flow.py`（2 项，真实迁移的 SQLite 与 HTTP，只替换网关传输）：
+
+- 完整团队、不指定审稿对象：主笔完成前三岗与总编准备都被拒、零请求；主笔一次请求后冻结 `chapter_draft` 审稿对象；三岗各一次、总编一次，共 5 次请求，用量依次 `action_draft`、`character_review`、`continuity_review`、`language_review`、`chief_editor_review`，账本 `task_id` 分别是各岗记录 id；四条审阅/裁决记录都指向主笔冻结的同一审稿对象；总编裁决可读取；正文不变。
+- 移除总编岗后完整团队创建被拒（`TEAM_ROLE_UNAVAILABLE`，缺“总编裁决(P2-05)”），不建任务。
+
+### 测试
+
+只在 Linux 跑定向测试（假传输，未调用任何真实或付费模型），全部通过：后端 `test_team_full_flow`（2）、`test_action_drafter`（8）、`test_chief_editor`（9）、`test_three_reviewers`（8）、`test_team_tasks`（10）、`test_review_targets`（6）、`test_usage_ledger`（19）、`test_chapter_drafts`（21）、`test_scene_goal`（8）、`test_writing_context_composition`（3）、`test_migrations`（2）、`test_ai_workflow_upgrade`（28）、`test_author_backup_service`（72）、`test_author_backup_http`（25）、`test_export_application`（6）、`test_export_http`（5）、`test_novel_structure_migration`（5），以及 OpenAPI/清单类（`test_ai_writing_http` 38、`test_novel_structure_http_contracts` 56、character/project/project list/story bible/revision history 的 OpenAPI 测试、`test_project_application_services` 13）。ruff check/format、mypy `--platform win32`（358 个文件）通过。`tests/architecture`：78 失败 / 258 通过 / 1 跳过，失败清单与 `4d375c7` 基线逐条相同（Linux 上需要 powershell 的已知基线）。前端 tsc、eslint、prettier 通过，vitest 10 个文件 108 项通过（action-drafter、team-task、team-reviewers、chief-editor、review-target、chapter-draft、candidate-edit-budget-drafts、candidate-comparison-usage、model-usage-layout、usage-csv）。
+
+### 未做与已知限制
+
+- 未跑全量后端、Windows 门禁与 Playwright E2E；未在真实模型上验证完整团队。
+- 团队任务界面没有为“完整团队端到端”新增前端测试；前端只按选项接口显示缺岗，未改代码。
+- 返修（P2-06）未接入；各分支节列出的未做项仍然有效。
