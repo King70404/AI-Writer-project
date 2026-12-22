@@ -33,6 +33,9 @@ ReviewOperation = Literal[
     "chapter_review",
     "volume_review",
     "chief_editor_review",
+    "revision",
+    "revision_recheck",
+    "revision_rerule",
 ]
 OPERATIONS: dict[str, ReviewOperation] = {
     "character_causality": "character_review",
@@ -41,6 +44,10 @@ OPERATIONS: dict[str, ReviewOperation] = {
     "chapter_review": "chapter_review",
     "volume_review": "volume_review",
     "chief_editor": "chief_editor_review",
+    # P2-06 revision rounds (定向返修、返修复核、总编再裁决).
+    "revision": "revision",
+    "revision_recheck": "revision_recheck",
+    "revision_rerule": "revision_rerule",
 }
 LABELS = {
     "character_causality": "人物与因果",
@@ -49,6 +56,9 @@ LABELS = {
     "chapter_review": "章末评审",
     "volume_review": "卷末评审",
     "chief_editor": "总编裁决",
+    "revision": "定向返修",
+    "revision_recheck": "返修复核",
+    "revision_rerule": "总编再裁决",
 }
 ASPECTS: dict[str, tuple[str, ...]] = {
     "character_causality": ("动机", "利益", "选择", "代价", "因果"),

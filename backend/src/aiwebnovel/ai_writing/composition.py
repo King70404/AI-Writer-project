@@ -155,9 +155,10 @@ def compose_ai_workflow(
         for item in inspector.get_check_constraints("ai_workflow_candidates")
     ):
         raise AIWorkflowSchemaRequired
-    # Revision 0040 has the same tables but cannot keep chief editor or arc review records.
+    # Revisions 0040/0041 have the same tables but cannot keep chief editor or arc review
+    # records (0040) or P2-06 revision, recheck and re-ruling records (0041).
     if not any(
-        item["name"] == "ck_team_review_kind" and "chief_editor" in item["sqltext"]
+        item["name"] == "ck_team_review_kind" and "revision_rerule" in item["sqltext"]
         for item in inspector.get_check_constraints("team_reviews")
     ):
         raise AIWorkflowSchemaRequired
@@ -508,6 +509,16 @@ def compose_ai_workflow(
             roles.register(ReviewerRole(arc_kind, reviewers))
         chief = ChiefEditorService(review_store, targets.get, read_model, generate)
         roles.register(ChiefEditorRole(chief))
+        from aiwebnovel.team_review.revision_models import REVISION_KINDS
+        from aiwebnovel.team_review.revision_service import RevisionRole, RevisionService
+
+        # P2-06: revision rounds (revise, recheck, re-rule) share the same store; a revised
+        # version is frozen as a review target through the target service (no model call).
+        revisions = RevisionService(
+            review_store, targets.get, read_model, generate, targets.freeze_revision
+        )
+        for revision_kind in REVISION_KINDS:
+            roles.register(RevisionRole(revision_kind, revisions))
         # Requests left in flight are marked interrupted before the coordinator reconciles.
         reviewers.recover()
         team = TeamTaskService(
@@ -522,6 +533,9 @@ def compose_ai_workflow(
         memory.team_tasks = team
         memory.team_reviews = reviewers
         memory.chief_editor = chief
+        from aiwebnovel.team_review.revision_cycle import RevisionCycleService
+
+        memory.revision_cycle = RevisionCycleService(team, revisions, targets.get)
         return (
             service,
             gateway,

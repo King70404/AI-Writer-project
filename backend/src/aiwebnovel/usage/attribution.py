@@ -32,6 +32,9 @@ UsageOperation = Literal[
     "chief_editor_review",
     "chapter_review",
     "volume_review",
+    "revision",
+    "revision_recheck",
+    "revision_rerule",
 ]
 
 

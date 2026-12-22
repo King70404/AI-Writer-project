@@ -677,6 +677,18 @@ class ReviewTargetService:
             if chapter.current_revision_id != target.baseline_revision_id:
                 return "changed", ["正文已修改，旧意见不再是当前正文的结论"], None
             return "current", [], None
+        if target.kind == "revision":
+            # P2-06: a revised version is the draft exactly while the version it patched is.
+            try:
+                base = self._repository.get(
+                    target.project_id, target.chapter_id, str(target.source_id)
+                )
+            except DomainError:
+                return "changed", ["所返修的版本已不可读取"], None
+            status, reasons, note = self._status(base, chapter)
+            if status != "current":
+                return "changed", [f"所返修的版本已改变: {item}" for item in reasons], note
+            return "current", [], note
         try:
             built = self._build(
                 chapter, target.kind, target.source_id, list(target.item_ids), None, None
@@ -708,6 +720,86 @@ class ReviewTargetService:
                 "dependency_note": note,
             }
         )
+
+    def freeze_revision(
+        self,
+        chapter_id: str,
+        base_id: str,
+        revision_id: str,
+        label: str,
+        text: str,
+        spans: Sequence[tuple[int, int, int]],
+    ) -> ReviewTargetView:
+        """P2-06: freeze a revision round's patched text as a new target (no model call).
+
+        ``spans`` are the patches as (start, end, new length) in the base text, sorted and
+        disjoint; pieces keep their order and keys, shifted by the patches before them. The
+        new target copies the base's baseline, context, protection, scene goal and sources;
+        it is current exactly while the base is current, and is never adopted here.
+        """
+        chapter = self._chapter(chapter_id)
+        base = self._repository.get(chapter.project_id, chapter.chapter_id, base_id)
+        if self._status(base, chapter)[0] != "current":
+            raise ReviewTargetChanged(["所返修的版本已不是当前稿"])
+        if not text.strip() or len(text) > MAX_TARGET_CHARACTERS:
+            raise ReviewTargetInvalid
+        pieces: list[TargetPiece] = []
+        for piece in base.pieces:
+
+            def shift(offset: int) -> int:
+                return offset + sum(
+                    length - (end - start) for start, end, length in spans if end <= offset
+                )
+
+            start, end = shift(piece.start), shift(piece.end)
+            touched = any(piece.start <= a and b <= piece.end for a, b, _ in spans)
+            inner = text[start:end]
+            pieces.append(
+                piece.model_copy(
+                    update={
+                        "origin": "revision" if touched else piece.origin,
+                        "version": sha256(inner)[:16] if touched else piece.version,
+                        "sha256": sha256(inner),
+                        "start": start,
+                        "end": end,
+                        # Patched text is not the saved text: no chapter offsets.
+                        "source_offset": None if touched else piece.source_offset,
+                    }
+                )
+            )
+        data = {
+            "kind": "revision",
+            "base": base.id,
+            "base_fingerprint": base.fingerprint,
+            "revision": revision_id,
+            "text": text,
+            "pieces": [item.model_dump() for item in pieces],
+        }
+        target = base.model_copy(
+            update={
+                "id": str(uuid4()),
+                "kind": "revision",
+                "label": label[:300],
+                "source_id": base.id,
+                "item_ids": [revision_id],
+                "range_start_utf16": None,
+                "range_end_utf16": None,
+                "text": text,
+                "characters": non_whitespace(text),
+                "pieces": pieces,
+                "fingerprint": fingerprint(data),
+                "created_at": _now(),
+            }
+        )
+        target = ReviewTarget.model_validate(target.model_dump())
+
+        def validate() -> None:
+            again = self._chapter(chapter_id)
+            if self._status(base, again)[0] != "current":
+                raise ReviewTargetChanged(["所返修的版本在冻结时已改变"])
+
+        stored, _ = self._repository.add(target, validate)
+        return self._view(stored, chapter)
 
     def get(self, chapter_id: str, target_id: str) -> ReviewTargetView:
         chapter = self._chapter(chapter_id)

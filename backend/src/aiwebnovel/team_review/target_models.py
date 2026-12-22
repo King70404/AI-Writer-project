@@ -29,7 +29,12 @@ from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
 
 TargetKind = Literal[
-    "manuscript", "segment_candidate", "chapter_draft", "selection_rewrite", "external_candidate"
+    "manuscript",
+    "segment_candidate",
+    "chapter_draft",
+    "selection_rewrite",
+    "external_candidate",
+    "revision",
 ]
 KIND_LABELS: dict[str, str] = {
     "manuscript": "已保存正文",
@@ -37,6 +42,8 @@ KIND_LABELS: dict[str, str] = {
     "chapter_draft": "整章候选稿",
     "selection_rewrite": "选区新稿",
     "external_candidate": "外部交回候选",
+    # P2-06: a revision round's patched version of another target (never adopted here).
+    "revision": "返修版本",
 }
 TargetStatus = Literal["current", "changed"]
 
@@ -78,7 +85,7 @@ class TargetPiece(Strict):
 
     key: str = Field(max_length=120)
     label: str = Field(max_length=200)
-    origin: Literal["manuscript", "model", "author_edit", "external"]
+    origin: Literal["manuscript", "model", "author_edit", "external", "revision"]
     # The piece's own version: chapter revision, candidate edit id, segment hash, text hash.
     version: str = Field(max_length=120)
     sha256: Digest

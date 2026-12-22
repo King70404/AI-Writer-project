@@ -72,7 +72,8 @@ STORY_RECORD_INDEX_REVISION = "0036_add_story_record_index"
 REVIEW_TARGET_REVISION = "0037_add_review_targets"
 TEAM_TASK_REVISION = "0038_add_team_tasks"
 TEAM_REVIEW_REVISION = "0040_add_team_reviews"
-CURRENT_REVISION = "0041_add_chief_editor"
+CHIEF_EDITOR_REVISION = "0041_add_chief_editor"
+CURRENT_REVISION = "0042_add_revision_rounds"
 
 SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -531,6 +532,7 @@ SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
         - TEAM_REVIEW_TABLE_NAMES,
         TEAM_TASK_REVISION: BUSINESS_TABLE_NAMES - TEAM_REVIEW_TABLE_NAMES,
         TEAM_REVIEW_REVISION: BUSINESS_TABLE_NAMES,
+        CHIEF_EDITOR_REVISION: BUSINESS_TABLE_NAMES,
         CURRENT_REVISION: BUSINESS_TABLE_NAMES,
         CONNECTION_CHECK_REVISION: BUSINESS_TABLE_NAMES
         - STORY_RECORD_INDEX_TABLE_NAMES
@@ -584,6 +586,7 @@ def expected_columns(revision: str, table: str) -> set[str]:
         revision
         not in (
             CURRENT_REVISION,
+            CHIEF_EDITOR_REVISION,
             TEAM_REVIEW_REVISION,
             TEAM_TASK_REVISION,
             REVIEW_TARGET_REVISION,
@@ -600,6 +603,7 @@ def expected_columns(revision: str, table: str) -> set[str]:
         columns -= {"basis", "evidence_kind", "evidence_id", "scene_version"}
     if revision not in (
         CURRENT_REVISION,
+        CHIEF_EDITOR_REVISION,
         TEAM_REVIEW_REVISION,
         TEAM_TASK_REVISION,
         REVIEW_TARGET_REVISION,

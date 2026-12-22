@@ -126,7 +126,14 @@ KNOWN_KINDS: dict[str, tuple[str, str]] = {
     "chapter_review": ("章末评审", "P2-05"),
     "volume_review": ("卷末评审", "P2-05"),
     "revision": ("定向返修", "P2-06"),
+    "revision_recheck": ("返修复核", "P2-06"),
+    "revision_rerule": ("总编再裁决", "P2-06"),
 }
+
+# P2-06: at most three revision rounds after the chief editor's ruling; each round is one
+# revision, one independent recheck and one re-ruling (three requests, three permissions).
+MAX_REVISION_ROUNDS = 3
+REVISION_ROUND_KINDS = ("revision", "revision_recheck", "revision_rerule")
 
 MODE_LABELS = {"quick_draft": "快速起草", "single_check": "单项检查", "full_team": "完整团队"}
 SINGLE_CHECK_KINDS = (
@@ -152,6 +159,23 @@ def plan_roles(mode: str, check_kind: str | None, has_target: bool) -> tuple[Pla
         *lead,
         *(PlannedRole(kind, kind, upstream) for kind in reviewers),
         PlannedRole("chief_editor", "chief_editor", reviewers),
+    )
+
+
+def plan_revision_round(number: int) -> tuple[PlannedRole, ...]:
+    """The roles one revision round appends to a full team (P2-06).
+
+    Round ``n`` revises what the previous ruling (the chief editor, or round ``n-1``'s
+    re-ruling) left open, then an independent recheck reads the new version and the chief
+    editor rules again. The plan is fixed: a missing kind refuses the round, never shrinks it.
+    """
+    if not 1 <= number <= MAX_REVISION_ROUNDS:
+        raise ValueError("revision rounds are numbered 1..3")
+    upstream = "chief_editor" if number == 1 else f"rerule_{number - 1}"
+    return (
+        PlannedRole(f"revision_{number}", "revision", (upstream,)),
+        PlannedRole(f"recheck_{number}", "revision_recheck", (f"revision_{number}",)),
+        PlannedRole(f"rerule_{number}", "revision_rerule", (f"recheck_{number}",)),
     )
 
 

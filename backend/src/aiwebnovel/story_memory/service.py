@@ -155,6 +155,8 @@ class StoryMemoryService:
         self.team_reviews: object | None = None
         # P2-05: the chief editor's rulings over the reviewers' records.
         self.chief_editor: object | None = None
+        # P2-06: revision cycle (rounds, versions, author decisions) over full team tasks.
+        self.revision_cycle: object | None = None
 
     def observe_writes(self, observer: Callable[[object, str], None]) -> None:
         """P1-08: let the derived record index follow fact writes in their transaction."""

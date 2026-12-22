@@ -79,6 +79,11 @@ STORY_MEMORY_OPERATIONS = {
     ("GET", "/api/v1/chapters/{chapter_id}/team-reviews/{review_id}"),
     # P2-05 chief editor rulings: read only (rulings per reviewer opinion, raw failures).
     ("GET", "/api/v1/chapters/{chapter_id}/chief-rulings/{ruling_id}"),
+    # P2-06 revision cycle: reads and author choices never call a model; round requests
+    # go through ".../roles/{role_key}/send" one permission at a time.
+    ("GET", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/revision"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/revision/rounds"),
+    ("POST", "/api/v1/chapters/{chapter_id}/team-tasks/{task_id}/revision/decisions"),
 }
 
 BACKUP_OPERATIONS = {

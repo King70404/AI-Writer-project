@@ -30,12 +30,15 @@ from aiwebnovel.novel_structure.application.models import ChapterContentSnapshot
 from aiwebnovel.story_memory.models import snapshot_model
 from aiwebnovel.team_review.roles import (
     KNOWN_KINDS,
+    MAX_REVISION_ROUNDS,
     MODE_LABELS,
+    REVISION_ROUND_KINDS,
     SINGLE_CHECK_KINDS,
     PlannedRole,
     RoleContext,
     RoleRegistry,
     RoleResult,
+    plan_revision_round,
     plan_roles,
 )
 from aiwebnovel.team_review.target_models import KIND_LABELS, ReviewTargetView
@@ -216,8 +219,23 @@ class TeamTaskService:
             profile_id=role["profile_id"],
             target_id=output,
             dependencies=dependencies,
-            settings=dict(task.payload.get("drafter") or {}) if role["kind"] == "drafter" else {},
+            settings=self._settings(task, role),
         )
+
+    @staticmethod
+    def _settings(task: TaskRow, role: dict[str, Any]) -> dict[str, Any]:
+        if role["kind"] == "drafter":
+            return dict(task.payload.get("drafter") or {})
+        if role["kind"] in REVISION_ROUND_KINDS and role.get("round") is not None:
+            # P2-06: the round's chosen issues, frozen on the task when the round started.
+            return dict(
+                next(
+                    item
+                    for item in task.payload.get("revision_rounds", [])
+                    if item["round"] == role["round"]
+                )
+            )
+        return {}
 
     def _input_target(
         self, task: TaskRow, role: dict[str, Any], attempts: list[AttemptRow]
@@ -1106,6 +1124,151 @@ class TeamTaskService:
                 row.payload["note"] = "任务已在请求进行中取消; 结果仅作记录"
 
         _, task, attempts = self._store.mutate(chapter_id, task_id, finish)
+        return self._view(task, attempts)
+
+    # ------------------------------------------------------------------ P2-06 revision
+
+    def snapshot(self, chapter_id: str, task_id: str) -> tuple[TaskRow, list[AttemptRow]]:
+        """The stored task and attempts (read only) for the revision cycle view."""
+        return self._store.get(chapter_id, task_id)
+
+    def done_ref(self, attempts: list[AttemptRow], key: str) -> str | None:
+        done = [row for row in self._of(attempts, key) if row.status in DONE]
+        return None if not done else str(done[-1].payload.get("ref"))
+
+    def ruling_role(self, task: TaskRow) -> str:
+        """The role whose ruling the next revision round starts from."""
+        used = len(task.payload.get("revision_rounds", []))
+        return "chief_editor" if used == 0 else f"rerule_{used}"
+
+    def revision_blockers(
+        self, task: TaskRow, attempts: list[AttemptRow], read: bool = True
+    ) -> list[str]:
+        """Why a new revision round cannot start now (empty when it can)."""
+        reasons: list[str] = []
+        if task.mode != "full_team":
+            return ["只有完整团队在总编裁决后可以定向返修"]
+        if task.status != "active":
+            reasons.append("团队任务已暂停或取消")
+        used = len(task.payload.get("revision_rounds", []))
+        if used >= MAX_REVISION_ROUNDS:
+            reasons.append(f"已用满 {MAX_REVISION_ROUNDS} 轮返修; 各版本保留供作者选择")
+            return reasons
+        key = self.ruling_role(task)
+        if self.done_ref(attempts, key) is None:
+            reasons.append(
+                "等待总编裁决完成" if key == "chief_editor" else f"等待第 {used} 轮再裁决完成"
+            )
+            return reasons
+        role = self._role(task, key)
+        if read and self.registry.has(role["kind"]):
+            ctx = self._context(task, role, attempts)
+            outcome = self.registry.get(role["kind"]).read(ctx, str(self.done_ref(attempts, key)))
+            if outcome.stale:
+                reasons.append(f"裁决对应的稿件已改变: {outcome.stale_note or '审稿对象已改变'}")
+        return reasons
+
+    def revision_missing(self, task: TaskRow) -> tuple[str, ...]:
+        """Round roles not registered: the round is refused, never shrunk."""
+        used = len(task.payload.get("revision_rounds", []))
+        if used >= MAX_REVISION_ROUNDS:
+            return ()
+        return tuple(
+            f"{KNOWN_KINDS[item.kind][0]}({KNOWN_KINDS[item.kind][1]})"
+            for item in plan_revision_round(used + 1)
+            if not self.registry.has(item.kind)
+        )
+
+    def add_revision_round(
+        self,
+        chapter_id: str,
+        task_id: str,
+        version: int,
+        entry: dict[str, Any],
+        profile_id: str | None,
+        check: Callable[[TaskRow, list[AttemptRow]], None],
+    ) -> TeamTaskView:
+        """Append one revision round (revision, recheck, re-ruling) to a full team.
+
+        The plan is fixed: a missing role refuses the round (never shrinks it) and every
+        appended role still needs its own preparation and permission for its one request.
+        """
+
+        def apply(task: TaskRow, attempts: list[AttemptRow], _: JobReader) -> None:
+            if task.version != version:
+                raise TeamTaskConflict(("团队任务已变化，请刷新后再操作",))
+            used = len(task.payload.get("revision_rounds", []))
+            planned = plan_revision_round(used + 1) if used < MAX_REVISION_ROUNDS else ()
+            missing = tuple(
+                f"{KNOWN_KINDS[item.kind][0]}({KNOWN_KINDS[item.kind][1]})"
+                for item in planned
+                if not self.registry.has(item.kind)
+            )
+            if missing:
+                raise TeamRolesMissing(missing)
+            blockers = self.revision_blockers(task, attempts, read=False)
+            if blockers:
+                raise TeamTaskConflict(tuple(blockers))
+            check(task, attempts)
+            prior = self._role(task, self.ruling_role(task))
+            profile = profile_id or prior["profile_id"]
+            model = self._snapshot(profile)
+            number = used + 1
+            for item in planned:
+                task.payload["roles"].append(
+                    {
+                        "key": item.key,
+                        "kind": item.kind,
+                        "label": f"{self.registry.label(item.kind)}(第 {number} 轮)",
+                        "depends_on": list(item.depends_on),
+                        "profile_id": profile,
+                        "model": dict(model),
+                        "round": number,
+                    }
+                )
+            now = _now()
+            task.payload.setdefault("revision_rounds", []).append(
+                {
+                    **entry,
+                    "round": number,
+                    "ruling_role": prior["key"],
+                    "ruling_ref": self.done_ref(attempts, prior["key"]),
+                    "started_at": now,
+                }
+            )
+            task.version += 1
+            task.updated_at = now
+            self._event(
+                task,
+                "revision_round_started",
+                note=f"第 {number} 轮返修: {len(entry['issue_ids'])} 个问题"
+                + ("(按许可返修硬伤)" if entry.get("auto_hard") else ""),
+            )
+
+        _, task, attempts = self._store.mutate(chapter_id, task_id, apply)
+        return self._view(task, attempts)
+
+    def add_revision_decision(
+        self,
+        chapter_id: str,
+        task_id: str,
+        version: int,
+        decision: dict[str, Any],
+        check: Callable[[TaskRow, list[AttemptRow]], None],
+    ) -> TeamTaskView:
+        """Record an author decision on the revision cycle (no model call, no text change)."""
+
+        def apply(task: TaskRow, attempts: list[AttemptRow], _: JobReader) -> None:
+            if task.version != version:
+                raise TeamTaskConflict(("团队任务已变化，请刷新后再操作",))
+            check(task, attempts)
+            now = _now()
+            task.payload.setdefault("revision_decisions", []).append({**decision, "at": now})
+            task.version += 1
+            task.updated_at = now
+            self._event(task, f"revision_{decision['action']}", note=decision.get("note", "")[:200])
+
+        _, task, attempts = self._store.mutate(chapter_id, task_id, apply)
         return self._view(task, attempts)
 
     # ------------------------------------------------------------------ recovery
