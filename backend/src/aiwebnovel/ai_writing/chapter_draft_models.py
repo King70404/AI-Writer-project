@@ -24,7 +24,7 @@ touch chapter text.
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
@@ -40,6 +40,20 @@ MAX_SEGMENT_EDIT_CHARACTERS = 3000
 # Author splits leave enough unused ids for every outstanding generation.
 MAX_DRAFT_PIECES = 100
 MAX_EDITED_DRAFT_LENGTH = MAX_SEGMENT_EDIT_CHARACTERS * MAX_SEGMENTS
+
+# P2-03 主笔按行动写作: one request writes a whole action unit or the rest of the chapter.
+DraftMode = Literal["segment", "unit", "chapter"]
+# Suggested (min, max) per request and the hard per-request cap of each action mode.
+ACTION_DEFAULTS: dict[str, tuple[int, int, int]] = {
+    "unit": (500, 1000, 2000),
+    "chapter": (2000, 3000, 8000),
+}
+ACTION_CAPS = {"unit": 2000, "chapter": 8000}
+CHAPTER_GOAL_DEFAULT = (2000, 3000)
+MAX_CHAPTER_GOAL = 20000
+MAX_ACTION_DRAFT_CHARACTERS = 24000
+ACTION_EDIT_CHARACTERS = 9000
+MAX_ACTION_EDITED_LENGTH = ACTION_EDIT_CHARACTERS * MAX_SEGMENTS
 
 DraftStatus = Literal["ready", "running", "failed", "exhausted"]
 SegmentStatus = Literal["pending", "adopted", "discarded", "merged"]
@@ -108,6 +122,8 @@ class DraftSegment(Strict):
     merged_into: int | None = None
     suggestion: str | None = None
     suggestion_attempt: int | None = None
+    # P2-03: the drafter's stop reason, scene state and self-check (action modes only).
+    action: dict[str, Any] | None = None
 
 
 def segment_text(segment: DraftSegment) -> str:
@@ -187,9 +203,25 @@ class ChapterDraft(Strict):
     model: dict[str, str | int]
     instruction: str
     max_segments: int = Field(ge=1, le=MAX_SEGMENTS)
-    max_output_characters: int = Field(ge=SEGMENT_MIN_CHARACTERS, le=MAX_DRAFT_CHARACTERS)
+    max_output_characters: int = Field(ge=1, le=MAX_ACTION_DRAFT_CHARACTERS)
     attempts: int = Field(ge=0)
     generated_characters: int = Field(ge=0)
+    # P2-03: drafts saved before P2-03 read back as the short-segment path.
+    mode: DraftMode = "segment"
+    # Suggested length of one request and its hard cap (action modes only).
+    length_min: int | None = None
+    length_max: int | None = None
+    length_cap: int | None = None
+    # The author's chapter goal used by the read-only chapter status (action modes only).
+    chapter_min: int | None = None
+    chapter_max: int | None = None
+    # Non-whitespace characters of the saved chapter at preparation (None for older drafts).
+    base_characters: int | None = None
+    # P2-03: the frozen "行动简报" (from the P1-03 scene goal); None without a scene goal.
+    action_brief: dict[str, Any] | None = None
+    # P2-03: the team task that prepared this draft and the review target frozen from it.
+    team_task_id: str | None = None
+    review_target_id: str | None = None
     # The saved chapter revision the draft was prepared against.
     base_revision_id: str
     base_version: int
@@ -254,6 +286,18 @@ class ChapterDraftView(Strict):
     request_context: str
     # P1-04: the frozen material selection (included/omitted with reasons); None if older.
     selection: dict[str, Any] | None = None
+    mode: DraftMode = "segment"
+    length_min: int | None = None
+    length_max: int | None = None
+    length_cap: int | None = None
+    chapter_min: int | None = None
+    chapter_max: int | None = None
+    base_characters: int | None = None
+    action_brief: dict[str, Any] | None = None
+    team_task_id: str | None = None
+    review_target_id: str | None = None
+    # P2-03: read-only chapter status; never marks the chapter finished.
+    chapter_status: dict[str, Any] | None = None
 
 
 class ChapterDraftSummary(Strict):
@@ -268,6 +312,8 @@ class ChapterDraftSummary(Strict):
     writing_job_id: str | None
     scene_target: SceneTargetRecord | None = None
     created_at: str
+    mode: DraftMode = "segment"
+    team_task_id: str | None = None
 
 
 class ChapterDraftList(Strict):
@@ -279,8 +325,8 @@ class PrepareChapterDraft(Strict):
     profile_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     instruction: str = Field(default="", max_length=MAX_INSTRUCTION_CHARACTERS)
     max_segments: int = Field(default=MAX_SEGMENTS, ge=1, le=MAX_SEGMENTS)
-    max_output_characters: int = Field(
-        default=MAX_DRAFT_CHARACTERS, ge=SEGMENT_MIN_CHARACTERS, le=MAX_DRAFT_CHARACTERS
+    max_output_characters: int | None = Field(
+        default=None, ge=SEGMENT_MIN_CHARACTERS, le=MAX_ACTION_DRAFT_CHARACTERS
     )
     # Optional D3 writing job whose current step is this chapter; its quota is then shared.
     writing_job_id: str | None = Field(default=None, min_length=36, max_length=36)
@@ -296,6 +342,30 @@ class PrepareChapterDraft(Strict):
     branch_id: str | None = Field(
         default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    # P2-03: "segment" keeps the 200-300 character path; "unit"/"chapter" write by action.
+    mode: DraftMode = "segment"
+    length_min: int | None = Field(default=None, ge=1, le=8000)
+    length_max: int | None = Field(default=None, ge=1, le=8000)
+    length_cap: int | None = Field(default=None, ge=1, le=8000)
+    chapter_min: int | None = Field(default=None, ge=1, le=MAX_CHAPTER_GOAL)
+    chapter_max: int | None = Field(default=None, ge=1, le=MAX_CHAPTER_GOAL)
+
+    @model_validator(mode="after")
+    def _mode_limits(self) -> "PrepareChapterDraft":
+        if self.mode == "segment":
+            lengths = (
+                self.length_min,
+                self.length_max,
+                self.length_cap,
+                self.chapter_min,
+                self.chapter_max,
+            )
+            if any(item is not None for item in lengths) or (
+                self.max_output_characters is not None
+                and self.max_output_characters > MAX_DRAFT_CHARACTERS
+            ):
+                raise ValueError("segment drafts keep the 200-300 character contract")
+        return self
 
 
 class SendChapterDraft(Strict):
@@ -310,9 +380,10 @@ class ChangeDraftSegment(Strict):
 
     expected_version: int = Field(ge=1)
     action: SegmentAction
-    split_at: int | None = Field(default=None, ge=1, lt=MAX_SEGMENT_EDIT_CHARACTERS)
+    split_at: int | None = Field(default=None, ge=1, lt=ACTION_EDIT_CHARACTERS)
     # Edit text or optional rewrite directions. Splits use Unicode code point offsets.
-    text: str | None = Field(default=None, min_length=1, max_length=MAX_SEGMENT_EDIT_CHARACTERS)
+    # Short segments stay limited to 3000 characters by the editor; action units to 9000.
+    text: str | None = Field(default=None, min_length=1, max_length=ACTION_EDIT_CHARACTERS)
 
 
 def remaining(draft: ChapterDraft) -> tuple[int, int]:
@@ -323,13 +394,31 @@ def remaining(draft: ChapterDraft) -> tuple[int, int]:
     )
 
 
+def edit_limit(draft: ChapterDraft) -> int:
+    """Longest text one piece may hold after an author edit or a local rewrite."""
+    return MAX_SEGMENT_EDIT_CHARACTERS if draft.mode == "segment" else ACTION_EDIT_CHARACTERS
+
+
+def edited_draft_limit(draft: ChapterDraft) -> int:
+    return MAX_EDITED_DRAFT_LENGTH if draft.mode == "segment" else MAX_ACTION_EDITED_LENGTH
+
+
 def step_upper(draft: ChapterDraft) -> int:
     if draft.rewrite_index is not None:
-        return min(MAX_SEGMENT_EDIT_CHARACTERS, remaining(draft)[1])
+        return min(edit_limit(draft), remaining(draft)[1])
+    if draft.mode != "segment":
+        cap = draft.length_cap or ACTION_CAPS[draft.mode]
+        return min(cap, remaining(draft)[1])
     return min(SEGMENT_MAX_CHARACTERS, remaining(draft)[1])
+
+
+def step_minimum(draft: ChapterDraft) -> int:
+    """Shortest accepted reply: action units may be short (a short dialogue is not padded)."""
+    if draft.rewrite_index is not None or draft.mode != "segment":
+        return 1
+    return SEGMENT_MIN_CHARACTERS
 
 
 def has_quota(draft: ChapterDraft) -> bool:
     requests, _ = remaining(draft)
-    minimum = SEGMENT_MIN_CHARACTERS if draft.rewrite_index is None else 1
-    return requests > 0 and step_upper(draft) >= minimum
+    return requests > 0 and step_upper(draft) >= step_minimum(draft)

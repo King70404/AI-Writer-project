@@ -143,12 +143,22 @@ def compose_ai_workflow(
         "story_record_index",
         "story_record_sources",
         "story_index_states",
+        "review_targets",
+        "team_tasks",
+        "team_role_attempts",
+        "team_reviews",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
     if not any(
         item["name"] == "ck_ai_candidates_size" and "BETWEEN 1 AND 3000" in item["sqltext"]
         for item in inspector.get_check_constraints("ai_workflow_candidates")
+    ):
+        raise AIWorkflowSchemaRequired
+    # Revision 0040 has the same tables but cannot keep chief editor or arc review records.
+    if not any(
+        item["name"] == "ck_team_review_kind" and "chief_editor" in item["sqltext"]
+        for item in inspector.get_check_constraints("team_reviews")
     ):
         raise AIWorkflowSchemaRequired
     # Revision 0029 (P1-03) records the basis of scene completion.
@@ -418,7 +428,7 @@ def compose_ai_workflow(
         drafts.recover_interrupted()
         # Chapter drafts share the frozen writing context but always send through the
         # metered gateway under their own ``chapter_draft`` usage operation.
-        service.chapter_drafts = ChapterDraftService(
+        chapter_drafts = ChapterDraftService(
             drafts,
             ChapterWritingContextBuilder(
                 structure,
@@ -434,7 +444,84 @@ def compose_ai_workflow(
             read_model,
             budgets.estimate,
         )
-        service.chapter_drafts.selection_verifier = material.verify
+        chapter_drafts.selection_verifier = material.verify
+        service.chapter_drafts = chapter_drafts
+        from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
+        from aiwebnovel.team_review.target_persistence import SqlAlchemyReviewTargetRepository
+        from aiwebnovel.team_review.target_service import ReviewTargetService
+        from aiwebnovel.team_review.target_sources import dependency_checker, handoff_reader
+
+        # P2-01: one frozen review target per reviewed draft, read through the owning
+        # services (runs, chapter drafts) and a read-only handoff adapter; no model calls.
+        targets = ReviewTargetService(
+            SqlAlchemyReviewTargetRepository(session_factory, projects),
+            lambda chapter_id: structure.get_chapter_content(GetChapterContentQuery(chapter_id)),
+            service.get,
+            service.list,
+            drafts.get,
+            drafts.list_recent,
+            handoff_reader(session_factory),
+            dependency_checker(session_factory),
+        )
+        memory.review_targets = targets
+        memory.target_reader = targets.get
+        from aiwebnovel.team_review.arc_sources import arc_reader
+        from aiwebnovel.team_review.chief_editor_service import (
+            ChiefEditorRole,
+            ChiefEditorService,
+        )
+        from aiwebnovel.team_review.consistency_role import ConsistencyReviewRole
+        from aiwebnovel.team_review.reviewer_models import ARC_KINDS, REVIEWER_KINDS
+        from aiwebnovel.team_review.reviewer_persistence import SqlAlchemyTeamReviewStore
+        from aiwebnovel.team_review.reviewer_service import ReviewerRole, TeamReviewerService
+        from aiwebnovel.team_review.roles import RoleRegistry
+        from aiwebnovel.team_review.team_persistence import SqlAlchemyTeamTaskStore
+        from aiwebnovel.team_review.team_service import TeamTaskService
+
+        # P2-02: team tasks coordinate registered roles; each role sends its own single
+        # request through the metered gateway. The existing consistency review is the
+        # first registered role; P2-03..06 register theirs on the same registry.
+        roles = RoleRegistry()
+        roles.register(ConsistencyReviewRole(memory))
+        from aiwebnovel.team_review.drafter_role import DrafterRole
+
+        # P2-03: the drafter writes by action through the same chapter draft service; its
+        # drafts were reconciled above (``drafts.recover_interrupted``) before team recovery.
+        roles.register(DrafterRole(chapter_drafts, targets))
+        # P2-04: three independent reviewers, each with its own material share, record,
+        # usage operation and single request; none reads another reviewer's opinion.
+        review_store = SqlAlchemyTeamReviewStore(session_factory, projects)
+        reviewers = TeamReviewerService(
+            review_store,
+            targets.get,
+            material.select,
+            material.verify,
+            read_model,
+            generate,
+            arc_reader(structure, control),
+        )
+        for kind in REVIEWER_KINDS:
+            roles.register(ReviewerRole(kind, reviewers))
+        # P2-05: chapter/volume reviews on author request (single checks) and the chief
+        # editor, who reads only its dependencies' records in the same store.
+        for arc_kind in ARC_KINDS:
+            roles.register(ReviewerRole(arc_kind, reviewers))
+        chief = ChiefEditorService(review_store, targets.get, read_model, generate)
+        roles.register(ChiefEditorRole(chief))
+        # Requests left in flight are marked interrupted before the coordinator reconciles.
+        reviewers.recover()
+        team = TeamTaskService(
+            SqlAlchemyTeamTaskStore(session_factory, projects),
+            roles,
+            lambda chapter_id: structure.get_chapter_content(GetChapterContentQuery(chapter_id)),
+            targets.get,
+            read_model,
+            budgets,
+        )
+        team.recover_interrupted()
+        memory.team_tasks = team
+        memory.team_reviews = reviewers
+        memory.chief_editor = chief
         return (
             service,
             gateway,
