@@ -671,7 +671,7 @@ def test_openapi_inventory_is_exact_and_forbidden_operations_are_absent(tmp_path
         ("GET", "/api/v1/chapters/{chapter_id}"),
         ("PUT", "/api/v1/chapters/{chapter_id}"),
     }
-    assert len(operations) == 221
+    assert len(operations) == 234
     assert len(AI_WORKFLOW_OPERATIONS) == 21
     assert len(WRITING_PREPARATION_OPERATIONS) == 23
     assert len(BACKUP_OPERATIONS) == 5
