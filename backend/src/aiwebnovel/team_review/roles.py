@@ -26,7 +26,7 @@ Candidates and opinions stay candidates: no handler adopts text or confirms fact
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from aiwebnovel.ai_writing.application.models import GenerationMessage
 from aiwebnovel.domain.errors import DomainError
@@ -88,6 +88,8 @@ class RoleContext:
     target_id: str | None
     # Completed results of this role's dependencies, by role key.
     dependencies: Mapping[str, RoleResult] = field(default_factory=dict)
+    # P2-03: role settings stored on the task (the drafter's mode, request and lengths).
+    settings: Mapping[str, Any] = field(default_factory=dict)
 
 
 class RoleHandler(Protocol):

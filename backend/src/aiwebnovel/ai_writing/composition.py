@@ -428,7 +428,7 @@ def compose_ai_workflow(
         drafts.recover_interrupted()
         # Chapter drafts share the frozen writing context but always send through the
         # metered gateway under their own ``chapter_draft`` usage operation.
-        service.chapter_drafts = ChapterDraftService(
+        chapter_drafts = ChapterDraftService(
             drafts,
             ChapterWritingContextBuilder(
                 structure,
@@ -444,7 +444,8 @@ def compose_ai_workflow(
             read_model,
             budgets.estimate,
         )
-        service.chapter_drafts.selection_verifier = material.verify
+        chapter_drafts.selection_verifier = material.verify
+        service.chapter_drafts = chapter_drafts
         from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
         from aiwebnovel.team_review.target_persistence import SqlAlchemyReviewTargetRepository
         from aiwebnovel.team_review.target_service import ReviewTargetService
@@ -482,6 +483,11 @@ def compose_ai_workflow(
         # first registered role; P2-03..06 register theirs on the same registry.
         roles = RoleRegistry()
         roles.register(ConsistencyReviewRole(memory))
+        from aiwebnovel.team_review.drafter_role import DrafterRole
+
+        # P2-03: the drafter writes by action through the same chapter draft service; its
+        # drafts were reconciled above (``drafts.recover_interrupted``) before team recovery.
+        roles.register(DrafterRole(chapter_drafts, targets))
         # P2-04: three independent reviewers, each with its own material share, record,
         # usage operation and single request; none reads another reviewer's opinion.
         review_store = SqlAlchemyTeamReviewStore(session_factory, projects)

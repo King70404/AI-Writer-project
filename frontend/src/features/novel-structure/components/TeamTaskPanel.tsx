@@ -69,6 +69,11 @@ export function TeamTaskPanel({
   const [targetKey, setTargetKey] = useState("");
   const [limit, setLimit] = useState("");
   const [currency, setCurrency] = useState("CNY");
+  // P2-03: drafter settings, only sent when the mode's plan has the drafter.
+  const [drafterMode, setDrafterMode] = useState<"unit" | "chapter">("unit");
+  const [drafterNote, setDrafterNote] = useState("");
+  const [drafterMin, setDrafterMin] = useState("");
+  const [drafterMax, setDrafterMax] = useState("");
   const [consent, setConsent] = useState<Record<string, boolean>>({});
   // Roles whose model changed since the task was created: only then may the author
   // explicitly confirm the new model; nothing is ever switched automatically.
@@ -89,6 +94,9 @@ export function TeamTaskPanel({
   const task = tasks.find((item) => item.id === selectedId) ?? tasks[0];
   const modeOption = options?.modes.find((item) => item.mode === mode);
   const chosen = targets?.items.find((item) => optionKey(item) === targetKey);
+  // The drafter writes first in a quick draft and in a full team without a target.
+  const withDrafter =
+    mode === "quick_draft" || (mode === "full_team" && !chosen);
 
   const load = useCallback(async () => {
     const [nextOptions, nextTargets, nextTasks] = await Promise.all([
@@ -123,7 +131,19 @@ export function TeamTaskPanel({
   const create = async () => {
     if (!profileId || !modeOption) return;
     let targetId: string | null = null;
-    if (chosen && targets) {
+    const lengthMin = drafterMin.trim() ? Number(drafterMin) : undefined;
+    const lengthMax = drafterMax.trim() ? Number(drafterMax) : undefined;
+    if (
+      withDrafter &&
+      [lengthMin, lengthMax].some(
+        (value) =>
+          value !== undefined && (!Number.isInteger(value) || value < 1),
+      )
+    ) {
+      setError("主笔建议字数须为正整数，或留空用默认值。");
+      return;
+    }
+    if (chosen && targets && mode !== "quick_draft") {
       try {
         targetId = (
           await targetClient.freeze(chapterId, chosen, targets.revision_id)
@@ -141,6 +161,16 @@ export function TeamTaskPanel({
       cost_limit: limit.trim() ? limit.trim() : null,
       currency: limit.trim() ? currency : null,
       idempotency_key: createKey.current,
+      ...(withDrafter
+        ? {
+            drafter: {
+              mode: drafterMode,
+              instruction: drafterNote,
+              ...(lengthMin === undefined ? {} : { length_min: lengthMin }),
+              ...(lengthMax === undefined ? {} : { length_max: lengthMax }),
+            },
+          }
+        : {}),
     });
     createKey.current = "";
     if (!alive.current) return;
@@ -298,6 +328,51 @@ export function TeamTaskPanel({
               ))}
             </select>
           </label>
+          {withDrafter ? (
+            <div aria-label="主笔设置">
+              <p>
+                主笔按行动写作：只请求一次，产出是候选稿并冻结为审稿对象；采用仍需你在整章候选稿里确认。主笔自检不代替独立评审。
+              </p>
+              <label>
+                主笔写法
+                <select
+                  value={drafterMode}
+                  onChange={(event) =>
+                    setDrafterMode(event.target.value as "unit" | "chapter")
+                  }
+                >
+                  <option value="unit">行动单元（建议 500–1000 字）</option>
+                  <option value="chapter">整章（建议 2000–3000 字）</option>
+                </select>
+              </label>
+              <label>
+                主笔要求
+                <textarea
+                  value={drafterNote}
+                  maxLength={4000}
+                  onChange={(event) => setDrafterNote(event.target.value)}
+                />
+              </label>
+              <label>
+                建议下限（可空）
+                <input
+                  type="number"
+                  min={1}
+                  value={drafterMin}
+                  onChange={(event) => setDrafterMin(event.target.value)}
+                />
+              </label>
+              <label>
+                建议上限（可空）
+                <input
+                  type="number"
+                  min={1}
+                  value={drafterMax}
+                  onChange={(event) => setDrafterMax(event.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
           <label>
             团队费用上限（可空）
             <input
@@ -389,6 +464,17 @@ export function TeamTaskPanel({
             ))}
           </ul>
           <p>{task.independence_note}</p>
+          {task.drafter ? (
+            <p>
+              主笔设置：{task.drafter.mode === "unit" ? "行动单元" : "整章"}
+              {task.drafter.length_min || task.drafter.length_max
+                ? `，建议 ${task.drafter.length_min ?? "默认"}–${task.drafter.length_max ?? "默认"} 字`
+                : ""}
+              {task.drafter.instruction
+                ? `，要求：${task.drafter.instruction}`
+                : ""}
+            </p>
+          ) : null}
           {task.unfinished.length ? (
             <section aria-label="未完成的岗位">
               <p>未完成的岗位：</p>

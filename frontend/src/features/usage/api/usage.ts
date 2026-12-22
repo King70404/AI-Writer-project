@@ -21,6 +21,7 @@ export type UsageOperation =
   | "story_simulation"
   | "book_blueprint"
   | "story_closure"
+  | "action_draft"
   | "character_review"
   | "continuity_review"
   | "language_review"
@@ -45,6 +46,7 @@ export const OPERATION_LABELS: Record<UsageOperation, string> = {
   story_simulation: "推演关键选择",
   book_blueprint: "全书构想候选",
   story_closure: "收场提取与分层摘要",
+  action_draft: "主笔按行动写作",
   character_review: "人物与因果审阅",
   continuity_review: "连续性审阅",
   language_review: "语言叙事审阅",

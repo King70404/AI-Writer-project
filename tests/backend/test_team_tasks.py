@@ -149,19 +149,17 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
         "chapter_review",
         "volume_review",
     ]
-    assert not modes["full_team"]["available"]
-    assert modes["full_team"]["missing"] == ["主笔"]
+    # Integration A: the drafter (P2-03), three reviewers (P2-04) and the chief editor
+    # (P2-05) are all registered, so the full team is available with nothing missing.
+    assert modes["full_team"]["available"] and modes["full_team"]["missing"] == []
     assert (
         modes["full_team"]["planned_requests"] == 5
         and "14 次" in modes["full_team"]["cost_example"]
     )
-    assert not modes["quick_draft"]["available"]
+    assert modes["quick_draft"]["available"]
     target = freeze_manuscript(w)
-    # A mode with an unregistered role is refused, never run with fewer roles.
-    refused = create(w, 422, mode="full_team")
-    assert refused["error"]["code"] == "TEAM_ROLE_UNAVAILABLE"
-    # Without a target the full team needs the drafter (P2-03), still not registered.
-    assert refused["error"]["details"]["missing"] == ["主笔(P2-03)"]
+    # Without a target the full team starts with the drafter; the end-to-end run is in
+    # ``test_team_full_flow``. Here no task may exist before the single check below.
     assert create(w, 422)["error"]["code"] == "TEAM_TASK_INVALID"  # single check needs a target
     assert create(w, 422, target_id=target["id"], cost_limit="1")["error"]["code"] == (
         "TEAM_TASK_INVALID"

@@ -8,20 +8,23 @@ raw reply. It is an opinion record: it never writes manuscript text, facts or ru
 
 Rows are never deleted and their identity (id, project, chapter, kind) never changes.
 The usage ledger gains ``character_review``, ``continuity_review`` and ``language_review``.
+Integration A: chained after P2-03's ``0039_add_action_draft_usage``, so the rebuilt
+operation constraint keeps ``action_draft`` both on upgrade and on downgrade.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0040_add_team_reviews"
-down_revision = "0038_add_team_tasks"
+down_revision = "0039_add_action_draft_usage"
 branch_labels = None
 depends_on = None
 
 _BEFORE = (
     "'generation','reference_analysis','story_review','connection_check','method_trial',"
     "'plan_proposal','foreshadow_extraction','chapter_draft','semantic_index',"
-    "'timeline_extraction','story_simulation','book_blueprint','story_closure'"
+    "'timeline_extraction','story_simulation','book_blueprint','story_closure',"
+    "'action_draft'"
 )
 _NEW = ("character_review", "continuity_review", "language_review")
 

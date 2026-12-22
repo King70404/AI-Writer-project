@@ -19,7 +19,7 @@ _BEFORE = (
     "'generation','reference_analysis','story_review','connection_check','method_trial',"
     "'plan_proposal','foreshadow_extraction','chapter_draft','semantic_index',"
     "'timeline_extraction','story_simulation','book_blueprint','story_closure',"
-    "'character_review','continuity_review','language_review'"
+    "'action_draft','character_review','continuity_review','language_review'"
 )
 _NEW = ("chief_editor_review", "chapter_review", "volume_review")
 _KINDS_BEFORE = "'character_causality','continuity','language_narrative'"

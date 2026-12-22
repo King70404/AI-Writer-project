@@ -579,3 +579,87 @@ it("keeps unfinished roles visible after a budget refusal", async () => {
     screen.getByRole("region", { name: "未完成的岗位" }).textContent,
   ).toContain("团队费用上限不足");
 });
+
+it("quick draft sends the drafter settings and never freezes a target", async () => {
+  const options = {
+    ...rawOptions,
+    modes: rawOptions.modes.map((item) =>
+      item.mode === "quick_draft"
+        ? {
+            ...item,
+            available: true,
+            missing: [],
+            roles: item.roles.map((r) => ({ ...r, available: true })),
+          }
+        : item,
+    ),
+  };
+  const created = parseTeamTask(
+    rawTask({
+      mode: "quick_draft",
+      mode_label: "快速起草",
+      check_kind: null,
+      target: null,
+      drafter: {
+        mode: "chapter",
+        instruction: "写码头",
+        length_min: 300,
+        length_max: null,
+        length_cap: null,
+        chapter_min: null,
+        chapter_max: null,
+      },
+    }),
+    chapterId,
+  );
+  const { client, targets } = clients({
+    options: vi.fn().mockResolvedValue(parseTeamOptions(options, chapterId)),
+    create: vi.fn().mockResolvedValue(created),
+  });
+  render(
+    <TeamTaskPanel
+      chapterId={chapterId}
+      profileId="default-local"
+      disabled={false}
+      client={client}
+      targetClient={targets}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "打开团队任务" }));
+  const mode = await screen.findByRole("combobox", { name: "模式" });
+  fireEvent.change(mode, { target: { value: "quick_draft" } });
+  const settings = screen.getByLabelText("主笔设置");
+  expect(settings.textContent).toContain("主笔自检不代替独立评审");
+  fireEvent.change(
+    within(settings).getByRole("combobox", { name: "主笔写法" }),
+    {
+      target: { value: "chapter" },
+    },
+  );
+  fireEvent.change(
+    within(settings).getByRole("textbox", { name: "主笔要求" }),
+    {
+      target: { value: "写码头" },
+    },
+  );
+  fireEvent.change(within(settings).getByLabelText("建议下限（可空）"), {
+    target: { value: "300" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "创建团队任务（不发送）" }),
+  );
+  await screen.findByText(/尚未发送任何请求/u);
+  expect(targets.freeze).not.toHaveBeenCalled();
+  expect(client.create).toHaveBeenCalledWith(
+    chapterId,
+    expect.objectContaining({
+      mode: "quick_draft",
+      target_id: null,
+      drafter: { mode: "chapter", instruction: "写码头", length_min: 300 },
+    }),
+  );
+  expect(screen.getByText(/主笔设置：整章/u).textContent).toContain("写码头");
+  expect(() =>
+    parseTeamTask(rawTask({ drafter: { mode: "segment" } }), chapterId),
+  ).toThrow();
+});

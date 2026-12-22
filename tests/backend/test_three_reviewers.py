@@ -455,21 +455,23 @@ def test_three_roles_send_concurrently_and_ledger_uses_their_own_operations(work
     assert [item["ref"] for item in reusable] == [role_of(results[1], "check")["result_ref"]]
 
 
-def test_full_team_with_reviewers_and_chief_editor_needs_only_the_drafter_without_target(workflow):
+def test_full_team_with_drafter_reviewers_and_chief_editor_is_complete(workflow):
     w = workflow
     options = w.client.get(w.base + "/team-tasks/options").json()
     full = next(item for item in options["modes"] if item["mode"] == "full_team")
     available = {item["kind"]: item["available"] for item in full["roles"]}
     assert available["character_causality"] and available["continuity"]
-    # P2-05 registered the chief editor; only the drafter (P2-03) is still missing.
+    # Integration A: drafter (P2-03) and chief editor (P2-05) are registered as well.
     assert available["language_narrative"] and available["chief_editor"]
+    assert available["drafter"] and full["missing"] == []
+    # Without a target the plan starts with the drafter (end to end: test_team_full_flow).
     response = w.client.post(
         w.base + "/team-tasks",
         headers=w.headers,
         json={"mode": "full_team", "idempotency_key": "team-full-0000"},
     )
-    assert response.status_code == 422
-    assert response.json()["error"]["details"]["missing"] == ["主笔(P2-03)"]
+    assert response.status_code == 201, response.text
+    assert response.json()["roles"][0]["key"] == "drafter"
     target = freeze(w)
     response = w.client.post(
         w.base + "/team-tasks",
@@ -477,6 +479,7 @@ def test_full_team_with_reviewers_and_chief_editor_needs_only_the_drafter_withou
         json={"mode": "full_team", "target_id": target["id"], "idempotency_key": "team-full-0001"},
     )
     assert response.status_code == 201, response.text
+    assert "drafter" not in [item["key"] for item in response.json()["roles"]]
 
 
 def test_restart_marks_in_flight_reviews_interrupted_without_resending(workflow, monkeypatch):

@@ -107,6 +107,22 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
+class DrafterSettings(Strict):
+    """P2-03: optional settings for the drafter role (主笔), stored on the task."""
+
+    mode: Literal["unit", "chapter"] = "unit"
+    instruction: str = Field(default="", max_length=4000)
+    scene_id: str | None = Field(
+        default=None, min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    scene_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    length_min: int | None = Field(default=None, ge=1, le=8000)
+    length_max: int | None = Field(default=None, ge=1, le=8000)
+    length_cap: int | None = Field(default=None, ge=1, le=8000)
+    chapter_min: int | None = Field(default=None, ge=1, le=20000)
+    chapter_max: int | None = Field(default=None, ge=1, le=20000)
+
+
 class CreateTeamTask(Strict):
     mode: TeamMode
     target_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -117,6 +133,8 @@ class CreateTeamTask(Strict):
     cost_limit: str | None = Field(default=None, pattern=AMOUNT_PATTERN)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     writing_job_id: str | None = Field(default=None, min_length=36, max_length=36)
+    # P2-03: only for modes whose plan has the drafter (quick draft, full team without target).
+    drafter: DrafterSettings | None = None
     idempotency_key: str = Field(min_length=8, max_length=100, pattern=KEY_PATTERN)
 
 
@@ -277,6 +295,8 @@ class TeamTaskView(Strict):
     events: list[dict[str, Any]]
     created_at: str
     updated_at: str
+    # P2-03: the drafter settings the author gave at creation (None when not given).
+    drafter: dict[str, Any] | None = None
 
 
 class TeamTaskList(Strict):
