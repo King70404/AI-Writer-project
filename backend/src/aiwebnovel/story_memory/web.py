@@ -124,6 +124,7 @@ def create_story_memory_router(*, api_prefix: str) -> APIRouter:
                 payload.scene_version,
                 payload.story_event_id,
                 payload.branch_id,
+                payload.target_id,
             ),
         )
 

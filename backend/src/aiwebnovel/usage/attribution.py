@@ -25,6 +25,7 @@ UsageOperation = Literal[
     "story_simulation",
     "book_blueprint",
     "story_closure",
+    "action_draft",
 ]
 
 

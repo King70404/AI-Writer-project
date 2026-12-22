@@ -17,6 +17,12 @@ import {
   type SelectionManifest,
 } from "./material-selection";
 import { workflowFailureMessage } from "./ai-workflow";
+import {
+  parseLocations,
+  parseTargetRef,
+  type ReviewTargetRef,
+  type TargetLocation,
+} from "./review-target";
 
 export interface MemoryFact {
   readonly id: string;
@@ -96,6 +102,12 @@ export interface MemoryReview {
   readonly scene_target?: SceneTarget | null;
   /** P1-04：评审准备时冻结的选材清单；旧评审为 null（未记录），只读展示。 */
   readonly material_selection?: SelectionManifest | null;
+  /** P2-01：评审冻结的审稿对象；null 表示审的是已保存正文末尾（含旧评审）。 */
+  readonly target?: ReviewTargetRef | null;
+  /** P2-01：每条意见引文在审稿对象中的全部位置，与 findings 对齐。 */
+  readonly locations?: readonly (readonly TargetLocation[])[] | null;
+  /** P2-01：审稿对象已改变的原因（读取时计算）；旧意见保留但不再算当前稿结论。 */
+  readonly target_note?: string | null;
   readonly result: null | {
     readonly summary: string;
     readonly facts: readonly SuggestedFact[];
@@ -304,6 +316,15 @@ export function parseMemoryReview(
     ...(item.material === undefined
       ? {}
       : { material_selection: parseReviewMaterial(item.material, invalid) }),
+    ...(item.target === undefined
+      ? {}
+      : { target: parseTargetRef(item.target, content) }),
+    ...(item.locations === undefined
+      ? {}
+      : { locations: parseLocations(item.locations, findings.length) }),
+    ...(item.target_note === undefined || item.target_note === null
+      ? {}
+      : { target_note: str(item.target_note) }),
     result:
       result === null
         ? null
@@ -423,6 +444,7 @@ export const storyMemoryClient = {
     revision: string,
     profile: string,
     sceneGoal?: SceneGoalSelection | null,
+    targetId?: string,
   ) =>
     mutate(
       `${path(chapter)}/reviews`,
@@ -430,6 +452,7 @@ export const storyMemoryClient = {
         source_revision: revision,
         profile_id: profile,
         ...(sceneGoal ?? {}),
+        ...(targetId ? { target_id: id(targetId) } : {}),
       },
       (value) => parseMemoryReview(value, project, chapter),
     ),
