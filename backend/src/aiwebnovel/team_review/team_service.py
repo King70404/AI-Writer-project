@@ -218,6 +218,7 @@ class TeamTaskService:
             profile_id=role["profile_id"],
             target_id=output,
             dependencies=dependencies,
+            settings=dict(task.payload.get("drafter") or {}) if role["kind"] == "drafter" else {},
         )
 
     def _state(
@@ -566,6 +567,7 @@ class TeamTaskService:
             events=list(task.payload.get("events", []))[-50:],
             created_at=task.created_at,
             updated_at=task.updated_at,
+            drafter=task.payload.get("drafter"),
         )
 
     # ------------------------------------------------------------------ reads
@@ -652,6 +654,14 @@ class TeamTaskService:
             raise TeamTaskInvalid
         if (request.cost_limit is None) != (request.currency is None):
             raise TeamTaskInvalid
+        drafter = request.drafter
+        if drafter is not None and (
+            (drafter.scene_id is None) != (drafter.scene_version is None)
+            or request.mode == "single_check"
+            or (request.mode == "full_team" and request.target_id is not None)
+        ):
+            # Only a plan with the drafter takes drafter settings; nothing is dropped silently.
+            raise TeamTaskInvalid
         try:
             limit = _micros(request.cost_limit)
         except BudgetInputInvalid:
@@ -714,6 +724,7 @@ class TeamTaskService:
                 "cost_limit_micros": limit,
                 "currency": request.currency,
                 "writing_job_id": request.writing_job_id,
+                "drafter": None if drafter is None else drafter.model_dump(),
                 "events": [{"at": now, "action": "created", "role": None, "note": ""}],
             },
         )
@@ -1060,6 +1071,9 @@ class TeamTaskService:
         outcome = handler.read(ctx, ref)
         if outcome.state == "completed":
             status, error = "completed", None
+        elif error is None:
+            # A handler may record a failure without raising (e.g. a malformed reply).
+            error = outcome.error
 
         def finish(task: TaskRow, attempts: list[AttemptRow], _: JobReader) -> None:
             row = next(item for item in attempts if item.id == attempt.id)

@@ -69,7 +69,7 @@ BOOK_PLAN_REVISION = "0034_add_book_plan"
 CLOSURE_REVIEW_REVISION = "0035_add_closure_review"
 STORY_RECORD_INDEX_REVISION = "0036_add_story_record_index"
 REVIEW_TARGET_REVISION = "0037_add_review_targets"
-CURRENT_REVISION = "0038_add_team_tasks"
+CURRENT_REVISION = "0039_add_action_draft_usage"
 
 SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
     {

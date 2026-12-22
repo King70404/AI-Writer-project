@@ -143,12 +143,13 @@ def test_modes_never_shrink_and_single_check_records_roles_models_and_keys(workf
     assert [item["kind"] for item in modes["single_check"]["check_kinds"] if item["available"]] == [
         "consistency"
     ]
-    assert not modes["full_team"]["available"] and "主笔" in modes["full_team"]["missing"]
+    # P2-03 registered the drafter; the full team still misses the P2-04/05 roles.
+    assert not modes["full_team"]["available"] and "主笔" not in modes["full_team"]["missing"]
     assert (
         modes["full_team"]["planned_requests"] == 5
         and "14 次" in modes["full_team"]["cost_example"]
     )
-    assert not modes["quick_draft"]["available"]
+    assert modes["quick_draft"]["available"]
     target = freeze_manuscript(w)
     # A mode with an unregistered role is refused, never run with fewer roles.
     refused = create(w, 422, mode="full_team", target_id=target["id"])
