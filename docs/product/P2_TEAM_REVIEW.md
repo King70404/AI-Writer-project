@@ -484,7 +484,7 @@
 
 ## P2-06 定向返修和复核
 
-2026-12-22 · 分支 `codex/p2-06-revision`，基线 `b2b4513`（集成 A `codex/p2-integ-a`，迁移链到 0041），迁移 `0042_add_revision_rounds`（`down_revision` `0041_add_chief_editor`），草稿 PR（base `codex/p2-team-review`，依赖 #80）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估返修与复核质量。
+2026-12-22 · 分支 `codex/p2-06-revision`，基线 `b2b4513`（集成 A `codex/p2-integ-a`，迁移链到 0041），迁移 `0042_add_revision_rounds`（`down_revision` `0041_add_chief_editor`），草稿 PR #81（base `codex/p2-team-review`，依赖 #80）。未合并，未跑 Windows 门禁与 E2E，未在真实模型上评估返修与复核质量。
 
 ### 取舍：返修是完整团队里追加的轮次，产出只是候选版本
 
