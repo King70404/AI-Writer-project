@@ -6,7 +6,7 @@ Both writes need CSRF, JSON and ``If-Match`` with the team task version.
 """
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 
@@ -18,12 +18,16 @@ from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.web.dependencies import get_required_version
 from aiwebnovel.project.errors import ProjectNotFound
 from aiwebnovel.story_memory.web import get_memory_service
-from aiwebnovel.team_review.revision_cycle import RevisionCycleService
 from aiwebnovel.team_review.revision_models import AuthorDecision, RevisionCycleView, StartRound
 from aiwebnovel.team_review.team_web import _error
 
+if TYPE_CHECKING:
+    from aiwebnovel.team_review.revision_cycle import RevisionCycleService
 
-def get_revision_service(request: Request) -> RevisionCycleService:
+
+def get_revision_service(request: Request) -> "RevisionCycleService":
+    from aiwebnovel.team_review.revision_cycle import RevisionCycleService
+
     service = getattr(get_memory_service(request), "revision_cycle", None)
     if not isinstance(service, RevisionCycleService):
         raise AppError(
@@ -46,7 +50,10 @@ def _invoke(response: Response, action: Callable[[], RevisionCycleView]) -> Revi
     return view
 
 
-Service = Annotated[RevisionCycleService, Depends(get_revision_service)]
+if TYPE_CHECKING:
+    Service = Annotated[RevisionCycleService, Depends(get_revision_service)]
+else:
+    Service = Annotated[Any, Depends(get_revision_service)]
 Json = Annotated[None, Depends(require_json)]
 Version = Annotated[ConcurrencyVersion, Depends(get_required_version)]
 

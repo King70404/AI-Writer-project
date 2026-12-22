@@ -5,7 +5,7 @@ author permission. Every other operation reads or records without calling a mode
 """
 
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 
@@ -44,14 +44,18 @@ from aiwebnovel.team_review.team_models import (
     TeamTaskNotFound,
     TeamTaskView,
 )
-from aiwebnovel.team_review.team_service import TeamTaskService
+
+if TYPE_CHECKING:
+    from aiwebnovel.team_review.team_service import TeamTaskService
 
 
 class NoBody(Strict):
     pass
 
 
-def get_team_service(request: Request) -> TeamTaskService:
+def get_team_service(request: Request) -> "TeamTaskService":
+    from aiwebnovel.team_review.team_service import TeamTaskService
+
     service = getattr(get_memory_service(request), "team_tasks", None)
     if not isinstance(service, TeamTaskService):
         raise AppError(
@@ -137,7 +141,10 @@ def _invoke[T](response: Response, action: Callable[[], T]) -> T:
     return result
 
 
-Service = Annotated[TeamTaskService, Depends(get_team_service)]
+if TYPE_CHECKING:
+    Service = Annotated[TeamTaskService, Depends(get_team_service)]
+else:
+    Service = Annotated[Any, Depends(get_team_service)]
 Json = Annotated[None, Depends(require_json)]
 Version = Annotated[ConcurrencyVersion, Depends(get_required_version)]
 
