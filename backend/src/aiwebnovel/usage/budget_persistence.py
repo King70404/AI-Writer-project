@@ -398,6 +398,26 @@ class SqlAlchemyBudgetStore:
                 raise BudgetInputInvalid
             return self.check(session, project_id, request)
 
+    def task_spend(
+        self, project_id: str, task_ids: Sequence[str], currency: str | None
+    ) -> tuple[Spend, int]:
+        """P2-02: ledger spend of the given request ids, plus how many are not settled.
+
+        Read-only. Unknown results keep their reserved upper bound, as everywhere else.
+        """
+        identifier = self._active(project_id)
+        ids = sorted({item[:36] for item in task_ids})
+        if not ids:
+            return Spend(), 0
+        with self._sessions() as session:
+            rows = [
+                cost
+                for _, cost in projected_costs(
+                    session, [_A.project_id == identifier, _A.task_id.in_(ids)]
+                )
+            ]
+        return summarize(rows, currency), sum(settled_cost(row) is None for row in rows)
+
     def price_history(self, profile_id: str) -> tuple[Price, ...]:
         with self._sessions() as session:
             return tuple(

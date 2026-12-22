@@ -5,7 +5,6 @@ import hashlib
 from aiwebnovel.ai_writing.application.models import validate_text
 from aiwebnovel.ai_writing.chapter_draft_models import (
     MAX_DRAFT_PIECES,
-    MAX_EDITED_DRAFT_LENGTH,
     MAX_SEGMENT_EDIT_CHARACTERS,
     ChapterDraft,
     ChapterDraftConflict,
@@ -13,6 +12,8 @@ from aiwebnovel.ai_writing.chapter_draft_models import (
     ChapterDraftQuotaExhausted,
     DraftSegment,
     SegmentAction,
+    edit_limit,
+    edited_draft_limit,
     has_quota,
     remaining,
     segment_text,
@@ -64,17 +65,19 @@ def mark_dependencies(before: ChapterDraft, after: ChapterDraft) -> ChapterDraft
     return after.model_copy(update={"segments": updated})
 
 
-def _clean(text: str | None) -> str:
+def _clean(text: str | None, limit: int = MAX_SEGMENT_EDIT_CHARACTERS) -> str:
     if text is None:
         raise ChapterDraftInvalid
     try:
-        return validate_text(text, limit=MAX_SEGMENT_EDIT_CHARACTERS)
+        return validate_text(text, limit=limit)
     except InvalidAIInput:
         raise ChapterDraftInvalid from None
 
 
-def _edit(item: DraftSegment, value: str | None, now: str) -> DraftSegment:
-    text = _clean(value)
+def _edit(
+    item: DraftSegment, value: str | None, now: str, limit: int = MAX_SEGMENT_EDIT_CHARACTERS
+) -> DraftSegment:
+    text = _clean(value, limit)
     edited = text != item.text
     return item.model_copy(
         update={
@@ -103,6 +106,7 @@ def change(
         text is not None and action not in ("edit", "rewrite")
     ):
         raise ChapterDraftInvalid
+    limit = edit_limit(draft)
     pieces = draft.segments.copy()
     item = pieces[index]
     if item.status != ("discarded" if action == "restore" else "pending"):
@@ -125,19 +129,19 @@ def change(
         updated = draft.model_copy(
             update={
                 "rewrite_index": index,
-                "rewrite_instruction": _clean(text) if text is not None else "",
+                "rewrite_instruction": _clean(text, limit) if text is not None else "",
             }
         )
         if not has_quota(updated):
             raise ChapterDraftQuotaExhausted
         return updated.model_copy(update={"status": "ready"})
     if action == "edit":
-        pieces[index] = _edit(item, text, now)
+        pieces[index] = _edit(item, text, now, limit)
     elif action in ("use_suggestion", "dismiss_suggestion"):
         if item.suggestion is None:
             raise ChapterDraftInvalid
         pieces[index] = (
-            _edit(item, item.suggestion, now)
+            _edit(item, item.suggestion, now, limit)
             if action == "use_suggestion"
             else item.model_copy(update={"suggestion": None, "suggestion_attempt": None})
         )
@@ -153,8 +157,8 @@ def change(
         if split_at is None or len(pieces) + remaining(draft)[0] >= MAX_DRAFT_PIECES:
             raise ChapterDraftInvalid
         content = segment_text(item)
-        left, right = _clean(content[:split_at]), _clean(content[split_at:])
-        pieces[index] = _edit(item, left, now)
+        left, right = _clean(content[:split_at], limit), _clean(content[split_at:], limit)
+        pieces[index] = _edit(item, left, now, limit)
         order.insert(order.index(index) + 1, len(pieces))
         pieces.append(
             DraftSegment(
@@ -173,7 +177,7 @@ def change(
         other = active[target]
         if action == "merge_next":
             pieces[index] = _edit(
-                item, segment_text(item) + "\n\n" + segment_text(pieces[other]), now
+                item, segment_text(item) + "\n\n" + segment_text(pieces[other]), now, limit
             )
             pieces[other] = pieces[other].model_copy(
                 update={"status": "merged", "merged_into": index}
@@ -181,11 +185,9 @@ def change(
         else:
             first, second = order.index(index), order.index(other)
             order[first], order[second] = order[second], order[first]
-    if (
-        sum(len(segment_text(s)) for s in pieces if s.status in ("pending", "adopted"))
-        + remaining(draft)[1]
-        > MAX_EDITED_DRAFT_LENGTH
-    ):
+    if sum(len(segment_text(s)) for s in pieces if s.status in ("pending", "adopted")) + remaining(
+        draft
+    )[1] > edited_draft_limit(draft):
         raise ChapterDraftInvalid
     return mark_dependencies(
         draft, draft.model_copy(update={"segments": pieces, "segment_order": order})
