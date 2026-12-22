@@ -25,7 +25,9 @@ import {
   type TeamReviewClient,
 } from "../api/team-review";
 import { chiefRulingClient, type ChiefRulingClient } from "../api/chief-ruling";
+import { revisionClient, type RevisionClient } from "../api/revision";
 import { ChiefRulingPanel } from "./ChiefRulingPanel";
+import { RevisionPanel } from "./RevisionPanel";
 import { TeamReviewOpinions } from "./TeamReviewOpinions";
 
 const VIEWABLE = ["completed", "reused", "failed", "timeout", "interrupted"];
@@ -50,6 +52,7 @@ export function TeamTaskPanel({
   targetClient = reviewTargetClient,
   reviewClient = teamReviewClient,
   chiefClient = chiefRulingClient,
+  revisionApi = revisionClient,
 }: {
   readonly chapterId: string;
   readonly profileId: string | undefined;
@@ -58,6 +61,7 @@ export function TeamTaskPanel({
   readonly targetClient?: ReviewTargetClient;
   readonly reviewClient?: TeamReviewClient;
   readonly chiefClient?: ChiefRulingClient;
+  readonly revisionApi?: RevisionClient;
 }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<TeamOptions | null>(null);
@@ -646,6 +650,19 @@ export function TeamTaskPanel({
               );
             })}
           </ol>
+          {task.mode === "full_team" ? (
+            <RevisionPanel
+              key={task.id}
+              chapterId={chapterId}
+              taskId={task.id}
+              disabled={disabled}
+              client={revisionApi}
+              onTaskChanged={async () => {
+                const next = await client.list(chapterId);
+                if (alive.current) setTasks(next);
+              }}
+            />
+          ) : null}
           {task.status === "active" ? (
             <button
               type="button"

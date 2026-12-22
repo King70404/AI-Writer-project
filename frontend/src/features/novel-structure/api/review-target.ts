@@ -14,7 +14,8 @@ export type ReviewTargetKind =
   | "segment_candidate"
   | "chapter_draft"
   | "selection_rewrite"
-  | "external_candidate";
+  | "external_candidate"
+  | "revision";
 
 export const REVIEW_TARGET_KIND_LABELS: Readonly<
   Record<ReviewTargetKind, string>
@@ -24,6 +25,7 @@ export const REVIEW_TARGET_KIND_LABELS: Readonly<
   chapter_draft: "整章候选稿",
   selection_rewrite: "选区新稿",
   external_candidate: "外部交回候选",
+  revision: "返修版本",
 };
 
 const KINDS = Object.keys(REVIEW_TARGET_KIND_LABELS) as ReviewTargetKind[];

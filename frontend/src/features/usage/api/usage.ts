@@ -27,7 +27,10 @@ export type UsageOperation =
   | "language_review"
   | "chief_editor_review"
   | "chapter_review"
-  | "volume_review";
+  | "volume_review"
+  | "revision"
+  | "revision_recheck"
+  | "revision_rerule";
 export type AttemptStatus =
   "running" | "completed" | "failed" | "timeout" | "interrupted";
 export type UsageSource = "provider_reported" | "unknown";
@@ -53,6 +56,9 @@ export const OPERATION_LABELS: Record<UsageOperation, string> = {
   chief_editor_review: "总编裁决",
   chapter_review: "章末评审",
   volume_review: "卷末评审",
+  revision: "定向返修",
+  revision_recheck: "返修复核",
+  revision_rerule: "总编再裁决",
 };
 export const STATUS_LABELS: Record<AttemptStatus, string> = {
   running: "进行中",
