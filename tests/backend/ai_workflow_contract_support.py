@@ -106,6 +106,22 @@ WRITING_PREPARATION_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/writing/author-edit-suggestions"),
     ("POST", "/api/v1/projects/{project_id}/writing/author-edit-suggestions/decisions"),
     ("POST", "/api/v1/projects/{project_id}/writing/author-edit-preferences/{decision_id}/revoke"),
+    # P3-06 scoped personal experience and homogeneity hints: local only, no model request.
+    ("GET", "/api/v1/projects/{project_id}/writing/personal-experiences"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences"),
+    ("GET", "/api/v1/projects/{project_id}/writing/personal-experiences/export"),
+    ("GET", "/api/v1/projects/{project_id}/writing/personal-experiences/applicable"),
+    ("GET", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}/versions"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}/rollback"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}/disable"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}/enable"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experiences/{experience_id}/delete"),
+    ("GET", "/api/v1/projects/{project_id}/writing/personal-experience-uses"),
+    ("GET", "/api/v1/projects/{project_id}/writing/experience-profile"),
+    ("PUT", "/api/v1/projects/{project_id}/writing/experience-profile"),
+    ("POST", "/api/v1/projects/{project_id}/writing/personal-experience-conflicts/resolve"),
+    ("GET", "/api/v1/projects/{project_id}/writing/homogeneity"),
 }
 
 STORY_MEMORY_OPERATIONS = {

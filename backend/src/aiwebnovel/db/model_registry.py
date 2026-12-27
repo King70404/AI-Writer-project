@@ -90,6 +90,14 @@ REFERENCE_LIBRARY_TABLE_NAMES = frozenset(
     }
 )
 AUTHOR_EDIT_TABLE_NAMES = frozenset({"author_edit_records", "author_edit_preferences"})
+PERSONAL_EXPERIENCE_TABLE_NAMES = frozenset(
+    {
+        "personal_experiences",
+        "personal_experience_versions",
+        "personal_experience_uses",
+        "personal_experience_profiles",
+    }
+)
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -133,6 +141,7 @@ BUSINESS_TABLE_NAMES = (
     | REFERENCE_MECHANISM_TABLE_NAMES
     | WRITING_METHOD_TABLE_NAMES
     | AUTHOR_EDIT_TABLE_NAMES
+    | PERSONAL_EXPERIENCE_TABLE_NAMES
 )
 
 
@@ -224,6 +233,12 @@ def load_model_metadata() -> MetaData:
         AuthorEditPreferenceRecord,
         AuthorEditRecord,
     )
+    from aiwebnovel.writing_studio.persistence.experience_models import (
+        PersonalExperienceProfileRecord,
+        PersonalExperienceRecord,
+        PersonalExperienceUseRecord,
+        PersonalExperienceVersionRecord,
+    )
     from aiwebnovel.writing_studio.persistence.library_models import (
         ReferenceFindingRecord,
         ReferenceMaterialChunkRecord,
@@ -294,6 +309,10 @@ def load_model_metadata() -> MetaData:
         WritingMethodApplicationRecord,
         AuthorEditRecord,
         AuthorEditPreferenceRecord,
+        PersonalExperienceRecord,
+        PersonalExperienceVersionRecord,
+        PersonalExperienceUseRecord,
+        PersonalExperienceProfileRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

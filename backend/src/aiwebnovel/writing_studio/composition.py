@@ -116,4 +116,26 @@ def compose_writing_studio(
     author_edits = AuthorEditRepository(session_factory, projects)
     studio.author_edit_service = AuthorEditService(author_edits)
     studio.author_edit_recorder = author_edits.record_adoption
+    from aiwebnovel.writing_studio.application.experience_service import (
+        PersonalExperienceService,
+    )
+    from aiwebnovel.writing_studio.experience_sources import experience_readers
+    from aiwebnovel.writing_studio.persistence.experience_repository import (
+        ExperienceRepository,
+    )
+
+    readers = experience_readers(author_edits, transfer_store, structure, characters, planning)
+    experiences = PersonalExperienceService(
+        ExperienceRepository(session_factory, projects),
+        readers.sources,
+        library.guard,
+        readers.chapter_characters,
+        readers.chapter_project,
+        readers.book_texts,
+        readers.character_names,
+    )
+    studio.experience_service = experiences
+    # P3-06: chapter-plan based requests carry the applicable scoped experience and
+    # record which versions they used (after facts, plan and methods).
+    planning.experience_source = experiences.experience_source
     return studio, planning

@@ -63,6 +63,8 @@ class ChapterPlanningService:
         # P3-03: the chapter's latest drafting application of transferable methods,
         # attached at composition (abstract fields only); ``None`` keeps old behavior.
         self.method_source: Callable[[str, str], ContextSource | None] | None = None
+        # P3-06: the author's scoped personal experience for this chapter (records use).
+        self.experience_source: Callable[[str, str], ContextSource | None] | None = None
 
     def get(self, chapter_id: str) -> ChapterPlan | None:
         return self._repository.get(chapter_id)
@@ -150,10 +152,12 @@ class ChapterPlanningService:
     def context_sources(self, chapter_id: str) -> tuple[ContextSource, ...]:
         plan = self.get(chapter_id)
         if plan is None:
-            if self.method_source is None:
+            if self.method_source is None and self.experience_source is None:
                 return ()
             chapter = self._structure.get_chapter(GetChapterQuery(chapter_id))
-            return self._transferable(chapter.project_id, chapter_id)
+            return self._transferable(chapter.project_id, chapter_id) + self._experience(
+                chapter.project_id, chapter_id
+            )
         document = ChapterPlanDocument.model_validate(
             plan.model_dump(
                 exclude={
@@ -196,7 +200,13 @@ class ChapterPlanningService:
         current = self.get(chapter_id)
         if current is None or current.revision_id != plan.revision_id:
             raise AIContextChanged
-        return sources
+        return sources + self._experience(plan.project_id, chapter_id)
+
+    def _experience(self, project_id: str, chapter_id: str) -> tuple[ContextSource, ...]:
+        if self.experience_source is None:
+            return ()
+        found = self.experience_source(project_id, chapter_id)
+        return () if found is None else (found,)
 
     def _transferable(self, project_id: str, chapter_id: str) -> tuple[ContextSource, ...]:
         if self.method_source is None:

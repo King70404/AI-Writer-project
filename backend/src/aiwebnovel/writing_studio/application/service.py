@@ -163,6 +163,7 @@ class WritingStudioService:
         # adoption listener the chapter-draft store calls inside its transaction.
         self.author_edit_service: object | None = None
         self.author_edit_recorder: Callable[[Any, dict[str, Any]], None] | None = None
+        self.experience_service: object | None = None
 
     def create_reference(
         self,
