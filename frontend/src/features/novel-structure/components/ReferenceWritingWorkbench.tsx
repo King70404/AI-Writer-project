@@ -19,6 +19,7 @@ import {
 import { MethodValidation } from "./MethodValidation";
 import { ReferenceLibrary } from "./ReferenceLibrary";
 import { TransferableMethods } from "./TransferableMethods";
+import { MethodTransferTrials } from "./MethodTransferTrials";
 
 const STATUS = {
   ready: "待确认分析",
@@ -721,6 +722,13 @@ export function ReferenceWritingWorkbench({
             />
           ) : null}
           <TransferableMethods projectId={projectId} chapterId={chapterId} />
+          <MethodTransferTrials
+            projectId={projectId}
+            chapterId={chapterId}
+            manuscriptRevision={manuscriptRevision}
+            plan={plan}
+            profile={profile}
+          />
           {planSavedNotice && onOpenGenerate ? (
             <div
               className="reference-shortcut"
