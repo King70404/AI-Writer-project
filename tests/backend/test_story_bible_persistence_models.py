@@ -84,6 +84,10 @@ def test_registry_contains_exactly_authorized_business_tables() -> None:
         "story_record_index",
         "story_record_sources",
         "story_index_states",
+        "review_targets",
+        "team_tasks",
+        "team_role_attempts",
+        "team_reviews",
     }
     assert "alembic_version" not in metadata.tables
 

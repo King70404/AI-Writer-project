@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot
 from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.team_review.target_models import ReviewTargetRef, TargetLocation
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,60}$")]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -155,6 +156,8 @@ class PrepareReview(Document):
     # P1-04: optional story time point (event) and branch for the reviewer's material.
     story_event_id: Identifier | None = None
     branch_id: Identifier | None = None
+    # P2-01: optional frozen review target (candidate, draft, range); None = saved text tail.
+    target_id: Identifier | None = None
 
 
 class SendReview(Document):
@@ -254,6 +257,13 @@ class Review(Document):
     scene_target: SceneTargetRecord | None = None
     # P1-04: selected material; None for reviews prepared before it existed.
     material: ReviewMaterial | None = None
+    # P2-01: the frozen review target; None for reviews of the saved text tail (and all
+    # reviews prepared before P2-01, whose target is the saved text by construction).
+    target: ReviewTargetRef | None = None
+    # P2-01: every occurrence of each finding's quote in the target, aligned with findings.
+    locations: list[list[TargetLocation]] | None = None
+    # P2-01: computed on read, why the target is no longer the current draft.
+    target_note: str | None = None
 
 
 class Impact(Document):

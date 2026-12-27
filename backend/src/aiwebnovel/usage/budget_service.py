@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -36,6 +36,10 @@ class BudgetStore(Protocol):
     def estimate(self, request: SendRequest) -> BudgetCheck: ...
 
     def price_history(self, profile_id: str) -> tuple[Price, ...]: ...
+
+    def task_spend(
+        self, project_id: str, task_ids: Sequence[str], currency: str | None
+    ) -> tuple[Spend, int]: ...
 
     def put_price(
         self,
@@ -146,6 +150,15 @@ class UsageBudgetService:
             decision=check.decision,
             reasons=list(check.reasons),
         )
+
+    def task_spend(
+        self, project_id: str, task_ids: Sequence[str], currency: str | None
+    ) -> tuple[Spend, int]:
+        """Ledger spend of these request ids in ``currency`` (P2-02 team cost caps).
+
+        Returns the spend and how many of its attempts have no settled cost yet.
+        """
+        return self._store.task_spend(project_id, task_ids, currency)
 
     def price_state(self, profile_id: str) -> PriceState:
         profile = self._profile(profile_id)

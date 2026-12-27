@@ -15,9 +15,29 @@ import {
   type StoryMemoryClient,
   type SuggestedFact,
 } from "../api/story-memory";
+import {
+  REVIEW_TARGET_KIND_LABELS,
+  locationLabel,
+  reviewTargetClient,
+  reviewTargetError,
+  type ReviewTargetClient,
+  type ReviewTargetOption,
+  type ReviewTargetOptions,
+} from "../api/review-target";
 import { SemanticIndexPanel } from "./SemanticIndexPanel";
 import { MaterialSelectionList } from "./MaterialSelectionList";
+import { TeamTaskPanel } from "./TeamTaskPanel";
+import { teamTaskClient, type TeamTaskClient } from "../api/team-task";
 
+const ORIGIN_LABELS = {
+  manuscript: "已保存正文",
+  model: "模型原稿",
+  author_edit: "作者修改版",
+  external: "外部交回",
+};
+function optionKey(option: ReviewTargetOption): string {
+  return `${option.kind}:${option.source_id ?? ""}:${option.item_ids.join(",")}`;
+}
 const FACT_STATUS = {
   pending: "待确认",
   confirmed: "已确认",
@@ -32,6 +52,8 @@ export function StoryMemoryWorkbench({
   onRewrite,
   sceneGoal = null,
   client = storyMemoryClient,
+  targetClient = reviewTargetClient,
+  teamClient = teamTaskClient,
 }: {
   readonly projectId: string;
   readonly chapterId: string;
@@ -44,6 +66,10 @@ export function StoryMemoryWorkbench({
     revision: string,
   ) => void;
   readonly client?: StoryMemoryClient;
+  /** P2-01：审稿对象客户端（读取可审候选、冻结作者看到的那一版）。 */
+  readonly targetClient?: ReviewTargetClient;
+  /** P2-02：团队任务客户端（岗位、预算与恢复）。 */
+  readonly teamClient?: TeamTaskClient;
   /** P1-03：本步目标场景；准备评审时作为评审依据冻结。 */
   readonly sceneGoal?: SceneGoalSelection | null;
 }) {
@@ -59,6 +85,9 @@ export function StoryMemoryWorkbench({
   const [editing, setEditing] = useState<MemoryFact | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [consentId, setConsentId] = useState("");
+  const [targets, setTargets] = useState<ReviewTargetOptions | null>(null);
+  const [targetKey, setTargetKey] = useState("");
+  const targetsRequested = useRef(false);
   const lock = useRef(false);
   const alive = useRef(false);
   const blocked =
@@ -66,6 +95,23 @@ export function StoryMemoryWorkbench({
   const selected =
     workspace?.reviews.find((item) => item.id === selectedId) ??
     workspace?.reviews[0];
+  // Candidates that can be reviewed before adoption; the saved text keeps the original path.
+  const candidates =
+    targets?.items.filter((item) => item.kind !== "manuscript") ?? [];
+  const chosen = candidates.find((item) => optionKey(item) === targetKey);
+  const loadTargets = useCallback(async () => {
+    try {
+      const value = await targetClient.options(chapterId);
+      if (alive.current) setTargets(value);
+    } catch (failure) {
+      if (alive.current) {
+        setTargets(null);
+        setError((previous) => previous || reviewTargetError(failure).message);
+      }
+    }
+  }, [chapterId, targetClient]);
+  const candidateTarget =
+    !!selected?.target && selected.target.kind !== "manuscript";
   const loadEstimate = useCallback(
     () => analysisEstimateClient.review(chapterId, selected?.id ?? ""),
     [chapterId, selected?.id],
@@ -105,6 +151,8 @@ export function StoryMemoryWorkbench({
       }
       lock.current = false;
       if (alive.current) setBusy(false);
+      // Candidates are read only after the author asked for them, never on first render.
+      if (targetsRequested.current) void loadTargets();
     }
   };
   const save = async (status: FactInput["status"], fact = editing) => {
@@ -139,6 +187,31 @@ export function StoryMemoryWorkbench({
   };
   const prepare = async () => {
     if (!profile) return;
+    if (chosen) {
+      // P2-01: freeze exactly the candidate version shown here, then review that target.
+      let target;
+      try {
+        target = await targetClient.freeze(chapterId, chosen, sourceRevision);
+      } catch (failure) {
+        throw reviewTargetError(failure);
+      }
+      const review = await client.prepare(
+        projectId,
+        chapterId,
+        sourceRevision,
+        profile.id,
+        sceneGoal,
+        target.id,
+      );
+      if (alive.current) {
+        setSelectedId(review.id);
+        setConsentId("");
+        setMessage(
+          `已冻结审稿对象“${target.label}”并准备评审，请查看发送内容后确认。候选尚未采用，此时也未调用模型。`,
+        );
+      }
+      return;
+    }
     const review = await (sceneGoal
       ? client.prepare(
           projectId,
@@ -314,10 +387,55 @@ export function StoryMemoryWorkbench({
       <h5>一致性评审与候选事实提取</h5>
       <button
         type="button"
+        disabled={busy}
+        onClick={() => {
+          targetsRequested.current = true;
+          void loadTargets();
+        }}
+      >
+        {targets ? "刷新待采用候选" : "查找可在采用前审阅的候选"}
+      </button>
+      <label>
+        审稿对象
+        <select
+          value={chosen ? targetKey : ""}
+          disabled={busy}
+          onChange={(event) => setTargetKey(event.target.value)}
+        >
+          <option value="">已保存正文（本章正文末尾，原有评审方式）</option>
+          {candidates.map((item) => (
+            <option
+              key={optionKey(item)}
+              value={optionKey(item)}
+              disabled={item.problems.length > 0}
+            >
+              {REVIEW_TARGET_KIND_LABELS[item.kind]}：{item.label} ·{" "}
+              {item.characters} 字 · {item.preview}
+              {item.problems.length
+                ? `（不可审：${item.problems.join("；")}）`
+                : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {chosen ? (
+        <p>
+          将先冻结这一版候选（{chosen.pieces}{" "}
+          段，按采用顺序），评审只看它，不写正文、不采用候选。
+          {chosen.dependency_note ? ` 注意：${chosen.dependency_note}。` : ""}
+        </p>
+      ) : (
+        <p>
+          采用前也可以审阅待采用的逐段候选、整章候选稿、选区新稿或外部交回候选
+          {targets && !candidates.length ? "（当前没有待采用的候选）" : ""}。
+        </p>
+      )}
+      <button
+        type="button"
         disabled={blocked || !profile}
         onClick={() => void action(prepare)}
       >
-        准备本章评审
+        {chosen ? "冻结候选并准备评审" : "准备本章评审"}
       </button>
       {workspace?.reviews.length ? (
         <label>
@@ -362,8 +480,56 @@ export function StoryMemoryWorkbench({
               正文、依据事实或本步目标已变化，此评审仅供追溯。请重新准备评审。
             </p>
           ) : null}
+          <section aria-label="评审的审稿对象">
+            {selected.target ? (
+              <>
+                <p>
+                  审稿对象：{REVIEW_TARGET_KIND_LABELS[selected.target.kind]}·
+                  {selected.target.label}；正文基线{" "}
+                  {selected.target.baseline_revision_id}
+                  {selected.target.kind === "manuscript"
+                    ? ""
+                    : "；候选尚未采用"}
+                </p>
+                <ol>
+                  {selected.target.pieces.map((piece) => (
+                    <li key={piece.key}>
+                      {piece.label}（{ORIGIN_LABELS[piece.origin]}，第{" "}
+                      {piece.start + 1}–{piece.end} 字）
+                    </li>
+                  ))}
+                </ol>
+                {selected.target.context.original !== null ? (
+                  <p>原选区：{selected.target.context.original}</p>
+                ) : null}
+                {selected.target.protected.length ? (
+                  <p>须原样保留：{selected.target.protected.join("、")}</p>
+                ) : null}
+                {selected.target.protection_note ? (
+                  <p>保护范围：{selected.target.protection_note}</p>
+                ) : null}
+                {selected.target_note ? (
+                  <p role="status">
+                    审稿对象已改变：{selected.target_note}
+                    。此前意见保留供追溯，不再是当前稿的结论；请重新冻结并评审。
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <p>审稿对象：已保存正文（本章正文末尾）</p>
+            )}
+          </section>
           <details>
             <summary>查看评审实际发送内容</summary>
+            {selected.target ? (
+              <p>
+                前文 {selected.target.context.before.length} 字
+                {selected.target.context.before_truncated ? "（已截取）" : ""}
+                、后文 {selected.target.context.after.length} 字
+                {selected.target.context.after_truncated ? "（已截取）" : ""}
+                只用于理解衔接，不作为评审对象。
+              </p>
+            ) : null}
             <textarea
               aria-label="评审发送正文"
               readOnly
@@ -373,7 +539,9 @@ export function StoryMemoryWorkbench({
             <p>
               {selected.content_truncated
                 ? "只发送正文末尾24000字符。"
-                : "正文未截取。"}
+                : selected.target
+                  ? "审稿对象未截取。"
+                  : "正文未截取。"}
               已纳入 {selected.facts.length} 项前文确认事实，另省略{" "}
               {selected.omitted_facts} 项。
             </p>
@@ -449,6 +617,9 @@ export function StoryMemoryWorkbench({
             <>
               <p>{selected.result.summary}</p>
               <h5>提取的候选事实</h5>
+              {candidateTarget ? (
+                <p>候选尚未采用，不从候选提取事实；采用后再从正文提取。</p>
+              ) : null}
               <ul>
                 {selected.result.facts.map((fact, index) => (
                   <li key={index}>
@@ -458,7 +629,7 @@ export function StoryMemoryWorkbench({
                     <blockquote>{fact.quote}</blockquote>
                     <button
                       type="button"
-                      disabled={blocked || selected.stale}
+                      disabled={blocked || selected.stale || candidateTarget}
                       onClick={() => insert(fact)}
                     >
                       编辑这条候选事实
@@ -474,11 +645,30 @@ export function StoryMemoryWorkbench({
                 {selected.result.findings.map((finding, index) => (
                   <li key={index}>
                     <blockquote>{finding.quote}</blockquote>
+                    {selected.locations?.[index]?.length ? (
+                      <details>
+                        <summary>
+                          原文位置（共 {selected.locations[index].length} 处）
+                        </summary>
+                        <ul aria-label="意见位置">
+                          {selected.locations[index].map((location) => (
+                            <li key={location.occurrence}>
+                              {locationLabel(location)}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
                     <p>{finding.explanation}</p>
                     <p>{finding.instruction}</p>
+                    {candidateTarget ? (
+                      <p>候选尚未采用：请在候选处修改后重新冻结并审阅。</p>
+                    ) : null}
                     <button
                       type="button"
-                      disabled={blocked || selected.stale || !profile}
+                      disabled={
+                        blocked || selected.stale || !profile || candidateTarget
+                      }
                       onClick={() =>
                         onRewrite(
                           finding.quote,
@@ -496,6 +686,13 @@ export function StoryMemoryWorkbench({
           ) : null}
         </section>
       ) : null}
+      <TeamTaskPanel
+        chapterId={chapterId}
+        profileId={profile?.id}
+        disabled={disabled}
+        client={teamClient}
+        targetClient={targetClient}
+      />
       <h5>需要复核的来源与后文章节</h5>
       {!workspace?.impacts.length ? (
         <p>当前没有检测到已记录来源的变化。</p>

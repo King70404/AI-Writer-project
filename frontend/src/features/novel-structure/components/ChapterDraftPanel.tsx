@@ -2,15 +2,20 @@ import { MaterialSelectionList } from "./MaterialSelectionList";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { OperationSendGuard } from "../../usage/components/SendEstimatePanel";
+import { ActionRecordView, ChapterStatusView } from "./ActionDraftDetails";
 import { sceneTargetLabel, type SceneGoalSelection } from "../api/scene-goal";
 import {
   chapterDraftClient,
   chapterDraftError,
+  ACTION_DEFAULTS,
+  DRAFT_MODE_LABELS,
+  MAX_ACTION_EDIT_CHARACTERS,
   MAX_SEGMENT_EDIT_CHARACTERS,
   confirmSegments,
   segmentText,
   type ChapterDraft,
   type ChapterDraftClient,
+  type DraftMode,
   type DraftSegment,
   type DraftStatus,
   type SegmentAction,
@@ -24,6 +29,8 @@ const STATUS: Record<DraftStatus, string> = {
 };
 const ERRORS: Record<string, string> = {
   ChapterDraftOutputInvalid: "模型返回的字数不在本段范围内",
+  ActionDraftOutputInvalid:
+    "主笔回复不是约定格式或超过单次上限，原文已保留，未自动重试",
   AIProviderInterrupted: "上次发送时程序退出，结果未知",
   AIProviderUnavailable: "模型服务不可用",
   BudgetRefused: "严格预算拒绝，未发送",
@@ -66,6 +73,12 @@ export function ChapterDraftPanel({
   const [instruction, setInstruction] = useState("");
   const [maxSegments, setMaxSegments] = useState("10");
   const [maxCharacters, setMaxCharacters] = useState("3000");
+  const [mode, setMode] = useState<DraftMode>("segment");
+  const [lengthMin, setLengthMin] = useState("");
+  const [lengthMax, setLengthMax] = useState("");
+  const [lengthCap, setLengthCap] = useState("");
+  const [chapterMin, setChapterMin] = useState("");
+  const [chapterMax, setChapterMax] = useState("");
   const [count, setCount] = useState("1");
   const [consent, setConsent] = useState(false);
   const [bindJob, setBindJob] = useState(false);
@@ -115,15 +128,35 @@ export function ChapterDraftPanel({
     run(async () => {
       const segments = Number(maxSegments);
       const characters = Number(maxCharacters);
+      const action = mode !== "segment";
+      const optional = (value: string) =>
+        value.trim() === "" ? undefined : Number(value);
+      const lengths = {
+        lengthMin: optional(lengthMin),
+        lengthMax: optional(lengthMax),
+        lengthCap: optional(lengthCap),
+        chapterMin: optional(chapterMin),
+        chapterMax: optional(chapterMax),
+      };
       if (
         !Number.isInteger(segments) ||
         segments < 1 ||
         segments > 10 ||
-        !Number.isInteger(characters) ||
-        characters < 200 ||
-        characters > 3000
+        (!action &&
+          (!Number.isInteger(characters) ||
+            characters < 200 ||
+            characters > 3000)) ||
+        (action &&
+          Object.values(lengths).some(
+            (value) =>
+              value !== undefined && (!Number.isInteger(value) || value < 1),
+          ))
       ) {
-        setError("段数须为 1–10，总字数须为 200–3000。");
+        setError(
+          action
+            ? "请求次数须为 1–10，各长度须为正整数。"
+            : "段数须为 1–10，总字数须为 200–3000。",
+        );
         return;
       }
       if (!saved) {
@@ -136,7 +169,9 @@ export function ChapterDraftPanel({
           profileId,
           instruction,
           maxSegments: segments,
-          maxOutputCharacters: characters,
+          ...(action
+            ? { mode, ...lengths }
+            : { maxOutputCharacters: characters }),
           ...(bindJob && jobId ? { writingJobId: jobId } : {}),
           ...(sceneGoal ? { sceneGoal } : {}),
         }),
@@ -310,15 +345,86 @@ export function ChapterDraftPanel({
           />
         </label>
         <label>
-          总字数上限
-          <input
-            type="number"
-            min={200}
-            max={3000}
-            value={maxCharacters}
-            onChange={(event) => setMaxCharacters(event.target.value)}
-          />
+          写法
+          <select
+            value={mode}
+            onChange={(event) => setMode(event.target.value as DraftMode)}
+          >
+            {(Object.keys(DRAFT_MODE_LABELS) as DraftMode[]).map((key) => (
+              <option key={key} value={key}>
+                {DRAFT_MODE_LABELS[key]}
+              </option>
+            ))}
+          </select>
         </label>
+        {mode === "segment" ? (
+          <label>
+            总字数上限
+            <input
+              type="number"
+              min={200}
+              max={3000}
+              value={maxCharacters}
+              onChange={(event) => setMaxCharacters(event.target.value)}
+            />
+          </label>
+        ) : (
+          <div aria-label="行动写作长度">
+            <p>
+              主笔按行动写作：每次请求写
+              {mode === "unit" ? "一个完整行动单元" : "本章剩余部分"}
+              ，到自然停顿处停下。建议 {ACTION_DEFAULTS[mode][0]}–
+              {ACTION_DEFAULTS[mode][1]} 字、单次上限 {ACTION_DEFAULTS[mode][2]}{" "}
+              字（留空用默认值）；短对话不需凑字，偏短时主笔需说明原因。
+            </p>
+            <label>
+              建议下限
+              <input
+                type="number"
+                min={1}
+                value={lengthMin}
+                onChange={(event) => setLengthMin(event.target.value)}
+              />
+            </label>
+            <label>
+              建议上限
+              <input
+                type="number"
+                min={1}
+                value={lengthMax}
+                onChange={(event) => setLengthMax(event.target.value)}
+              />
+            </label>
+            <label>
+              单次上限
+              <input
+                type="number"
+                min={1}
+                max={ACTION_DEFAULTS[mode][2]}
+                value={lengthCap}
+                onChange={(event) => setLengthCap(event.target.value)}
+              />
+            </label>
+            <label>
+              章节目标下限
+              <input
+                type="number"
+                min={1}
+                value={chapterMin}
+                onChange={(event) => setChapterMin(event.target.value)}
+              />
+            </label>
+            <label>
+              章节目标上限
+              <input
+                type="number"
+                min={1}
+                value={chapterMax}
+                onChange={(event) => setChapterMax(event.target.value)}
+              />
+            </label>
+          </div>
+        )}
         {jobId ? (
           <label>
             <input
@@ -348,6 +454,16 @@ export function ChapterDraftPanel({
             {draft.generated_characters}/{draft.max_output_characters} 字 · 剩余{" "}
             {draft.remaining_requests} 次 / {draft.remaining_characters} 字
           </p>
+          <p>
+            写法：{DRAFT_MODE_LABELS[draft.mode]}
+            {draft.mode !== "segment"
+              ? ` · 建议 ${draft.length_min ?? "?"}–${draft.length_max ?? "?"} 字，单次上限 ${draft.length_cap ?? "?"} 字`
+              : ""}
+            {draft.team_task_id ? " · 来自团队任务（主笔）" : ""}
+          </p>
+          {draft.chapter_status ? (
+            <ChapterStatusView status={draft.chapter_status} />
+          ) : null}
           <p>{sceneTargetLabel(draft.scene_target ?? null)}</p>
           <details>
             <summary>下一段将发送的内容</summary>
@@ -472,7 +588,11 @@ export function ChapterDraftPanel({
                       编辑第 {item.index + 1} 段
                       <textarea
                         value={editing.text}
-                        maxLength={MAX_SEGMENT_EDIT_CHARACTERS}
+                        maxLength={
+                          draft.mode === "segment"
+                            ? MAX_SEGMENT_EDIT_CHARACTERS
+                            : MAX_ACTION_EDIT_CHARACTERS
+                        }
                         onChange={(event) =>
                           setEditing({
                             index: item.index,
@@ -501,6 +621,9 @@ export function ChapterDraftPanel({
                 ) : (
                   <>
                     <ins>{segmentText(item)}</ins>
+                    {item.action ? (
+                      <ActionRecordView record={item.action} />
+                    ) : null}
                     {item.needs_review && (
                       <p>
                         前文已调整，请检查本段衔接。

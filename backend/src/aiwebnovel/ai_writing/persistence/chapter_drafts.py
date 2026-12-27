@@ -233,7 +233,9 @@ class SqlAlchemyChapterDraftStore:
             )
             return claimed, version, previous
 
-    def finish(self, chapter_id: str, draft_id: str, segment: DraftSegment) -> ChapterDraft:
+    def finish(
+        self, chapter_id: str, draft_id: str, segment: DraftSegment, reply: str | None = None
+    ) -> ChapterDraft:
         from aiwebnovel.writing_jobs.transaction import settle
 
         with self._transaction(write=True) as session:
@@ -261,7 +263,9 @@ class SqlAlchemyChapterDraftStore:
                 segment_order=order,
                 requests=[
                     *draft.requests[:-1],
-                    draft.requests[-1].model_copy(update={"reply": segment.text}),
+                    draft.requests[-1].model_copy(
+                        update={"reply": segment.text if reply is None else reply}
+                    ),
                 ],
                 rewrite_index=None,
                 rewrite_instruction="",
@@ -269,6 +273,17 @@ class SqlAlchemyChapterDraftStore:
             )
             updated = _changed(updated, status="ready" if has_quota(updated) else "exhausted")
             return self._write(record, updated)[0]
+
+    def bind_target(self, chapter_id: str, draft_id: str, target_id: str) -> None:
+        """Remember the review target frozen from the draft's output; text is untouched."""
+        with self._transaction(write=True) as session:
+            record = self._record(session, chapter_id, draft_id)
+            draft = ChapterDraft.model_validate(record.payload)
+            if draft.review_target_id == target_id:
+                return
+            if draft.review_target_id is not None:
+                raise ChapterDraftConflict
+            self._write(record, _changed(draft, review_target_id=target_id))
 
     def fail(self, chapter_id: str, draft_id: str, failure: DraftFailure) -> ChapterDraft:
         """Stop the draft; the request may have been billed, so its quota stays used."""

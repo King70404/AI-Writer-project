@@ -37,6 +37,63 @@ export type SegmentAction =
   | "dismiss_suggestion";
 /** 作者编辑单段时的上限（与服务端一致）。 */
 export const MAX_SEGMENT_EDIT_CHARACTERS = 3000;
+/** P2-03：行动单元/整章模式下单段编辑上限（与服务端一致）。 */
+export const MAX_ACTION_EDIT_CHARACTERS = 9000;
+/** P2-03：短段（200–300 字）、行动单元或整章。旧稿读回为短段。 */
+export type DraftMode = "segment" | "unit" | "chapter";
+export const DRAFT_MODE_LABELS: Record<DraftMode, string> = {
+  segment: "短段（每段 200–300 字）",
+  unit: "行动单元",
+  chapter: "整章",
+};
+/** 每种行动模式的建议下限、建议上限、单次上限（作者可调）。 */
+export const ACTION_DEFAULTS: Record<
+  "unit" | "chapter",
+  readonly [number, number, number]
+> = {
+  unit: [500, 1000, 2000],
+  chapter: [2000, 3000, 8000],
+};
+export interface SelfCheckItem {
+  readonly kind: string;
+  readonly label: string;
+  readonly verdict_label: string;
+  readonly quote: string;
+  /** 引文是否逐字出现在正文；无引文为 null。 */
+  readonly quote_found: boolean | null;
+  readonly note: string;
+}
+export interface LocalCheck {
+  readonly repeats: readonly {
+    sentence: string;
+    positions: readonly number[];
+  }[];
+  readonly forbidden_hits: readonly {
+    item: string;
+    positions: readonly number[];
+  }[];
+  readonly forbidden_checked: number;
+  readonly method: string;
+  readonly note: string;
+}
+/** 主笔的停顿原因、场景状态与自检记录（只在行动模式）。 */
+export interface ActionRecord {
+  readonly stop_reason: string;
+  readonly stop_label: string;
+  readonly scene_continues: boolean;
+  readonly below_suggested: boolean;
+  readonly short_reason: string | null;
+  readonly self_check: readonly SelfCheckItem[];
+  readonly self_check_note: string;
+  readonly local_check: LocalCheck;
+}
+/** 只读章节状态：从不标完稿。 */
+export interface ChapterStatus {
+  readonly state: "not_applicable" | "unfinished" | "drafter_says_end";
+  readonly label: string;
+  readonly detail: string | null;
+  readonly note: string;
+}
 
 export interface DraftSegment {
   readonly index: number;
@@ -52,6 +109,7 @@ export interface DraftSegment {
   readonly needs_review: boolean;
   readonly split_from: number | null;
   readonly suggestion: string | null;
+  readonly action: ActionRecord | null;
 }
 /** 作者当前认可的文本：有编辑时用编辑后的文本。 */
 export function segmentText(segment: DraftSegment): string {
@@ -120,6 +178,15 @@ export interface ChapterDraft {
   readonly selection?: SelectionManifest | null;
   /** P1-03：准备时冻结的本步目标；旧稿为 null。 */
   readonly scene_target?: SceneTarget | null;
+  readonly mode: DraftMode;
+  readonly length_min: number | null;
+  readonly length_max: number | null;
+  readonly length_cap: number | null;
+  readonly chapter_min: number | null;
+  readonly chapter_max: number | null;
+  readonly team_task_id: string | null;
+  readonly review_target_id: string | null;
+  readonly chapter_status: ChapterStatus | null;
 }
 export interface DraftSummary {
   readonly id: string;
@@ -133,9 +200,16 @@ export interface DraftPreparation {
   readonly profileId: string;
   readonly instruction: string;
   readonly maxSegments: number;
-  readonly maxOutputCharacters: number;
+  /** 行动模式可不填，由服务端按单次上限 × 请求数计算。 */
+  readonly maxOutputCharacters?: number;
   readonly writingJobId?: string;
   readonly sceneGoal?: SceneGoalSelection | null;
+  readonly mode?: DraftMode;
+  readonly lengthMin?: number;
+  readonly lengthMax?: number;
+  readonly lengthCap?: number;
+  readonly chapterMin?: number;
+  readonly chapterMax?: number;
 }
 
 export class ChapterDraftError extends Error {
@@ -202,6 +276,65 @@ const segmentStatus = oneOf<SegmentStatus>([
   "merged",
 ]);
 const kind = oneOf<"local" | "cloud">(["local", "cloud"]);
+const mode = oneOf<DraftMode>(["segment", "unit", "chapter"]);
+const chapterState = oneOf<ChapterStatus["state"]>([
+  "not_applicable",
+  "unfinished",
+  "drafter_says_end",
+]);
+function positions(value: unknown): number[] {
+  return list(value, int);
+}
+function parseAction(value: unknown): ActionRecord {
+  const item = obj(value);
+  const local = obj(item.local_check);
+  return {
+    stop_reason: str(item.stop_reason),
+    stop_label: str(item.stop_label),
+    scene_continues: bool(item.scene_continues),
+    below_suggested: bool(item.below_suggested),
+    short_reason: nullable(item.short_reason, str),
+    self_check: list(item.self_check, (raw): SelfCheckItem => {
+      const check = obj(raw);
+      return {
+        kind: str(check.kind),
+        label: str(check.label),
+        verdict_label: str(check.verdict_label),
+        quote: str(check.quote),
+        quote_found: nullable(check.quote_found, bool),
+        note: str(check.note),
+      };
+    }),
+    self_check_note: str(item.self_check_note),
+    local_check: {
+      repeats: list(local.repeats, (raw) => {
+        const hit = obj(raw);
+        return {
+          sentence: str(hit.sentence),
+          positions: positions(hit.positions),
+        };
+      }),
+      forbidden_hits: list(local.forbidden_hits, (raw) => {
+        const hit = obj(raw);
+        return { item: str(hit.item), positions: positions(hit.positions) };
+      }),
+      forbidden_checked: int(local.forbidden_checked),
+      method: str(local.method),
+      note: str(local.note),
+    },
+  };
+}
+function parseChapterStatus(value: unknown): ChapterStatus {
+  const item = obj(value);
+  // The server never reports a finished chapter; anything else is refused.
+  if (item.finished !== undefined && item.finished !== false) invalid();
+  return {
+    state: chapterState(item.state),
+    label: str(item.label),
+    detail: nullable(item.detail, str),
+    note: str(item.note),
+  };
+}
 
 export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
   const item = obj(value);
@@ -222,6 +355,7 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
       needs_review: bool(segment.needs_review),
       split_from: nullable(segment.split_from, int),
       suggestion: nullable(segment.suggestion, str),
+      action: nullable(segment.action, parseAction),
     };
   });
   // Segment indexes are positions; anything else could adopt the wrong text.
@@ -323,6 +457,15 @@ export function parseDraft(value: unknown, chapterId: string): ChapterDraft {
     ...(item.scene_target === undefined
       ? {}
       : { scene_target: parseSceneTarget(item.scene_target, invalid) }),
+    mode: item.mode === undefined ? "segment" : mode(item.mode),
+    length_min: nullable(item.length_min, int),
+    length_max: nullable(item.length_max, int),
+    length_cap: nullable(item.length_cap, int),
+    chapter_min: nullable(item.chapter_min, int),
+    chapter_max: nullable(item.chapter_max, int),
+    team_task_id: nullable(item.team_task_id, id),
+    review_target_id: nullable(item.review_target_id, id),
+    chapter_status: nullable(item.chapter_status, parseChapterStatus),
   };
 }
 
@@ -337,7 +480,7 @@ const MESSAGES: Record<string, string> = {
   CHAPTER_DRAFT_CONFLICT: "候选稿已变化，请对照最新内容，重新选择或编辑。",
   CHAPTER_DRAFT_QUOTA_EXHAUSTED: "本候选稿的请求次数或字数额度已用完。",
   CHAPTER_DRAFT_INVALID:
-    "请核对段落顺序、拆分位置和长度。每段最多 3000 字，拆分后两段都要有内容。",
+    "请核对段落顺序、拆分位置和长度。短段每段最多 3000 字、行动单元每段最多 9000 字，拆分后两段都要有内容；行动模式须满足 建议下限 ≤ 建议上限 ≤ 单次上限（单元 ≤2000、整章 ≤8000）。",
   CHAPTER_DRAFT_NOT_FOUND: "该候选稿已不存在，请刷新。",
   CHAPTER_DRAFT_CONSENT_REQUIRED:
     "这是云端模型：请先勾选同意发送本章上下文与候选稿。",
@@ -446,7 +589,19 @@ export const chapterDraftClient = {
           profile_id: id(input.profileId),
           instruction: input.instruction,
           max_segments: input.maxSegments,
-          max_output_characters: input.maxOutputCharacters,
+          ...(input.maxOutputCharacters === undefined
+            ? {}
+            : { max_output_characters: input.maxOutputCharacters }),
+          ...(input.mode && input.mode !== "segment"
+            ? {
+                mode: input.mode,
+                ...(input.lengthMin ? { length_min: input.lengthMin } : {}),
+                ...(input.lengthMax ? { length_max: input.lengthMax } : {}),
+                ...(input.lengthCap ? { length_cap: input.lengthCap } : {}),
+                ...(input.chapterMin ? { chapter_min: input.chapterMin } : {}),
+                ...(input.chapterMax ? { chapter_max: input.chapterMax } : {}),
+              }
+            : {}),
           ...(input.writingJobId ? { writing_job_id: input.writingJobId } : {}),
           ...(input.sceneGoal ? input.sceneGoal : {}),
         },
