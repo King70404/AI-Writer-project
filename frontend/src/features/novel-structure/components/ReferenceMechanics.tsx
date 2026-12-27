@@ -11,6 +11,10 @@ import {
   type MechanismMode,
   type ReferenceMechanicsClient,
 } from "../api/reference-mechanics";
+import {
+  transferableMethodClient,
+  type TransferableMethodClient,
+} from "../api/transferable-methods";
 
 const MODE_LABELS: Record<MechanismMode, string> = {
   chain: "沿故事线追踪机制链",
@@ -52,11 +56,13 @@ export function ReferenceMechanics({
   profile,
   works,
   client = referenceMechanicsClient,
+  methodClient = transferableMethodClient,
 }: {
   readonly projectId: string;
   readonly profile: ModelProfile | undefined;
   readonly works: readonly ReferenceWork[];
   readonly client?: ReferenceMechanicsClient;
+  readonly methodClient?: TransferableMethodClient;
 }) {
   const ready = works.filter((work) => work.current_material !== null);
   const [mode, setMode] = useState<MechanismMode>("chain");
@@ -73,6 +79,7 @@ export function ReferenceMechanics({
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [drafted, setDrafted] = useState("");
 
   const act = (action: () => Promise<void>): void => {
     setBusy(true);
@@ -136,6 +143,14 @@ export function ReferenceMechanics({
       setEstimate(null);
     });
 
+  const draftMethod = (conclusionId: string) =>
+    act(async () => {
+      await methodClient.draft(projectId, conclusionId);
+      setDrafted(
+        "已起草候选方法。请在写作台“准备”的“可迁移写作方法”中补全操作、前提、代价、禁用条件与层级，确认后才能使用。",
+      );
+    });
+
   const cloud = analysis?.model_snapshot.kind === "cloud";
   const result = analysis?.result ?? null;
   const gaps = analysis?.gaps;
@@ -148,6 +163,7 @@ export function ReferenceMechanics({
     <section aria-label="长篇写作机制" className="reference-mechanics">
       <h4>长篇写作机制</h4>
       {error ? <p role="alert">{error}</p> : null}
+      {drafted ? <p role="status">{drafted}</p> : null}
       {busy ? <p role="status">正在处理，请稍候…</p> : null}
       <fieldset disabled={busy}>
         <legend>新建机制分析</legend>
@@ -355,6 +371,15 @@ export function ReferenceMechanics({
                       items={conclusion.counter_evidence}
                       label={`结论${conclusion.ordinal}反例证据`}
                     />
+                    {conclusion.id ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => draftMethod(conclusion.id ?? "")}
+                      >
+                        起草为可迁移方法（候选）
+                      </button>
+                    ) : null}
                   </dl>
                 ))}
               </section>

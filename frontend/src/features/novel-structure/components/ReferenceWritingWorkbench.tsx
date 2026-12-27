@@ -18,6 +18,7 @@ import {
 } from "./ChapterPlanningEditor";
 import { MethodValidation } from "./MethodValidation";
 import { ReferenceLibrary } from "./ReferenceLibrary";
+import { TransferableMethods } from "./TransferableMethods";
 
 const STATUS = {
   ready: "待确认分析",
@@ -719,6 +720,7 @@ export function ReferenceWritingWorkbench({
               }
             />
           ) : null}
+          <TransferableMethods projectId={projectId} chapterId={chapterId} />
           {planSavedNotice && onOpenGenerate ? (
             <div
               className="reference-shortcut"

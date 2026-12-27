@@ -52,6 +52,7 @@ export interface MechanismChain {
   }[];
 }
 export interface MechanismConclusion {
+  readonly id?: string;
   readonly ordinal: number;
   readonly chain: string | null;
   readonly scopes: readonly string[];
