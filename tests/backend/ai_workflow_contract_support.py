@@ -48,6 +48,31 @@ WRITING_PREPARATION_OPERATIONS = {
     ("POST", "/api/v1/projects/{project_id}/writing/rules/{rule_id}/versions"),
     ("GET", "/api/v1/chapters/{chapter_id}/planning"),
     ("PUT", "/api/v1/chapters/{chapter_id}/planning"),
+    # P3-01 reference library: only ".../run" sends segment requests (metered, budgeted).
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-works"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-works"),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-works/{work_id}"),
+    ("PUT", "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/protected-terms"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/materials"),
+    (
+        "PUT",
+        "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/materials/{material}/chunks/{ordinal}",
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/materials/{material}/finalize",
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/segments/{segment_id}",
+    ),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/studies"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-works/{work_id}/studies"),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}"),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/estimate"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/run"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/pause"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/rebase"),
 }
 
 STORY_MEMORY_OPERATIONS = {

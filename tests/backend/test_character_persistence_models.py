@@ -88,6 +88,11 @@ def test_registry_contains_exactly_authorized_business_tables() -> None:
         "team_tasks",
         "team_role_attempts",
         "team_reviews",
+        "reference_findings",
+        "reference_material_chunks",
+        "reference_segments",
+        "reference_studies",
+        "reference_works",
     }
     assert "alembic_version" not in metadata.tables
 

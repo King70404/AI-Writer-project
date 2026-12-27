@@ -153,6 +153,8 @@ class WritingStudioService:
         self._provider = provider
         self._model_reader = model_reader
         self.method_service: object | None = None
+        # P3-01: the whole-book reference library, attached at composition.
+        self.library_service: object | None = None
 
     def create_reference(
         self,

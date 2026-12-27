@@ -147,6 +147,11 @@ def compose_ai_workflow(
         "team_tasks",
         "team_role_attempts",
         "team_reviews",
+        "reference_works",
+        "reference_material_chunks",
+        "reference_segments",
+        "reference_studies",
+        "reference_findings",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -181,6 +186,9 @@ def compose_ai_workflow(
         usage, budgets = compose_usage_ledger(session_factory, projects, gateway.get_profile)
         assert budgets is not None
         usage.recover_interrupted()
+        # P3-01: original-writing requests are checked against the reference library
+        # after final serialization and before budget, ledger or network.
+        request_guards: list[Callable[[tuple[GenerationMessage, ...]], None]] = []
 
         def generate(
             profile_id: str | None,
@@ -199,6 +207,8 @@ def compose_ai_workflow(
                     model_snapshot.max_output_tokens,
                 )
             )
+            for guard in request_guards:
+                guard(messages)
             # Every request that leaves the process is recorded under the caller's
             # explicit attribution; local pre-send failures write no ledger row.
             return usage.metered(
@@ -232,6 +242,12 @@ def compose_ai_workflow(
             read_model,
             budgets,
         )
+        from aiwebnovel.writing_studio.application.library_service import (
+            ReferenceLibraryService,
+        )
+
+        if isinstance(studio.library_service, ReferenceLibraryService):
+            request_guards.append(studio.library_service.guard)
 
         def generation_sources(chapter_id: str) -> tuple[ContextSource, ...]:
             from sqlalchemy import select
