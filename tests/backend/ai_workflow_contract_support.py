@@ -91,6 +91,15 @@ WRITING_PREPARATION_OPERATIONS = {
     ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/match"),
     ("GET", "/api/v1/projects/{project_id}/writing/method-applications"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-applications"),
+    # P3-04 method validation: sends reuse method-trials/{trial_id}/send.
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/trials"),
+    ("GET", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/trials"),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/validation-report",
+    ),
+    ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/verdict"),
+    ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/abstain"),
 }
 
 STORY_MEMORY_OPERATIONS = {

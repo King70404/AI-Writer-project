@@ -79,7 +79,8 @@ CHIEF_EDITOR_REVISION = "0041_add_chief_editor"
 REVISION_ROUNDS_REVISION = "0042_add_revision_rounds"
 REFERENCE_LIBRARY_REVISION = "0043_add_reference_library"
 REFERENCE_MECHANICS_REVISION = "0044_add_reference_mechanics"
-CURRENT_REVISION = "0046_add_transferable_methods"
+TRANSFERABLE_METHODS_REVISION = "0046_add_transferable_methods"
+CURRENT_REVISION = "0047_add_method_validation_trials"
 
 SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -686,6 +687,7 @@ SUPPORTED_SCHEMA_TABLES: Mapping[str, frozenset[str]] = MappingProxyType(
         - REFERENCE_MECHANISM_TABLE_NAMES
         - WRITING_METHOD_TABLE_NAMES,
         REFERENCE_MECHANICS_REVISION: BUSINESS_TABLE_NAMES - WRITING_METHOD_TABLE_NAMES,
+        TRANSFERABLE_METHODS_REVISION: BUSINESS_TABLE_NAMES,
         CURRENT_REVISION: BUSINESS_TABLE_NAMES,
     }
 )
@@ -699,10 +701,14 @@ class AuthorSchemaUnsupported(ValueError):
 def expected_columns(revision: str, table: str) -> set[str]:
     """Return the exact columns for a supported revision, including legacy schemas."""
     columns = set(load_model_metadata().tables[table].columns.keys())
+    if revision != CURRENT_REVISION and table == "method_trials":
+        # P3-04 (0047) added the transferable-method variable to method trials.
+        columns -= {"method_id", "method_version_id", "alt_method_version_id"}
     if (
         revision
         not in (
             CURRENT_REVISION,
+            TRANSFERABLE_METHODS_REVISION,
             REFERENCE_MECHANICS_REVISION,
             REFERENCE_LIBRARY_REVISION,
             REVISION_ROUNDS_REVISION,
@@ -723,6 +729,7 @@ def expected_columns(revision: str, table: str) -> set[str]:
         columns -= {"basis", "evidence_kind", "evidence_id", "scene_version"}
     if revision not in (
         CURRENT_REVISION,
+        TRANSFERABLE_METHODS_REVISION,
         REFERENCE_MECHANICS_REVISION,
         REFERENCE_LIBRARY_REVISION,
         REVISION_ROUNDS_REVISION,

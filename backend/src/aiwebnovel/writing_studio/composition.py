@@ -54,9 +54,10 @@ def compose_writing_studio(
     )
     method_store = MethodRepository(session_factory, projects)
     method_store.recover_interrupted()
-    studio.method_service = MethodService(
+    method_service = MethodService(
         method_store, structure, planning, studio, provider, model_reader, budgets
     )
+    studio.method_service = method_service
     from aiwebnovel.writing_studio.application.library_service import ReferenceLibraryService
     from aiwebnovel.writing_studio.persistence.library_repository import (
         SqlAlchemyReferenceLibraryRepository,
@@ -95,12 +96,15 @@ def compose_writing_studio(
         SqlAlchemyTransferRepository,
     )
 
+    transfer_store = SqlAlchemyTransferRepository(session_factory, projects)
     transfer = TransferableMethodService(
-        SqlAlchemyTransferRepository(session_factory, projects),
+        transfer_store,
         library.guard,
         lambda chapter_id: structure.get_chapter(GetChapterQuery(chapter_id)).project_id,
     )
     studio.transfer_service = transfer
+    # P3-04: validate confirmed transferable methods with the existing method trials.
+    method_service.attach_transfer(transfer_store, library.guard)
     # Drafting requests built from the chapter plan carry the chapter's latest drafting
     # application (abstract fields only) as one more ``writing_rules`` source.
     planning.method_source = transfer.method_source

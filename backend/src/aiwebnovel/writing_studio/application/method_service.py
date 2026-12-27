@@ -1,11 +1,15 @@
 """Author-controlled method trials using frozen sources and the metered provider."""
 
+import builtins
+import json
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from secrets import randbelow
 from typing import Literal, Protocol
 from uuid import uuid4
 
+from aiwebnovel.ai_writing.application.models import GenerationMessage
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, WorkflowProvider
 from aiwebnovel.ai_writing.errors import AIProviderUnavailable
 from aiwebnovel.chapter_planning.service import ChapterPlanningService
@@ -13,7 +17,7 @@ from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
 from aiwebnovel.usage.attribution import usage_attribution
-from aiwebnovel.usage.budget import BudgetRefused, SendEstimate, input_tokens_upper
+from aiwebnovel.usage.budget import BudgetRefused, SendEstimate, input_tokens_upper, spend_view
 from aiwebnovel.usage.budget_service import UsageBudgetService
 from aiwebnovel.writing_studio.application.methods import (
     Annotation,
@@ -30,6 +34,7 @@ from aiwebnovel.writing_studio.application.methods import (
     messages,
     release_unsent,
     score,
+    stamp,
     template_rule,
     unblind,
     validate_baseline,
@@ -39,10 +44,40 @@ from aiwebnovel.writing_studio.application.models import (
     WritingConsentRequired,
     WritingInputInvalid,
     WritingNotFound,
+    WritingRule,
     WritingRuleVersion,
 )
 from aiwebnovel.writing_studio.application.rule_selection import method_text, render_method
 from aiwebnovel.writing_studio.application.service import WritingStudioService
+from aiwebnovel.writing_studio.application.transfer import (
+    LAYER_LABELS,
+    as_writing_rule,
+    clean_situation,
+    match,
+    normalize_key,
+)
+from aiwebnovel.writing_studio.application.validation import (
+    GENRE_LIMIT,
+    GOAL_LIMIT,
+    STATUS_LABELS,
+    TransferVariant,
+    TrialFact,
+    TrialNotApplicable,
+    TrialSourceGenreMismatch,
+    TrialSourceOverlap,
+    TrialVariableInvalid,
+    build_blocks,
+    check_single_variable,
+    clean_evidence,
+    clean_text,
+    level,
+    only_method_differs,
+    record_abstain,
+    record_verdict,
+    source_overlaps,
+    status,
+    trial_messages,
+)
 
 
 class MethodStore(Protocol):
@@ -65,6 +100,60 @@ class MethodStore(Protocol):
     def list_templates(self) -> tuple[MethodTemplate, ...]: ...
     def get_template(self, template_id: str) -> MethodTemplate: ...
     def delete_template(self, template_id: str) -> None: ...
+    def list_by_method(self, project_id: str, method_id: str) -> tuple[tuple[Trial, int], ...]: ...
+
+
+class MethodVersions(Protocol):
+    """The P3-03 store: confirmed, immutable method versions and the method's status."""
+
+    def get(self, project_id: str, method_id: str) -> dict[str, object]: ...
+    def version(self, project_id: str, version_id: str) -> tuple[dict[str, object], str]: ...
+
+
+Guard = Callable[[tuple[GenerationMessage, ...]], None]
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _arm_messages(trial: Trial, arm: Arm) -> tuple[GenerationMessage, ...]:
+    if trial.variant is None:
+        return messages(trial.baseline, arm)
+    validate_baseline(trial.baseline)
+    block = trial.variant.block_with if arm == "with" else trial.variant.block_without
+    return trial_messages(
+        trial.baseline.scene, trial.baseline.plan, trial.baseline.manuscript, block
+    )
+
+
+def _bound(trial: Trial) -> tuple[GenerationMessage, ...]:
+    """The longer arm bounds both slots so an estimate never reveals the assignment."""
+    if trial.variant is None:
+        return messages(trial.baseline, "with")
+    return max(
+        (_arm_messages(trial, "with"), _arm_messages(trial, "without")),
+        key=lambda items: sum(len(item.content) for item in items),
+    )
+
+
+def _scene_id(trial: Trial) -> str:
+    try:
+        return str(json.loads(trial.baseline.scene).get("id", "")) or "unknown"
+    except (ValueError, AttributeError):
+        return "unknown"
+
+
+def _projection(fields: dict[str, object]) -> WritingRule:
+    """Display-only projection of a method version onto the legacy rule shape."""
+    rule = as_writing_rule(fields)
+    return WritingRule(
+        rule.name[:80],
+        rule.instruction[:1000],
+        rule.applies_to[:200] or "-",
+        (),
+        rule.excludes[:200],
+    )
 
 
 def _slot(trial: Trial, slot: Literal["A", "B"]) -> Arm:
@@ -75,6 +164,11 @@ def _slot(trial: Trial, slot: Literal["A", "B"]) -> Arm:
 
 
 def _view(trial: Trial, version: int) -> dict[str, object]:
+    preview = (
+        method_text([render_method(trial.baseline.rule)])
+        if trial.variant is None
+        else trial.variant.block_with
+    )
     return {
         **display(trial),
         "version": version,
@@ -87,7 +181,7 @@ def _view(trial: Trial, version: int) -> dict[str, object]:
         "plan": trial.baseline.plan,
         "manuscript": trial.baseline.manuscript,
         "method": trial.baseline.rule.instruction,
-        "method_preview": method_text([render_method(trial.baseline.rule)]),
+        "method_preview": preview,
         "model": None if trial.model_snapshot is None else trial.model_snapshot.model,
         "base_url": None if trial.model_snapshot is None else trial.model_snapshot.base_url,
         "model_name": None if trial.model_snapshot is None else trial.model_snapshot.name,
@@ -113,6 +207,13 @@ class MethodService:
         self._provider = provider
         self._models = model_reader
         self._budgets = budgets
+        self._versions: MethodVersions | None = None
+        self._guard: Guard | None = None
+
+    def attach_transfer(self, versions: MethodVersions, guard: Guard | None) -> None:
+        """P3-04: validate transferable methods with the same trial machinery."""
+        self._versions = versions
+        self._guard = guard
 
     def prepare(
         self,
@@ -173,7 +274,7 @@ class MethodService:
 
     def get(self, project_id: str, trial_id: str) -> dict[str, object]:
         trial, version = self._store.get(project_id, trial_id)
-        return _view(trial, version)
+        return self._transfer_view(project_id, trial, version)
 
     def list(self, project_id: str, chapter_id: str) -> list[dict[str, object]]:
         manuscript = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
@@ -196,7 +297,7 @@ class MethodService:
             project_id=project_id,
             task_id=trial.id,
             profile_id=trial.model_snapshot.id,
-            messages=messages(trial.baseline, "with"),
+            messages=_bound(trial),
         )
 
     def send(
@@ -220,7 +321,11 @@ class MethodService:
             project_id,
             trial_id,
             version,
-            lambda current: replace(claim(current, arm), first_slot=current.first_slot or slot),
+            lambda current: stamp(
+                replace(claim(current, arm), first_slot=current.first_slot or slot),
+                arm,
+                started_at=_now(),
+            ),
         )
         try:
             with usage_attribution(
@@ -228,11 +333,11 @@ class MethodService:
                 trial.id,
                 project_id=project_id,
                 chapter_id=trial.baseline.chapter_id,
-                input_upper=input_tokens_upper(messages(trial.baseline, "with")),
+                input_upper=input_tokens_upper(_bound(trial)),
             ):
                 generated = self._provider(
                     model_snapshot.id,
-                    messages(trial.baseline, arm),
+                    _arm_messages(trial, arm),
                     12000,
                     model_snapshot,
                 )
@@ -240,15 +345,23 @@ class MethodService:
                 project_id,
                 trial_id,
                 version,
-                lambda current: finish(current, arm, text=generated.text, error=None),
+                lambda current: stamp(
+                    finish(current, arm, text=generated.text, error=None),
+                    arm,
+                    finished_at=_now(),
+                ),
             )
-            return _view(trial, version)
+            return self._transfer_view(project_id, trial, version)
         except BudgetRefused:
             self._store.mutate(
                 project_id,
                 trial_id,
                 version,
-                lambda current: replace(release_unsent(current, arm), first_slot=prior_slot),
+                lambda current: stamp(
+                    replace(release_unsent(current, arm), first_slot=prior_slot),
+                    arm,
+                    started_at=None,
+                ),
             )
             raise
         except Exception as error:
@@ -259,7 +372,9 @@ class MethodService:
                 project_id,
                 trial_id,
                 version,
-                lambda current: finish(current, arm, text=None, error=code),
+                lambda current: stamp(
+                    finish(current, arm, text=None, error=code), arm, finished_at=_now()
+                ),
             )
             if isinstance(error, DomainError):
                 raise
@@ -270,8 +385,10 @@ class MethodService:
     ) -> dict[str, object]:
         if not confirmed:
             raise WritingInputInvalid
-        trial, version = self._store.mutate(project_id, trial_id, expected_version, unblind)
-        return _view(trial, version)
+        trial, version = self._store.mutate(
+            project_id, trial_id, expected_version, lambda current: unblind(current, _now())
+        )
+        return self._transfer_view(project_id, trial, version)
 
     def rate(
         self, project_id: str, trial_id: str, *, expected_version: int, a: Score, b: Score
@@ -383,3 +500,361 @@ class MethodService:
             template_source_rule_version_id=template.source_rule_version_id,
             template_source_rule_index=template.source_rule_index,
         )
+
+    # ================================================================== P3-04
+
+    def _require_transfer(self) -> MethodVersions:
+        if self._versions is None:
+            raise WritingNotFound
+        return self._versions
+
+    def _version(self, project_id: str, method_id: str, version_id: str) -> dict[str, object]:
+        versions = self._require_transfer()
+        from aiwebnovel.writing_studio.application.transfer import MethodNotFound
+
+        try:
+            version, state = versions.version(project_id, version_id)
+        except MethodNotFound:
+            raise WritingNotFound from None
+        if version["method_id"] != method_id:
+            raise TrialVariableInvalid
+        if state != "active":
+            # Same rule as formal generation: only an active method can be used.
+            raise WritingConflict
+        return version
+
+    def prepare_transfer(
+        self,
+        project_id: str,
+        method_id: str,
+        *,
+        chapter_id: str,
+        manuscript_revision_id: str,
+        plan_revision_id: str,
+        scene_id: str,
+        profile_id: str,
+        mode: str,
+        with_version_id: str,
+        without_version_id: str | None,
+        purpose: str,
+        goal: str,
+        genre: str,
+        source_genre: str,
+        features: builtins.list[str],
+    ) -> dict[str, object]:
+        """Freeze one baseline and vary only the method (present/absent or two versions)."""
+        if purpose not in ("transfer", "counterexample"):
+            raise WritingInputInvalid
+        goal = clean_text(goal, GOAL_LIMIT, minimum=2)
+        genre = clean_text(genre, GENRE_LIMIT)
+        source_genre = clean_text(source_genre, GENRE_LIMIT)
+        versions = self._require_transfer()
+        from aiwebnovel.writing_studio.application.transfer import MethodNotFound
+
+        try:
+            method = versions.get(project_id, method_id)
+        except MethodNotFound:
+            raise WritingNotFound from None
+        if method["status"] != "active":
+            raise WritingConflict
+        with_version = self._version(project_id, method_id, with_version_id)
+        without_version = (
+            None
+            if without_version_id is None
+            else self._version(project_id, method_id, without_version_id)
+        )
+        check_single_variable(method_id, with_version, without_version, mode)
+        for trial, _ in self._store.list_by_method(project_id, method_id):
+            assert trial.variant is not None
+            if normalize_key(trial.variant.source_genre) != normalize_key(source_genre):
+                raise TrialSourceGenreMismatch(trial.variant.source_genre)
+        situation = clean_situation("drafting", features)
+        with_fields: dict[str, object] = with_version["fields"]  # type: ignore[assignment]
+        without_fields: dict[str, object] | None = (
+            None if without_version is None else without_version["fields"]  # type: ignore[assignment]
+        )
+        fits, reason = match(with_fields, situation)
+        without_reason = "" if without_fields is None else match(without_fields, situation)[1]
+        layers: builtins.list[str] = with_fields["layers"]  # type: ignore[assignment]
+        if "drafting" not in layers:
+            raise TrialNotApplicable(reason)
+        if purpose == "transfer":
+            if not fits or (without_fields is not None and not match(without_fields, situation)[0]):
+                raise TrialNotApplicable(reason if not fits else without_reason)
+        else:
+            present = {normalize_key(item) for item in situation.features}
+            disable: builtins.list[dict[str, str]] = with_fields["disable_conditions"]  # type: ignore[assignment]
+            if not any(normalize_key(item["key"]) in present for item in disable):
+                # A counterexample must be a scene where the method should not apply.
+                raise TrialNotApplicable("反例场景须触发该方法的至少一个禁用条件")
+
+        manuscript = self._structure.get_chapter_content(GetChapterContentQuery(chapter_id))
+        plan = self._planning.get(chapter_id)
+        if manuscript.project_id != project_id or plan is None or plan.project_id != project_id:
+            raise WritingNotFound
+        if (
+            manuscript.current_revision_id != manuscript_revision_id
+            or plan.revision_id != plan_revision_id
+        ):
+            raise WritingConflict
+        scene = next((item for item in plan.scenes if item.id == scene_id), None)
+        if scene is None:
+            raise WritingInputInvalid
+        scene_text = scene.model_dump_json()
+        plan_text = plan.prompt_document()
+        overlaps = [
+            *source_overlaps(with_fields, (scene_text, plan_text, manuscript.content)),
+            *(
+                []
+                if without_fields is None
+                else source_overlaps(without_fields, (scene_text, plan_text, manuscript.content))
+            ),
+        ]
+        if overlaps:
+            raise TrialSourceOverlap(overlaps)
+        block_with, block_without = build_blocks(
+            with_fields, reason, without_fields, without_reason
+        )
+        baseline = validate_baseline(
+            Baseline(
+                project_id,
+                chapter_id,
+                manuscript_revision_id,
+                plan_revision_id,
+                with_version_id,
+                scene_text,
+                manuscript.content,
+                plan_text,
+                _projection(with_fields),
+                0,
+            )
+        )
+        variant = TransferVariant(
+            method_id=method_id,
+            mode=mode,  # type: ignore[arg-type]
+            with_version_id=with_version_id,
+            with_number=int(with_version["number"]),  # type: ignore[call-overload]
+            without_version_id=without_version_id,
+            without_number=None if without_version is None else int(without_version["number"]),  # type: ignore[call-overload]
+            purpose=purpose,  # type: ignore[arg-type]
+            goal=goal,
+            genre=genre,
+            source_genre=source_genre,
+            features=situation.features,
+            match_reason=reason,
+            without_match_reason=without_reason,
+            block_with=block_with,
+            block_without=block_without,
+            created_at=_now(),
+        )
+        draft = Trial("probe", baseline, True, variant=variant)
+        with_messages = _arm_messages(draft, "with")
+        without_messages = _arm_messages(draft, "without")
+        if not only_method_differs(with_messages, without_messages):
+            raise TrialVariableInvalid
+        if self._guard is not None:
+            # P3-01 boundary on the exact method part; the gateway checks again on send.
+            for block in (block_with, block_without):
+                if block:
+                    self._guard((GenerationMessage("user", block),))
+        first_uses_rule = bool(randbelow(2))
+        send_a_first = bool(randbelow(2))
+        show_a_first = bool(randbelow(2))
+        trial = Trial(
+            str(uuid4()),
+            baseline,
+            show_a_first == first_uses_rule,
+            self._models(profile_id),
+            send_a_is_with=send_a_first == first_uses_rule,
+            common_reservation=True,
+            variant=variant,
+        )
+        self._store.create(trial)
+        return self._transfer_view(project_id, trial, 1)
+
+    def _currency(self, project_id: str, trial: Trial) -> str | None:
+        try:
+            view = self._budgets.budget_view(project_id)
+            if view.currency:
+                return view.currency
+            if trial.model_snapshot is None:
+                return None
+            state = self._budgets.price_state(trial.model_snapshot.id)
+            return None if state.current is None else state.current.currency
+        except DomainError:
+            return None
+
+    def _cost(self, project_id: str, trial: Trial) -> dict[str, object] | None:
+        """Spend of this trial read from the usage ledger (the only authority on cost)."""
+        currency = self._currency(project_id, trial)
+        try:
+            spend, unsettled = self._budgets.task_spend(project_id, [trial.id], currency)
+        except DomainError:
+            return None
+        return {**spend_view(spend, currency).model_dump(), "unsettled": unsettled}
+
+    def _transfer_view(self, project_id: str, trial: Trial, version: int) -> dict[str, object]:
+        view = _view(trial, version)
+        if trial.variant is not None:
+            view["cost"] = self._cost(project_id, trial)
+        return view
+
+    def list_for_method(self, project_id: str, method_id: str) -> builtins.list[dict[str, object]]:
+        versions = self._require_transfer()
+        from aiwebnovel.writing_studio.application.transfer import MethodNotFound
+
+        try:
+            versions.get(project_id, method_id)
+        except MethodNotFound:
+            raise WritingNotFound from None
+        return [
+            self._transfer_view(project_id, trial, version)
+            for trial, version in self._store.list_by_method(project_id, method_id)
+        ]
+
+    def verdict(
+        self,
+        project_id: str,
+        trial_id: str,
+        *,
+        expected_version: int,
+        choice: str,
+        reason: str,
+        evidence: builtins.list[dict[str, object]],
+    ) -> dict[str, object]:
+        def transition(current: Trial) -> Trial:
+            variant = current.variant
+            if (
+                variant is None
+                or current.unblinded
+                or current.without.status != "completed"
+                or current.with_rule.status != "completed"
+            ):
+                raise WritingConflict
+            a, b = (
+                (current.with_rule, current.without)
+                if current.a_is_with
+                else (current.without, current.with_rule)
+            )
+            quotes = clean_evidence(evidence, {"A": a.text, "B": b.text})
+            return replace(
+                current,
+                variant=record_verdict(
+                    variant,
+                    a_is_with=current.a_is_with,
+                    choice=choice,
+                    reason=reason,
+                    evidence=quotes,
+                    at=_now(),
+                ),
+            )
+
+        trial, version = self._store.mutate(project_id, trial_id, expected_version, transition)
+        return self._transfer_view(project_id, trial, version)
+
+    def abstain(
+        self, project_id: str, trial_id: str, *, expected_version: int, reason: str
+    ) -> dict[str, object]:
+        def transition(current: Trial) -> Trial:
+            if current.variant is None or "running" in (
+                current.without.status,
+                current.with_rule.status,
+            ):
+                raise WritingConflict
+            return replace(
+                current, variant=record_abstain(current.variant, reason=reason, at=_now())
+            )
+
+        trial, version = self._store.mutate(project_id, trial_id, expected_version, transition)
+        return self._transfer_view(project_id, trial, version)
+
+    def report(self, project_id: str, method_id: str) -> dict[str, object]:
+        """Evidence levels per confirmed version, from every retained trial of the method.
+
+        Read-only: a report never changes the method's status or version, so a single win
+        cannot upgrade anything.
+        """
+        versions = self._require_transfer()
+        from aiwebnovel.writing_studio.application.transfer import MethodNotFound
+
+        try:
+            method = versions.get(project_id, method_id)
+        except MethodNotFound:
+            raise WritingNotFound from None
+        trials = self._store.list_by_method(project_id, method_id)
+        facts_by_version: dict[str, builtins.list[TrialFact]] = {}
+        rows = []
+        for trial, _ in trials:
+            variant = trial.variant
+            assert variant is not None
+            state = status(variant, trial.without.status, trial.with_rule.status, trial.unblinded)
+            verdict = variant.verdict
+            fact = TrialFact(
+                id=trial.id,
+                chapter_id=trial.baseline.chapter_id,
+                scene_key=f"{trial.baseline.chapter_id}:{_scene_id(trial)}",
+                purpose=variant.purpose,
+                mode=variant.mode,
+                genre=variant.genre,
+                genre_changed=variant.genre_changed,
+                status=state,
+                outcome=None if verdict is None else str(verdict["outcome"]),
+                created_at=variant.created_at,
+                with_number=variant.with_number,
+                without_number=variant.without_number,
+            )
+            facts_by_version.setdefault(variant.with_version_id, []).append(fact)
+            rows.append(
+                {
+                    "id": trial.id,
+                    "created_at": variant.created_at,
+                    "chapter_id": fact.chapter_id,
+                    "scene_key": fact.scene_key,
+                    "purpose": fact.purpose,
+                    "mode": fact.mode,
+                    "with_number": fact.with_number,
+                    "without_number": fact.without_number,
+                    "goal": variant.goal,
+                    "genre": fact.genre,
+                    "genre_changed": fact.genre_changed,
+                    "status": state,
+                    "status_label": STATUS_LABELS[state],
+                    "outcome": fact.outcome,
+                    "counted": fact.outcome is not None,
+                    "verdict_at": None if verdict is None else verdict["at"],
+                    "cost": self._cost(project_id, trial),
+                }
+            )
+        method_versions: builtins.list[dict[str, object]] = method["versions"]  # type: ignore[assignment]
+        per_version = [
+            {
+                "version_id": item["id"],
+                "number": item["number"],
+                "name": item["fields"]["name"],  # type: ignore[index]
+                **level(facts_by_version.get(str(item["id"]), [])),
+            }
+            for item in method_versions
+        ]
+        currency = None if not trials else self._currency(project_id, trials[0][0])
+        try:
+            spend, unsettled = self._budgets.task_spend(
+                project_id, [trial.id for trial, _ in trials], currency
+            )
+            total: dict[str, object] | None = {
+                **spend_view(spend, currency).model_dump(),
+                "unsettled": unsettled,
+            }
+        except DomainError:
+            total = None
+        return {
+            "method_id": method_id,
+            "status": method["status"],
+            "current_number": method["current_number"],
+            "layer": LAYER_LABELS["drafting"],
+            "versions": per_version,
+            "trials": rows,
+            "total_cost": total,
+            "auto_upgrade": False,
+            "note": "报告只汇总已保留的试验(含失败、弃权与已揭晓)，不改变方法状态或版本,"
+            "只有盲评判定计入证据。",
+        }

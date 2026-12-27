@@ -56,7 +56,11 @@ class LibraryStore(Protocol):
     def get_work(self, project_id: str, work_id: str) -> Payload: ...
     def list_works(self, project_id: str) -> tuple[Payload, ...]: ...
     def mutate_work(
-        self, project_id: str, work_id: str, expected_version: int, change: Callable[[Payload], Payload]
+        self,
+        project_id: str,
+        work_id: str,
+        expected_version: int,
+        change: Callable[[Payload], Payload],
     ) -> Payload: ...
     def put_chunk(
         self,
