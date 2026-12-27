@@ -48,7 +48,7 @@
 
 ## P3-05 从作者修改学习
 
-2026-12-27 · 分支 `codex/p3-05-author-edits`，基线 `efbee64`（`codex/p3-01-fullbook`，迁移链到 `0043_add_reference_library`），迁移 `0045_add_author_edit_learning`（`down_revision` `0043_add_reference_library`；并行的 P3-02 使用 0044，集成时再改接），草稿 PR（base `codex/p3-writing-methods`，见报告）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-27 · 分支 `codex/p3-05-author-edits`，基线 `efbee64`（`codex/p3-01-fullbook`，迁移链到 `0043_add_reference_library`），迁移 `0045_add_author_edit_learning`（`down_revision` `0043_add_reference_library`；并行的 P3-02 使用 0044，集成时再改接），草稿 PR #85（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **258**（+5）、业务表 **72**（+2）、触发器 **79**（+5）。不新增用量操作，本功能不发任何模型请求。
 

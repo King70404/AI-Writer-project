@@ -295,7 +295,7 @@ M7/V1 已验收：本地 Windows 单用户运行、SQLite 持久化、小说/设
 
 ## P3-05 从作者修改学习（分支，未合并）
 
-分支 `codex/p3-05-author-edits`（基线 `efbee64`，`codex/p3-01-fullbook`；迁移 `0045_add_author_edit_learning`，`down_revision` 为 `0043_add_reference_library`，与并行 P3-02 的 0044 集成时改接；草稿 PR，base `codex/p3-writing-methods`，未合并、未跑 Windows 门禁与 E2E）。详见 [P3-05 实施记录](product/P3_WRITING_METHODS.md#p3-05)。实数：生产 API **258**（+5）、业务表 **72**（+2）、触发器 **79**（+5）。
+分支 `codex/p3-05-author-edits`（基线 `efbee64`，`codex/p3-01-fullbook`；迁移 `0045_add_author_edit_learning`，`down_revision` 为 `0043_add_reference_library`，与并行 P3-02 的 0044 集成时改接；草稿 PR #85，base `codex/p3-writing-methods`，未合并、未跑 Windows 门禁与 E2E）。详见 [P3-05 实施记录](product/P3_WRITING_METHODS.md#p3-05)。实数：生产 API **258**（+5）、业务表 **72**（+2）、触发器 **79**（+5）。
 
 - 已实现：作者采用整章候选稿中改过的段时，在同一采用事务内记录候选→采用稿差异（章、稿、段、采用修订内偏移、场景、人物）；本地规则（不调模型）给出差异片段、风格信号与提议分类；作者可选纠错、剧情改变、角色声音、节奏、审美或暂不说明，未说明只显示提议；同类选择跨至少 3 个独立场景才建议可复用偏好，集中于单一角色时先建议角色级，列出支持例、反证与例外，剧情改变与纠错不计入；作者确认记为候选偏好（未生效）或拒绝（同模式同范围不再提示），两者均可撤销。写作台“范文分析”下有“从我的改稿学习”区。
 - 未做：只接入整章候选稿采用（B1/B2 候选对照、外部交接、手改正文不记录）；风格信号仅三类启发式；不从对白识别说话人；候选偏好不生效、不进请求，生效/范围/冲突/导出/删除属 P3-06；无 Playwright E2E 与 Windows 门禁。只在 Linux 跑了受影响的后端/前端定向测试。
