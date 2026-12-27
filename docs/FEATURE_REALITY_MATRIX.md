@@ -301,7 +301,7 @@ M7/V1 已验收：本地 Windows 单用户运行、SQLite 持久化、小说/设
 - 未做：未在真实模型上评估分析质量；单次请求上限 6 万字，超出部分只列为缺口，不分批续跑；不跨分析汇总、不与 P3-01 逐段结论合并；结论不能直接入库为方法（P3-03）；禁止断言只按关键词识别，换一种说法的断言可能漏过；费用只在发送前预估中显示，分析视图未汇总已花费；材料更新后分析不会自动迁到新版本；无 Playwright E2E 与 Windows 门禁。只在 Linux 跑了受影响的后端/前端定向测试。
 ## P3-05 从作者修改学习（分支，未合并）
 
-> P3 集成 A（`codex/p3-integ-a`）已并入 P3-04 链：迁移改为 `0048_add_author_edit_learning`（down `0047_add_method_validation_trials`），集成后生产 API **279**、写作准备契约 **64**、业务表 **78**、触发器 **94**。详见 [P3 集成 A](product/P3_WRITING_METHODS.md#p3-integ-a)。下文为分支当时状态。
+> P3 集成 A（`codex/p3-integ-a`）已并入 P3-04 链（草稿 PR #88）：迁移改为 `0048_add_author_edit_learning`（down `0047_add_method_validation_trials`），集成后生产 API **279**、写作准备契约 **64**、业务表 **78**、触发器 **94**。详见 [P3 集成 A](product/P3_WRITING_METHODS.md#p3-integ-a)。下文为分支当时状态。
 
 分支 `codex/p3-05-author-edits`（基线 `efbee64`，`codex/p3-01-fullbook`；迁移 `0045_add_author_edit_learning`，`down_revision` 为 `0043_add_reference_library`，与并行 P3-02 的 0044 集成时改接；草稿 PR #85，base `codex/p3-writing-methods`，未合并、未跑 Windows 门禁与 E2E）。详见 [P3-05 实施记录](product/P3_WRITING_METHODS.md#p3-05)。实数：生产 API **258**（+5）、业务表 **72**（+2）、触发器 **79**（+5）。
 

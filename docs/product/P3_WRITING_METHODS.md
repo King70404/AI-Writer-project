@@ -204,7 +204,7 @@
 
 ## P3 集成 A（P3-01..05，仅门禁，勿合并）
 
-2026-12-27 · 分支 `codex/p3-integ-a`，基线 `d17baa6`（#87 P3-04 `codex/p3-04-validation`，链上含 #83 P3-01、#84 P3-02、#86 P3-03），以合并提交并入 #85 P3-05（`446ed51`，`codex/p3-05-author-edits`）。草稿 PR 见下（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 Playwright E2E。
+2026-12-27 · 分支 `codex/p3-integ-a`，基线 `d17baa6`（#87 P3-04 `codex/p3-04-validation`，链上含 #83 P3-01、#84 P3-02、#86 P3-03），以合并提交并入 #85 P3-05（`446ed51`，`codex/p3-05-author-edits`）。草稿 PR #88（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 Playwright E2E。
 
 ### 迁移链
 
