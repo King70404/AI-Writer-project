@@ -48,7 +48,7 @@
 
 ## P3-02 分析长篇的写作机制
 
-2026-12-27 · 分支 `codex/p3-02-mechanics`，基线 `efbee64`（`codex/p3-01-fullbook`，迁移链到 `0043_add_reference_library`），迁移 `0044_add_reference_mechanics`（`down_revision` `0043_add_reference_library`；并行的 P3-05 也挂在 0043 之后，集成时改接），草稿 PR #PR_NUMBER（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-27 · 分支 `codex/p3-02-mechanics`，基线 `efbee64`（`codex/p3-01-fullbook`，迁移链到 `0043_add_reference_library`），迁移 `0044_add_reference_mechanics`（`down_revision` `0043_add_reference_library`；并行的 P3-05 也挂在 0043 之后，集成时改接），草稿 PR #84（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **258**（+5）、业务表 **73**（+3）、触发器 **80**（+6）。用量操作不变（复用 `reference_analysis`）。
 
