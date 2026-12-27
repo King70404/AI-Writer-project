@@ -192,6 +192,9 @@ class TeamReviewerService:
         self._verify = material_verifier
         self._model = model_reader
         self.provider = provider
+        # P3-03: the chapter's latest review application of transferable methods,
+        # attached at composition: (project, layer, chapter) -> {"text", ...} | None.
+        self.method_reader: Callable[[str, str, str | None], dict[str, Any] | None] | None = None
 
     # ------------------------------------------------------------------ prepare
 
@@ -236,6 +239,16 @@ class TeamReviewerService:
             # volume's chapter outline, as saved by the author; nothing is generated.
             scope = "volume" if kind == "volume_review" else "chapter"
             material.extend(self._arc(context.chapter_id, scope))
+        if self.method_reader is not None:
+            methods = self.method_reader(target.project_id, "review", context.chapter_id)
+            if methods is not None:
+                material.append(
+                    {
+                        "source": "transferable_methods",
+                        "text": methods["text"],
+                        "references": [list(item) for item in methods["references"]],
+                    }
+                )
         size = sum(len(item["text"]) for item in material) + len(facts_text)
         if size > MAX_MATERIAL:
             raise TeamReviewConflict(

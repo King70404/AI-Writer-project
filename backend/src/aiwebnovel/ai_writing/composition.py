@@ -517,6 +517,13 @@ def compose_ai_workflow(
             generate,
             arc_reader(structure, control),
         )
+        transfer = getattr(studio, "transfer_service", None)
+        if transfer is not None:
+            # P3-03: review and plot-planning requests carry the author's latest
+            # application of transferable methods for that layer (abstract fields only).
+            reviewers.method_reader = transfer.current
+            if control.proposal_service is not None:
+                control.proposal_service.method_reader = transfer.current
         for kind in REVIEWER_KINDS:
             roles.register(ReviewerRole(kind, reviewers))
         # P2-05: chapter/volume reviews on author request (single checks) and the chief

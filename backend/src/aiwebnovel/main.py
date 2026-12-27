@@ -119,6 +119,7 @@ from aiwebnovel.writing_jobs.web import router as create_writing_jobs_router
 from aiwebnovel.writing_studio.library_web import create_reference_library_router
 from aiwebnovel.writing_studio.mechanism_web import create_reference_mechanism_router
 from aiwebnovel.writing_studio.method_web import create_method_router
+from aiwebnovel.writing_studio.transfer_web import create_transfer_method_router
 from aiwebnovel.writing_studio.web import create_writing_studio_router
 
 logger = get_logger("health")
@@ -692,6 +693,7 @@ def create_app(
     application.include_router(create_method_router(api_prefix=api_prefix))
     application.include_router(create_reference_library_router(api_prefix=api_prefix))
     application.include_router(create_reference_mechanism_router(api_prefix=api_prefix))
+    application.include_router(create_transfer_method_router(api_prefix=api_prefix))
     application.include_router(create_chapter_planning_router(api_prefix=api_prefix))
     application.include_router(create_story_memory_router(api_prefix=api_prefix))
     application.include_router(create_review_target_router(api_prefix=api_prefix))

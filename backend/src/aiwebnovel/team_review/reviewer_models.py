@@ -131,6 +131,7 @@ SOURCE_LABELS = {
     "volume_outline": "本卷章节与卷纲",
     "book_plan": "全书分卷计划(主线、阶段与伏笔)",
     "layered_summaries": "分层摘要",
+    "transferable_methods": "作者选用的可迁移方法(只用于判断操作是否落实，不要求借用范文)",
 }
 PACING_LABELS = {
     "quiet": "安静/收束",

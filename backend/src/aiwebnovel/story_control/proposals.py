@@ -143,6 +143,8 @@ def messages(proposal: PlanProposal) -> tuple[GenerationMessage, ...]:
         "chapters": [item.model_dump() for item in proposal.chapters],
         "chapters_omitted": proposal.chapters_omitted,
     }
+    if proposal.writing_methods:
+        payload["transferable_methods"] = json.loads(proposal.writing_methods)
     return (
         GenerationMessage("system", PROPOSAL_PROMPT),
         GenerationMessage("user", json.dumps(payload, ensure_ascii=False)),
@@ -203,6 +205,9 @@ def parse_output(proposal: PlanProposal, text: str) -> ProposalOutput:
     return output
 
 
+MethodReader = Callable[[str, str, str | None], dict[str, object] | None]
+
+
 class PlanProposalService:
     def __init__(
         self,
@@ -217,6 +222,9 @@ class PlanProposalService:
         self._provider = provider
         self._models = model_reader
         self._budgets = budgets
+        # P3-03: reads the author's latest plot-planning application of transferable
+        # methods (project, layer, chapter) -> {"text", "reason", ...} | None.
+        self.method_reader: MethodReader | None = None
 
     # ------------------------------------------------------------------ preparation
 
@@ -243,6 +251,9 @@ class PlanProposalService:
             if source.scope == "book" or item.volume_id == source.volume_id
         ]
         now = _now()
+        methods = (
+            None if self.method_reader is None else self.method_reader(project_id, "planning", None)
+        )
         proposal = PlanProposal(
             id=str(uuid4()),
             project_id=project_id,
@@ -264,6 +275,8 @@ class PlanProposalService:
             known_goal_version=source.version,
             created_at=now,
             updated_at=now,
+            writing_methods="" if methods is None else str(methods["text"]),
+            writing_methods_reason=None if methods is None else str(methods["reason"]),
         )
         created, version = self._store.create(proposal)
         return _view(created, version)

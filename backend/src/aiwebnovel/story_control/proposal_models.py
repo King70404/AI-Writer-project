@@ -218,6 +218,10 @@ class PlanProposal(Strict):
     created_goal_ids: list[str] = Field(default_factory=list, max_length=MAX_CARDS)
     created_at: str
     updated_at: str
+    # P3-03: transferable methods the author chose for plot planning, frozen at
+    # preparation (abstract fields only; never examples, sources or reference prose).
+    writing_methods: str = ""
+    writing_methods_reason: str | None = None
 
 
 class PlanProposalView(PlanProposal):

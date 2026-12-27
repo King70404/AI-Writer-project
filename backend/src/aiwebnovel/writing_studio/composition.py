@@ -87,4 +87,21 @@ def compose_writing_studio(
     )
     mechanisms.recover_interrupted()
     studio.mechanism_service = mechanisms
+    from aiwebnovel.novel_structure.application.queries import GetChapterQuery
+    from aiwebnovel.writing_studio.application.transfer_service import (
+        TransferableMethodService,
+    )
+    from aiwebnovel.writing_studio.persistence.transfer_repository import (
+        SqlAlchemyTransferRepository,
+    )
+
+    transfer = TransferableMethodService(
+        SqlAlchemyTransferRepository(session_factory, projects),
+        library.guard,
+        lambda chapter_id: structure.get_chapter(GetChapterQuery(chapter_id)).project_id,
+    )
+    studio.transfer_service = transfer
+    # Drafting requests built from the chapter plan carry the chapter's latest drafting
+    # application (abstract fields only) as one more ``writing_rules`` source.
+    planning.method_source = transfer.method_source
     return studio, planning

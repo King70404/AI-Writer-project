@@ -111,6 +111,9 @@ def test_model_registry_is_exact_idempotent_and_uses_shared_metadata() -> None:
         "method_trials",
         "method_annotations",
         "method_templates",
+        "writing_methods",
+        "writing_method_versions",
+        "writing_method_applications",
         "writing_job_scene_marks",
         "plan_proposals",
         "foreshadow_proposals",
@@ -182,7 +185,7 @@ def test_domain_import_does_not_register_models_or_create_database(tmp_path: Pat
             "project_budget_revisions,project_heads,project_revisions,projects,"
             "reference_findings,reference_material_chunks,reference_mechanism_analyses,reference_mechanism_conclusions,reference_mechanism_links,reference_segments,reference_studies,reference_works,review_targets,semantic_index_entries,semantic_index_settings,"
             "story_agenda_revisions,story_bible_heads,story_bible_revisions,story_bibles,story_closures,story_control_revisions,story_entity_revisions,story_impact_reviews,story_index_states,story_knowledge_revisions,story_memory_revisions,story_record_index,story_record_sources,story_simulations,story_summary_revisions,team_reviews,team_role_attempts,team_tasks,timeline_proposals,"
-            "volume_heads,volume_revisions,volumes,writing_job_budgets,writing_job_runs,writing_job_scene_marks,writing_jobs,writing_references,writing_rule_versions"
+            "volume_heads,volume_revisions,volumes,writing_job_budgets,writing_job_runs,writing_job_scene_marks,writing_jobs,writing_method_applications,writing_method_versions,writing_methods,writing_references,writing_rule_versions"
         ),
     ]
     assert not database_path.exists()

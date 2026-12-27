@@ -79,6 +79,18 @@ WRITING_PREPARATION_OPERATIONS = {
     ("GET", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}"),
     ("GET", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}/estimate"),
     ("POST", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}/run"),
+    # P3-03 transferable methods: no route sends a model request.
+    ("GET", "/api/v1/projects/{project_id}/writing/transferable-methods"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/drafts"),
+    ("GET", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}"),
+    ("PUT", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/draft"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/confirm"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/disable"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/{method_id}/enable"),
+    ("POST", "/api/v1/projects/{project_id}/writing/transferable-methods/match"),
+    ("GET", "/api/v1/projects/{project_id}/writing/method-applications"),
+    ("POST", "/api/v1/projects/{project_id}/writing/method-applications"),
 }
 
 STORY_MEMORY_OPERATIONS = {

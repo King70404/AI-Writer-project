@@ -525,6 +525,8 @@ class ReferenceMechanismService:
             )
         conclusions = [
             {
+                # P3-03 drafts a transferable method from a conclusion by this id.
+                "id": item["id"],
                 "ordinal": item["ordinal"],
                 "chain": item["chain_key"],
                 "scopes": item["scopes"],

@@ -469,7 +469,7 @@ def test_application_package_import_has_no_runtime_or_schema_side_effects(
         '"reference_findings", "reference_material_chunks", "reference_mechanism_analyses", "reference_mechanism_conclusions", "reference_mechanism_links", "reference_segments", "reference_studies", "reference_works", "review_targets", "semantic_index_entries", "semantic_index_settings", '
         '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "team_reviews", "team_role_attempts", "team_tasks", "timeline_proposals", '
         '"volume_heads", "volume_revisions", "volumes", '
-        '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_references", "writing_rule_versions"]'
+        '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_method_applications", "writing_method_versions", "writing_methods", "writing_references", "writing_rule_versions"]'
     )
     assert f'"before": {expected_tables}' in evidence
     assert f'"after": {expected_tables}' in evidence
@@ -514,7 +514,7 @@ def test_web_package_import_has_no_runtime_or_schema_side_effects(
         '"reference_findings", "reference_material_chunks", "reference_mechanism_analyses", "reference_mechanism_conclusions", "reference_mechanism_links", "reference_segments", "reference_studies", "reference_works", "review_targets", "semantic_index_entries", "semantic_index_settings", '
         '"story_agenda_revisions", "story_bible_heads", "story_bible_revisions", "story_bibles", "story_closures", "story_control_revisions", "story_entity_revisions", "story_impact_reviews", "story_index_states", "story_knowledge_revisions", "story_memory_revisions", "story_record_index", "story_record_sources", "story_simulations", "story_summary_revisions", "team_reviews", "team_role_attempts", "team_tasks", "timeline_proposals", '
         '"volume_heads", "volume_revisions", "volumes", '
-        '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_references", "writing_rule_versions"]'
+        '"writing_job_budgets", "writing_job_runs", "writing_job_scene_marks", "writing_jobs", "writing_method_applications", "writing_method_versions", "writing_methods", "writing_references", "writing_rule_versions"]'
     )
     assert f'"before": {expected_tables}' in evidence
     assert f'"after": {expected_tables}' in evidence

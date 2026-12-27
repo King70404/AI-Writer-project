@@ -157,6 +157,8 @@ class WritingStudioService:
         self.library_service: object | None = None
         # P3-02: longform mechanism analysis over the library, attached at composition.
         self.mechanism_service: object | None = None
+        # P3-03: author-confirmed transferable methods, attached at composition.
+        self.transfer_service: object | None = None
 
     def create_reference(
         self,
