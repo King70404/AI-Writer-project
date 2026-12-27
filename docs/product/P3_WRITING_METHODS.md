@@ -88,7 +88,7 @@
 
 ## P3-03 把发现变为可迁移方法
 
-2026-12-27 · 分支 `codex/p3-03-methods`，基线 `2b874c6`（`codex/p3-02-mechanics`，迁移链到 `0044_add_reference_mechanics`），迁移 `0046_add_transferable_methods`（`down_revision` `0044_add_reference_mechanics`；并行的 P3-05 用 `0045`、down `0043`，集成时改接），草稿 PR（base `codex/p3-writing-methods`，编号见 PR 列表）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-27 · 分支 `codex/p3-03-methods`，基线 `2b874c6`（`codex/p3-02-mechanics`，迁移链到 `0044_add_reference_mechanics`），迁移 `0046_add_transferable_methods`（`down_revision` `0044_add_reference_mechanics`；并行的 P3-05 用 `0045`、down `0043`，集成时改接），草稿 PR #86（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **269**（+11）、写作准备契约 **54**（+11）、业务表 **76**（+3）、触发器 **86**（+6）。不新增用量操作；本任务没有任何路由调用模型。
 
