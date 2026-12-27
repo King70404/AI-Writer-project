@@ -6,7 +6,7 @@
 
 ## P3-01 从短摘录扩展到全书
 
-2026-12-27 · 分支 `codex/p3-01-fullbook`，基线 `3a2825a`（main，迁移链到 `0042_add_revision_rounds`），迁移 `0043_add_reference_library`（`down_revision` `0042_add_revision_rounds`），草稿 PR #PR_NUMBER（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-27 · 分支 `codex/p3-01-fullbook`，基线 `3a2825a`（main，迁移链到 `0042_add_revision_rounds`），迁移 `0043_add_reference_library`（`down_revision` `0042_add_revision_rounds`），草稿 PR #83（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **253**（+15）、业务表 **70**（+5）、触发器 **74**（+10）。用量操作不变（复用 `reference_analysis`）。
 
