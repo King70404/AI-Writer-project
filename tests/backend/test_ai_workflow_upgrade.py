@@ -26,6 +26,7 @@ from aiwebnovel.db.ai_workflow_upgrade import (
 from aiwebnovel.db.engine import create_database_engine
 from aiwebnovel.db.model_registry import (
     AI_WORKFLOW_TABLE_NAMES,
+    AUTHOR_EDIT_TABLE_NAMES,
     BOOK_PLAN_TABLE_NAMES,
     BUSINESS_TABLE_NAMES,
     CANDIDATE_BUDGET_TABLE_NAMES,
@@ -65,7 +66,7 @@ from .test_novel_structure_migration import _run_alembic
 
 pytestmark = pytest.mark.integration
 _OLD = "0006_add_chapter_manuscript_content"
-_NEW = "0047_add_method_validation_trials"
+_NEW = "0048_add_author_edit_learning"
 _AUTHOR_TABLES = (
     BUSINESS_TABLE_NAMES
     - METHOD_VALIDATION_TABLE_NAMES
@@ -88,6 +89,7 @@ _AUTHOR_TABLES = (
     - REFERENCE_LIBRARY_TABLE_NAMES
     - REFERENCE_MECHANISM_TABLE_NAMES
     - WRITING_METHOD_TABLE_NAMES
+    - AUTHOR_EDIT_TABLE_NAMES
     - AI_WORKFLOW_TABLE_NAMES
     - WRITING_STUDIO_TABLE_NAMES
     - STORY_MEMORY_TABLE_NAMES
@@ -369,7 +371,7 @@ def _snapshot(path: Path) -> tuple[dict[str, list[tuple]], list[tuple]]:
         objects = connection.execute(
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
             "WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE 'ai_workflow_%' "
-            "AND tbl_name NOT IN ('writing_references', 'writing_rule_versions', 'chapter_plan_revisions', 'story_memory_revisions', 'chapter_editorial_revisions', 'model_usage_attempts', 'ai_candidate_edits', 'ai_candidate_edit_adoptions', 'model_price_revisions', 'project_budget_revisions', 'model_budget_reservations', 'story_control_revisions', 'import_previews', 'import_receipts', 'handoff_snapshots', 'external_candidates', 'writing_jobs', 'writing_job_budgets', 'writing_job_runs', 'method_trials', 'method_annotations', 'method_templates', 'writing_job_scene_marks', 'plan_proposals', 'foreshadow_proposals', 'chapter_drafts', 'semantic_index_entries', 'semantic_index_settings', 'timeline_proposals', 'story_knowledge_revisions', 'character_trait_revisions', 'story_entity_revisions', 'story_simulations', 'story_agenda_revisions', 'book_blueprints', 'story_closures', 'story_summary_revisions', 'story_impact_reviews', 'story_record_index', 'story_record_sources', 'story_index_states', 'review_targets', 'team_tasks', 'team_role_attempts', 'team_reviews', 'reference_findings', 'reference_material_chunks', 'reference_segments', 'reference_studies', 'reference_works', 'reference_mechanism_analyses', 'reference_mechanism_links', 'reference_mechanism_conclusions', 'writing_methods', 'writing_method_versions', 'writing_method_applications') ORDER BY name"
+            "AND tbl_name NOT IN ('writing_references', 'writing_rule_versions', 'chapter_plan_revisions', 'story_memory_revisions', 'chapter_editorial_revisions', 'model_usage_attempts', 'ai_candidate_edits', 'ai_candidate_edit_adoptions', 'model_price_revisions', 'project_budget_revisions', 'model_budget_reservations', 'story_control_revisions', 'import_previews', 'import_receipts', 'handoff_snapshots', 'external_candidates', 'writing_jobs', 'writing_job_budgets', 'writing_job_runs', 'method_trials', 'method_annotations', 'method_templates', 'writing_job_scene_marks', 'plan_proposals', 'foreshadow_proposals', 'chapter_drafts', 'semantic_index_entries', 'semantic_index_settings', 'timeline_proposals', 'story_knowledge_revisions', 'character_trait_revisions', 'story_entity_revisions', 'story_simulations', 'story_agenda_revisions', 'book_blueprints', 'story_closures', 'story_summary_revisions', 'story_impact_reviews', 'story_record_index', 'story_record_sources', 'story_index_states', 'review_targets', 'team_tasks', 'team_role_attempts', 'team_reviews', 'reference_findings', 'reference_material_chunks', 'reference_segments', 'reference_studies', 'reference_works', 'reference_mechanism_analyses', 'reference_mechanism_links', 'reference_mechanism_conclusions', 'writing_methods', 'writing_method_versions', 'writing_method_applications', 'author_edit_records', 'author_edit_preferences') ORDER BY name"
         ).fetchall()
         return data, objects
 

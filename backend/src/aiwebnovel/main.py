@@ -116,6 +116,7 @@ from aiwebnovel.usage.web import create_usage_router
 from aiwebnovel.web.frontend import FrontendStaticService
 from aiwebnovel.workbench.web import create_workbench_router
 from aiwebnovel.writing_jobs.web import router as create_writing_jobs_router
+from aiwebnovel.writing_studio.author_edit_web import create_author_edit_router
 from aiwebnovel.writing_studio.library_web import create_reference_library_router
 from aiwebnovel.writing_studio.mechanism_web import create_reference_mechanism_router
 from aiwebnovel.writing_studio.method_web import create_method_router
@@ -696,6 +697,7 @@ def create_app(
     application.include_router(create_reference_mechanism_router(api_prefix=api_prefix))
     application.include_router(create_transfer_method_router(api_prefix=api_prefix))
     application.include_router(create_method_validation_router(api_prefix=api_prefix))
+    application.include_router(create_author_edit_router(api_prefix=api_prefix))
     application.include_router(create_chapter_planning_router(api_prefix=api_prefix))
     application.include_router(create_story_memory_router(api_prefix=api_prefix))
     application.include_router(create_review_target_router(api_prefix=api_prefix))

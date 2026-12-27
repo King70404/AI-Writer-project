@@ -443,6 +443,9 @@ def compose_ai_workflow(
 
         drafts = SqlAlchemyChapterDraftStore(session_factory)
         drafts.recover_interrupted()
+        # P3-05: adopted edits are recorded in the same adoption transaction.
+        if studio.author_edit_recorder is not None:
+            drafts.adoption_listeners.append(studio.author_edit_recorder)
         # Chapter drafts share the frozen writing context but always send through the
         # metered gateway under their own ``chapter_draft`` usage operation.
         chapter_drafts = ChapterDraftService(

@@ -95,9 +95,15 @@ def _check_head(session: Session, chapter: ChapterAggregate, draft: ChapterDraft
         raise ChapterDraftStale
 
 
+AdoptionListener = Callable[[Session, dict[str, Any]], None]
+
+
 class SqlAlchemyChapterDraftStore:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         self._sessions = session_factory
+        # P3-05: called inside the adoption transaction with the adopted segments the
+        # author edited (candidate vs adopted text, located), so evidence is atomic.
+        self.adoption_listeners: list[AdoptionListener] = []
 
     @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[Session]:
@@ -390,10 +396,41 @@ class SqlAlchemyChapterDraftStore:
             # The author's edit is adopted instead of the model's original text.
             texts = [segment_text(draft.segments[index]) for index in chosen]
             content = str(chapter.current_revision.content)
+            offset = len(content) + (2 if content else 0)
             content += ("\n\n" if content else "") + "\n\n".join(texts)
             result = adopt_workflow_content(session, chapter, content, draft.current_version)
             revision_id = str(result.head.revision_id)
             version = int(result.chapter.concurrency_version)
+            edited = []
+            for index, text in zip(chosen, texts, strict=True):
+                item = draft.segments[index]
+                if item.edited_text is not None and item.edited_text != item.text:
+                    edited.append(
+                        {
+                            "index": index,
+                            "candidate": item.text,
+                            "adopted": text,
+                            "offset": offset,
+                            "model": item.model,
+                            "edited_at": item.edited_at,
+                        }
+                    )
+                offset += len(text) + 2
+            if edited:
+                for listener in self.adoption_listeners:
+                    listener(
+                        session,
+                        {
+                            "project_id": draft.project_id,
+                            "chapter_id": chapter_id,
+                            "draft_id": draft_id,
+                            "revision_id": revision_id,
+                            "mode": draft.mode,
+                            "scene": draft.action_brief,
+                            "team_task_id": draft.team_task_id,
+                            "segments": edited,
+                        },
+                    )
             segments = [
                 item.model_copy(update={"status": "adopted", "adopted_revision_id": revision_id})
                 if item.index in chosen

@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from aiwebnovel.ai_writing.application.models import GenerationMessage, validate_text
@@ -159,6 +159,10 @@ class WritingStudioService:
         self.mechanism_service: object | None = None
         # P3-03: author-confirmed transferable methods, attached at composition.
         self.transfer_service: object | None = None
+        # P3-05: learning from the author's adopted edits (records + suggestions) and the
+        # adoption listener the chapter-draft store calls inside its transaction.
+        self.author_edit_service: object | None = None
+        self.author_edit_recorder: Callable[[Any, dict[str, Any]], None] | None = None
 
     def create_reference(
         self,

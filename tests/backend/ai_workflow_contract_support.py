@@ -100,6 +100,12 @@ WRITING_PREPARATION_OPERATIONS = {
     ),
     ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/verdict"),
     ("POST", "/api/v1/projects/{project_id}/writing/method-trials/{trial_id}/abstain"),
+    # P3-05 author-edit learning: local rules only, no model request.
+    ("GET", "/api/v1/projects/{project_id}/writing/author-edits"),
+    ("PUT", "/api/v1/projects/{project_id}/writing/author-edits/{record_id}/classification"),
+    ("GET", "/api/v1/projects/{project_id}/writing/author-edit-suggestions"),
+    ("POST", "/api/v1/projects/{project_id}/writing/author-edit-suggestions/decisions"),
+    ("POST", "/api/v1/projects/{project_id}/writing/author-edit-preferences/{decision_id}/revoke"),
 }
 
 STORY_MEMORY_OPERATIONS = {

@@ -28,9 +28,9 @@ def test_production_api_has_exactly_thirty_eight_operations_and_six_character_ro
         for method in path_operations
         if method in {"get", "post", "put", "patch", "delete"}
     }
-    assert len(operations) == 274
+    assert len(operations) == 279
     assert len(AI_WORKFLOW_OPERATIONS) == 21
-    assert len(WRITING_PREPARATION_OPERATIONS) == 59
+    assert len(WRITING_PREPARATION_OPERATIONS) == 64
     assert len(BACKUP_OPERATIONS) == 5
     assert len(WORKBENCH_OPERATIONS) == 6
     assert len(USAGE_OPERATIONS) == 1

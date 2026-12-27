@@ -108,4 +108,12 @@ def compose_writing_studio(
     # Drafting requests built from the chapter plan carry the chapter's latest drafting
     # application (abstract fields only) as one more ``writing_rules`` source.
     planning.method_source = transfer.method_source
+    from aiwebnovel.writing_studio.application.author_edit_service import AuthorEditService
+    from aiwebnovel.writing_studio.persistence.author_edit_repository import (
+        AuthorEditRepository,
+    )
+
+    author_edits = AuthorEditRepository(session_factory, projects)
+    studio.author_edit_service = AuthorEditService(author_edits)
+    studio.author_edit_recorder = author_edits.record_adoption
     return studio, planning

@@ -17,6 +17,7 @@ import {
   type ChapterPlanningHandle,
 } from "./ChapterPlanningEditor";
 import { MethodValidation } from "./MethodValidation";
+import { AuthorEditLearning } from "./AuthorEditLearning";
 import { ReferenceLibrary } from "./ReferenceLibrary";
 import { TransferableMethods } from "./TransferableMethods";
 import { MethodTransferTrials } from "./MethodTransferTrials";
@@ -476,6 +477,7 @@ export function ReferenceWritingWorkbench({
             </section>
           ) : null}
           <ReferenceLibrary projectId={projectId} profile={profile} />
+          <AuthorEditLearning projectId={projectId} />
           <section aria-label="确认写作规则">
             <h4>可复用的写作规则</h4>
             {actionTarget === "rules" && error ? (

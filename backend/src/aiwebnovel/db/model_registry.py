@@ -89,6 +89,7 @@ REFERENCE_LIBRARY_TABLE_NAMES = frozenset(
         "reference_findings",
     }
 )
+AUTHOR_EDIT_TABLE_NAMES = frozenset({"author_edit_records", "author_edit_preferences"})
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -131,6 +132,7 @@ BUSINESS_TABLE_NAMES = (
     | REFERENCE_LIBRARY_TABLE_NAMES
     | REFERENCE_MECHANISM_TABLE_NAMES
     | WRITING_METHOD_TABLE_NAMES
+    | AUTHOR_EDIT_TABLE_NAMES
 )
 
 
@@ -218,6 +220,10 @@ def load_model_metadata() -> MetaData:
         WritingJobRunRecord,
         WritingJobSceneMarkRecord,
     )
+    from aiwebnovel.writing_studio.persistence.author_edit_models import (
+        AuthorEditPreferenceRecord,
+        AuthorEditRecord,
+    )
     from aiwebnovel.writing_studio.persistence.library_models import (
         ReferenceFindingRecord,
         ReferenceMaterialChunkRecord,
@@ -286,6 +292,8 @@ def load_model_metadata() -> MetaData:
         WritingMethodRecord,
         WritingMethodVersionRecord,
         WritingMethodApplicationRecord,
+        AuthorEditRecord,
+        AuthorEditPreferenceRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,
