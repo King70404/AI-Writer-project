@@ -11,6 +11,8 @@ import {
   type Study,
   type StudyEstimate,
 } from "../api/reference-library";
+import type { ReferenceMechanicsClient } from "../api/reference-mechanics";
+import { ReferenceMechanics } from "./ReferenceMechanics";
 
 const STATUS_LABELS: Record<Study["status"], string> = {
   ready: "待分析",
@@ -33,11 +35,13 @@ export function ReferenceLibrary({
   profile,
   client = referenceLibraryClient,
   hash = sha256Hex,
+  mechanicsClient,
 }: {
   readonly projectId: string;
   readonly profile: ModelProfile | undefined;
   readonly client?: ReferenceLibraryClient;
   readonly hash?: (text: string) => Promise<string>;
+  readonly mechanicsClient?: ReferenceMechanicsClient;
 }) {
   const [open, setOpen] = useState(false);
   const [works, setWorks] = useState<readonly ReferenceWork[]>([]);
@@ -573,6 +577,12 @@ export function ReferenceLibrary({
           ) : null}
         </section>
       ) : null}
+      <ReferenceMechanics
+        projectId={projectId}
+        profile={profile}
+        works={works}
+        {...(mechanicsClient ? { client: mechanicsClient } : {})}
+      />
     </section>
   );
 }
