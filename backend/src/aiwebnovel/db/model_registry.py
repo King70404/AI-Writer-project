@@ -70,6 +70,13 @@ STORY_RECORD_INDEX_TABLE_NAMES = frozenset(
 REVIEW_TARGET_TABLE_NAMES = frozenset({"review_targets"})
 TEAM_TASK_TABLE_NAMES = frozenset({"team_tasks", "team_role_attempts"})
 TEAM_REVIEW_TABLE_NAMES = frozenset({"team_reviews"})
+REFERENCE_MECHANISM_TABLE_NAMES = frozenset(
+    {
+        "reference_mechanism_analyses",
+        "reference_mechanism_links",
+        "reference_mechanism_conclusions",
+    }
+)
 REFERENCE_LIBRARY_TABLE_NAMES = frozenset(
     {
         "reference_works",
@@ -119,6 +126,7 @@ BUSINESS_TABLE_NAMES = (
     | TEAM_TASK_TABLE_NAMES
     | TEAM_REVIEW_TABLE_NAMES
     | REFERENCE_LIBRARY_TABLE_NAMES
+    | REFERENCE_MECHANISM_TABLE_NAMES
 )
 
 
@@ -213,6 +221,11 @@ def load_model_metadata() -> MetaData:
         ReferenceStudyRecord,
         ReferenceWorkRecord,
     )
+    from aiwebnovel.writing_studio.persistence.mechanism_models import (
+        ReferenceMechanismAnalysisRecord,
+        ReferenceMechanismConclusionRecord,
+        ReferenceMechanismLinkRecord,
+    )
     from aiwebnovel.writing_studio.persistence.method_models import (
         MethodAnnotationRecord,
         MethodTemplateRecord,
@@ -258,6 +271,9 @@ def load_model_metadata() -> MetaData:
         ReferenceSegmentRecord,
         ReferenceStudyRecord,
         ReferenceFindingRecord,
+        ReferenceMechanismAnalysisRecord,
+        ReferenceMechanismLinkRecord,
+        ReferenceMechanismConclusionRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

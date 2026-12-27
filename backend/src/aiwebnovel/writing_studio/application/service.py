@@ -155,6 +155,8 @@ class WritingStudioService:
         self.method_service: object | None = None
         # P3-01: the whole-book reference library, attached at composition.
         self.library_service: object | None = None
+        # P3-02: longform mechanism analysis over the library, attached at composition.
+        self.mechanism_service: object | None = None
 
     def create_reference(
         self,

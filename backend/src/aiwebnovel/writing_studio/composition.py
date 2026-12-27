@@ -62,12 +62,29 @@ def compose_writing_studio(
         SqlAlchemyReferenceLibraryRepository,
     )
 
+    library_store = SqlAlchemyReferenceLibraryRepository(session_factory, projects)
     library = ReferenceLibraryService(
-        SqlAlchemyReferenceLibraryRepository(session_factory, projects),
+        library_store,
         provider,
         model_reader,
         budgets,
     )
     library.recover_interrupted()
     studio.library_service = library
+    from aiwebnovel.writing_studio.application.mechanism_service import (
+        ReferenceMechanismService,
+    )
+    from aiwebnovel.writing_studio.persistence.mechanism_repository import (
+        SqlAlchemyMechanismRepository,
+    )
+
+    mechanisms = ReferenceMechanismService(
+        SqlAlchemyMechanismRepository(session_factory, projects),
+        library_store,
+        provider,
+        model_reader,
+        budgets,
+    )
+    mechanisms.recover_interrupted()
+    studio.mechanism_service = mechanisms
     return studio, planning

@@ -73,6 +73,12 @@ WRITING_PREPARATION_OPERATIONS = {
     ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/run"),
     ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/pause"),
     ("POST", "/api/v1/projects/{project_id}/writing/reference-studies/{study_id}/rebase"),
+    # P3-02 mechanism analysis: only ".../run" sends one request (metered, budgeted).
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-mechanisms"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-mechanisms"),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}"),
+    ("GET", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}/estimate"),
+    ("POST", "/api/v1/projects/{project_id}/writing/reference-mechanisms/{analysis_id}/run"),
 }
 
 STORY_MEMORY_OPERATIONS = {

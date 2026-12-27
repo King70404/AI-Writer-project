@@ -24,6 +24,7 @@ def violations(source: str, layer: str) -> tuple[str, ...]:
             "aiwebnovel.writing_studio.persistence.repository",
             "aiwebnovel.writing_studio.persistence.method_repository",
             "aiwebnovel.writing_studio.persistence.library_repository",
+            "aiwebnovel.writing_studio.persistence.mechanism_repository",
             "aiwebnovel.story_memory.persistence",
             "aiwebnovel.semantic_index.persistence",
         },
@@ -32,6 +33,7 @@ def violations(source: str, layer: str) -> tuple[str, ...]:
             "aiwebnovel.writing_studio.persistence.models",
             "aiwebnovel.writing_studio.persistence.method_models",
             "aiwebnovel.writing_studio.persistence.library_models",
+            "aiwebnovel.writing_studio.persistence.mechanism_models",
         },
     }.get(layer, set())
     imports = []
