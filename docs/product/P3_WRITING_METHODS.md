@@ -128,7 +128,7 @@
 
 ## P3-04 在未参与提炼的场景上验证
 
-2026-12-27 · 分支 `codex/p3-04-validation`，基线 `523b7a6`（`codex/p3-03-methods`，迁移链到 `0046_add_transferable_methods`），迁移 `0047_add_method_validation_trials`（`down_revision` `0046_add_transferable_methods`；P3-05 的 `0045`、down `0043` 集成时改接），草稿 PR #PRNUM（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
+2026-12-27 · 分支 `codex/p3-04-validation`，基线 `523b7a6`（`codex/p3-03-methods`，迁移链到 `0046_add_transferable_methods`），迁移 `0047_add_method_validation_trials`（`down_revision` `0046_add_transferable_methods`；P3-05 的 `0045`、down `0043` 集成时改接），草稿 PR #87（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **274**（+5）、写作准备契约 **59**（+5）、业务表 **76**（不变）、触发器 **89**（+3）。不新增用量操作（发送仍记为 `method_trial`）。
 
