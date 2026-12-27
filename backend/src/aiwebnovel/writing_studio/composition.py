@@ -70,4 +70,12 @@ def compose_writing_studio(
     )
     library.recover_interrupted()
     studio.library_service = library
+    from aiwebnovel.writing_studio.application.author_edit_service import AuthorEditService
+    from aiwebnovel.writing_studio.persistence.author_edit_repository import (
+        AuthorEditRepository,
+    )
+
+    author_edits = AuthorEditRepository(session_factory, projects)
+    studio.author_edit_service = AuthorEditService(author_edits)
+    studio.author_edit_recorder = author_edits.record_adoption
     return studio, planning
