@@ -225,7 +225,15 @@
 
 ### 测试
 
-只在 Linux 跑定向测试（假传输，未调用任何真实或付费模型），结果见下方“测试结果”。
+只在 Linux 跑定向测试（假传输，未调用任何真实或付费模型），全部通过：
+
+- 后端 P3 各任务：`test_reference_library`（12）、`test_reference_mechanics`（9）、`test_transferable_methods`（9）、`test_method_validation_trials`（9）、`test_author_edit_learning`（11，升降级改为 0047 ↔ 0048）。
+- 受影响既有后端：`test_chapter_drafts`（21）、`test_action_drafter`（8）、`test_method_trial_contract`（15）、`test_writing_studio`（38）、`test_writing_method_selection`（6）、`test_chapter_planning`（29）、`test_ai_workflow`（19）。
+- 计数/清单/迁移：OpenAPI 与路由清单（`test_ai_writing_http` 38、`test_character_http_openapi`、`test_novel_structure_http_contracts` 56、`test_project_list_api_openapi`、`test_project_api_openapi`、`test_story_bible_http_openapi`）、导出（`test_export_http`、`test_export_application`）、持久化注册（project/character/story_bible persistence models）、`test_novel_structure_migration`、`test_migrations`、project/character/story_bible 迁移、`test_database_engine`、旧库升级 `test_ai_workflow_upgrade`（28）、备份 `test_author_backup_service`（72）与 `test_author_backup_http`（25）。
+- 迁移链手测（临时 SQLite）：空库升级到 head → 逐级降到 0047/0046/0044/0043/0042 → 升回 0047 → head，每步成功，且 `inspect_author_schema` 识别每个版本；表/触发器依次为 78/94、76/89、76/86、73/80、70/74、65/64。
+- `tests/architecture`：78 失败/258 通过/1 跳过，失败项与基线 `d17baa6` 逐条相同（均为 Linux 无 powershell.exe 的已知基线）。
+- ruff check、ruff format --check（顺手整理了基线就有的 `library_service.py` 一处格式）、`mypy --platform win32`（384 个源文件无问题）。
+- 前端：tsc、eslint、prettier 通过；vitest 11 个文件 68 项通过（作者改稿学习、方法对照试验、可迁移方法、长篇机制、全书范文区、方法验证、写作台、规则快捷方式、写作准备接口、整章草稿、主笔）。
 
 ### 未做与已知限制
 
