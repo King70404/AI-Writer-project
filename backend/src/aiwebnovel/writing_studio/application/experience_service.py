@@ -106,7 +106,8 @@ class ExperienceStore(Protocol):
 
 
 def _current(row: Payload) -> Payload | None:
-    for version in row["versions"]:
+    versions: list[Payload] = row["versions"]
+    for version in versions:
         if version["number"] == row["current_number"]:
             return version
     return None

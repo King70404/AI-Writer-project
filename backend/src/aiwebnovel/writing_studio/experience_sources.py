@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from aiwebnovel.chapter_planning.service import ChapterPlanningService
 from aiwebnovel.character.application.queries import ListCharactersForProjectQuery
@@ -16,18 +16,22 @@ from aiwebnovel.novel_structure.application.queries import (
 from aiwebnovel.novel_structure.application.services import NovelStructureQueryService
 from aiwebnovel.writing_studio.application.homogeneity import ChapterText
 from aiwebnovel.writing_studio.application.models import WritingNotFound
-from aiwebnovel.writing_studio.persistence.author_edit_repository import AuthorEditRepository
-from aiwebnovel.writing_studio.persistence.transfer_repository import (
-    SqlAlchemyTransferRepository,
-)
 
 Payload = dict[str, Any]
 
 
+class AuthorEditReader(Protocol):
+    def list_decisions(self, project_id: str) -> list[Payload]: ...
+
+    def list_records(self, project_id: str) -> list[Payload]: ...
+
+
+class MethodReader(Protocol):
+    def get(self, project_id: str, method_id: str) -> Payload: ...
+
+
 class _Sources:
-    def __init__(
-        self, author_edits: AuthorEditRepository, methods: SqlAlchemyTransferRepository
-    ) -> None:
+    def __init__(self, author_edits: AuthorEditReader, methods: MethodReader) -> None:
         self._author_edits = author_edits
         self._methods = methods
 
@@ -106,8 +110,8 @@ class ExperienceReaders:
 
 
 def experience_readers(
-    author_edits: AuthorEditRepository,
-    methods: SqlAlchemyTransferRepository,
+    author_edits: AuthorEditReader,
+    methods: MethodReader,
     structure: NovelStructureQueryService,
     characters: CharacterQueryService,
     planning: ChapterPlanningService,

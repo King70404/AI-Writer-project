@@ -101,6 +101,10 @@ def test_registry_contains_exactly_authorized_business_tables() -> None:
         "reference_works",
         "author_edit_records",
         "author_edit_preferences",
+        "personal_experiences",
+        "personal_experience_versions",
+        "personal_experience_profiles",
+        "personal_experience_uses",
     }
     assert "alembic_version" not in metadata.tables
 
