@@ -204,7 +204,7 @@
 
 ## P3-06 范围、冲突、撤销与防同质化
 
-2026-12-28 · 分支 `codex/p3-06-scope`，基线 `f9ad9a2`（`codex/p3-integ-a`，迁移链到 `0048_add_author_edit_learning`），迁移 `0049_add_personal_experience_scopes`（`down_revision` `0048_add_author_edit_learning`）。草稿 PR 见本节末。未合并，未跑 Windows 门禁与 E2E。
+2026-12-28 · 分支 `codex/p3-06-scope`，基线 `f9ad9a2`（`codex/p3-integ-a`，迁移链到 `0048_add_author_edit_learning`），迁移 `0049_add_personal_experience_scopes`（`down_revision` `0048_add_author_edit_learning`）。草稿 PR #89（base `codex/p3-writing-methods`）。未合并，未跑 Windows 门禁与 E2E。
 
 实数：生产 API **294**（279 + 15）、写作准备契约 **79**（64 + 15）、业务表 **82**（78 + 4：`personal_experiences`、`personal_experience_versions`、`personal_experience_uses`、`personal_experience_profiles`）、触发器 **103**（94 + 9）。不新增用量操作；个人经验只进入已有的整章准备请求，不另发模型请求。
 
