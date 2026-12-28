@@ -200,6 +200,50 @@
 - 候选偏好不生效、不进入任何请求，不能导出/删除（只能撤销），范围与冲突处理留给 P3-06；阈值与比例为常量，界面不可调。
 - 未写 Playwright 场景，未跑 Windows 门禁与完整 IncludeE2E。
 
+<a id="p3-06"></a>
+
+## P3-06 范围、冲突、撤销与防同质化
+
+2026-12-28 · 分支 `codex/p3-06-scope`，基线 `f9ad9a2`（`codex/p3-integ-a`，迁移链到 `0048_add_author_edit_learning`），迁移 `0049_add_personal_experience_scopes`（`down_revision` `0048_add_author_edit_learning`）。草稿 PR 见本节末。未合并，未跑 Windows 门禁与 E2E。
+
+实数：生产 API **294**（279 + 15）、写作准备契约 **79**（64 + 15）、业务表 **82**（78 + 4：`personal_experiences`、`personal_experience_versions`、`personal_experience_uses`、`personal_experience_profiles`）、触发器 **103**（94 + 9）。不新增用量操作；个人经验只进入已有的整章准备请求，不另发模型请求。
+
+### 取舍
+
+- **只有作者确认的经验才生效。** 来源只能是 P3-05 已确认且仍有效的候选偏好，或 P3-03 已确认且启用中的写作方法；创建必须带 `confirmed: true`。作者可改方向（遵循/避免）、抽象描述（≤300 字）与范围，每次修改另存为新版本。
+- **五种范围。** 一次（指定章节）、角色（本章出场才生效，且只约束该角色的对白与视角段落）、本书、题材（本书在“题材”设置里声明才生效）、显式跨书。角色、本书、一次只在所属书生效；题材与跨书可在其他书生效，但只携带抽象描述、范围与例外，不带来源证据、正文或范文。
+- **优先级写进请求。** 请求块开头写明：已确认的事实与人物设定、本次写作要求 > 作者写下的局部例外 > 这些习惯；宽范围习惯不覆盖角色级习惯与角色自身说话方式；只是抽象习惯，不得引用或复写原文。
+- **局部例外与局部优先。** 例外可按章节（本章整条不用）或角色（照用，但注明不适用于该角色）写，附说明；不改变全书范围本身。同一主题方向相反时，更局部的范围覆盖更宽的（角色级只对该角色生效，不整体覆盖全书级）。同一层级方向相反则列为冲突，相关习惯本次都不使用，由作者选择保留哪条；取舍按“冲突成员+版本号”记在本书设置里，任一方改版后需重新取舍。系统不自动裁决。
+- **使用记录。** 准备整章请求时（`chapter_planning` 的 `experience_source`）为每条带入的经验记录章节、经验、版本号与请求指纹，记录不可改不可删；一次范围在首次准备后标为“已用完”。
+- **停用、回滚、导出、删除。** 停用后新请求不再带入，可重新启用；回滚把某个旧版本内容另存为新版本；导出只含抽象描述、范围、例外与版本信息（`contains_manuscript_text: false`）；删除清除所有版本内容，只保留版本号、时间、内容校验值与使用记录，删除不可撤销，需二次确认。所有写操作沿用 CSRF、JSON 校验与 `expected_version` 乐观并发。
+- **跨书不携带原文。** 设为题材或跨书范围时，描述与例外说明若与作者改稿证据或本书正文有 8 字以上连续重合即拒绝（422，只回原因不回原文）；所有范围都过 P3-01 的范文原句/受保护词检查。
+- **防同质化只做提示。** 本地统计（不调模型、不改写正文）：跨章重复短语（6 字 n-gram，≥3 章）、固定句式开头（同一 4 字开头 ≥4 句且 ≥3 章）、章尾套路（同类结尾占已写章 ≥50%）、角色声音混同（两名角色对白各 ≥3 句、用词/句长/语气符号相似度 ≥0.8）；每类最多 8 条。
+
+### 接口
+
+`/api/v1/projects/{project_id}/writing` 下：`GET/POST personal-experiences`、`GET personal-experiences/export`、`GET personal-experiences/applicable?chapter_id=`（预览本章会带入什么，不记录）、`GET personal-experiences/{id}`、`POST personal-experiences/{id}/versions|rollback|disable|enable|delete`、`GET personal-experience-uses`、`GET/PUT experience-profile`（题材）、`POST personal-experience-conflicts/resolve`、`GET homogeneity`，共 15 个。
+
+### 前端
+
+写作台“范文分析”区、在“从我的改稿学习”之后新增“我的个人经验（范围、例外与冲突）”折叠区，展开前不发任何请求。内含：本书题材设置；从已确认偏好/启用方法新建经验（选范围、方向、抽象描述、例外，每行一条）；本章新请求将使用/不使用及原因；冲突卡（作者点选保留哪条）；全部经验列表（状态、来源、版本、使用次数、例外、修改为新版本、回滚到旧版本、停用/重新启用、删除二次确认，跨书带入的经验不显示删除）；导出；使用记录；同质化提示。
+
+### 测试（只在 Linux 定向运行，假传输）
+
+- 后端 `tests/backend/test_personal_experience.py`（9 项）：五种范围的生效边界；局部例外优先、同层冲突等待作者；正文重合检测不回显原文；同质化四类提示；HTTP：生效→请求带入并记录使用→停用后新请求不含旧习惯、使用记录保留→回滚→导出不含原文→删除只留版本信息；一次/角色/题材/跨书范围；例外不改全书风格、善辩角色保留自身表达、冲突需作者选择；同质化接口只提示；迁移加表与触发器、有数据时拒绝降级。
+- 计数/清单同步：API 294、写作准备契约 79、表 82（三处持久化注册、两处架构表清单、旧库升级与迁移测试的表集合）、触发器 103（导出、初始化脚本）、迁移头 0049；写作准备架构边界白名单加入 `experience_repository`/`experience_models`，`experience_sources.py` 改为依赖协议，不直接引用仓储。
+- 受影响后端全部通过：`test_author_edit_learning`、`test_transferable_methods`、`test_method_validation_trials`、`test_reference_library`、`test_reference_mechanics`、`test_chapter_planning`、`test_chapter_drafts`、`test_action_drafter`、`test_writing_studio`、`test_migrations`、`test_author_backup_service`/`_http`、`test_ai_workflow_upgrade`（28）、`test_export_*`、OpenAPI/路由清单、持久化注册、各迁移测试、`test_database_engine`。`tests/architecture` 78 失败/258 通过/1 跳过，与基线 `f9ad9a2` 逐条相同（Linux 无 powershell.exe 的已知基线）。ruff check/format、`mypy --platform win32` 通过。
+- 前端 `tests/frontend/personal-experience-panel.test.tsx`（6 项）：展开前不请求；确认生效时提交范围与例外；冲突由作者点选；停用带版本号、使用记录/导出/同质化显示；删除需二次确认、跨书带入项不可删；畸形响应报错。既有写作台、作者改稿学习、规则快捷方式、AI 工作流组件测试通过；tsc、eslint、prettier 通过。
+
+### 未做 / 已知限制
+
+- 使用记录在冻结（准备）请求时写入：准备后未发送也算一次使用；“一次”范围在首次准备时即用完，即使请求最终没有发出或失败。
+- 角色范围与角色例外只按角色名字匹配本章出场（章节规划/场景里的人物名），不识别别名、称呼或对白说话人。
+- 跨书/题材的原句重合检查只比对所属书的正文与改稿证据，不比对被带入的其他书。
+- 跨书经验只能在所属书删除；在其他书只能停用（停用作用于该条经验本身，会影响所有书）。
+- 同质化阈值（6 字 n-gram、≥3 章、章尾 50%、对白相似度 0.8）是未经验证的常量，界面不可调，可能误报漏报；不自动改写。
+- 冲突只识别“同一主题、方向相反”，不理解语义上相近但主题不同的习惯；冲突取舍在任一成员改版后失效。
+- 不把使用次数当作水平提升，也未做效果评估；未写 Playwright 场景，未跑 Windows 门禁与 IncludeE2E。
+
 <a id="p3-integ-a"></a>
 
 ## P3 集成 A（P3-01..05，仅门禁，勿合并）
