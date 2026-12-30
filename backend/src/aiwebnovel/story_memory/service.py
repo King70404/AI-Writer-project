@@ -279,7 +279,12 @@ class StoryMemoryService:
             if item.status == "confirmed" and not item.stale and earlier(item)
         ]
         excluded_total = sum(item.id in excluded for item in eligible)
-        related = [item for item in eligible if item.id not in excluded and item.id not in pinned]
+        other_things = frozenset() if focus is None else focus.other_things
+        related = [
+            item
+            for item in eligible
+            if item.id not in excluded and item.id not in pinned and item.id not in other_things
+        ]
         # Character n-gram overlap is deterministic and inspectable. Recency breaks ties;
         # explicit author confirmation remains the eligibility requirement.
         query = set(
@@ -389,6 +394,10 @@ class StoryMemoryService:
             if problem is not None:
                 blocked = True
                 omitted.append((fact_id, None if pin is None else pin.title, problem))
+        # Listed before budget omissions so the explanation (first 100) always shows them.
+        for item in eligible:
+            if item.id in other_things and item.id not in excluded and item.id not in pinned:
+                omitted.append((item.id, item.title, "same_name_other"))
         for item in related:
             if not admit(item, "related"):
                 omitted_total += 1
@@ -784,7 +793,7 @@ class StoryMemoryService:
                 ReviewRecallOmission(
                     id=fact_id,
                     title=title,
-                    reason="excluded" if reason == "excluded" else "budget",
+                    reason=(reason if reason in ("excluded", "same_name_other") else "budget"),
                 )
                 for fact_id, title, reason in outcome.omitted[:RECALL_EXPLANATION_LIMIT]
             ],

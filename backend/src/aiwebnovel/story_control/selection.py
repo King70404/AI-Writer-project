@@ -391,10 +391,20 @@ class MaterialSelectionService:
             result,
             entities,
         )
+        # P4-02: facts linked only to a displaced same-name term are the other thing.
+        displaced = {entity.id for entity, _term in result.displaced}
+        other_things = frozenset(
+            fact_id
+            for entity in entities
+            if entity.id in displaced and not entity.archived
+            for fact_id in entity.fact_ids
+            if fact_id not in matches
+        )
         return (
             RecallFocus(
                 {key: (value.score, value.terms) for key, value in matches.items()},
                 request,
+                other_things,
             ),
             result,
         )
@@ -1282,6 +1292,7 @@ class MaterialSelectionService:
                 )
             labels = {
                 "excluded": "作者排除",
+                "same_name_other": "同名异物:本次请求按上下文指向另一同名词条",
                 "budget": "事实召回预算不足(24 项 / 10000 字)",
             }
             for fact_id, title, reason in recall.omitted[:100]:

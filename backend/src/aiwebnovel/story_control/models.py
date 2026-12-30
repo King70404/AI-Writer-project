@@ -709,6 +709,8 @@ OmitReason = Literal[
     "pin_not_earlier",
     "pin_missing",
     "pin_over_budget",
+    # P4-02: linked only to a same-name term the request attributes to another thing.
+    "same_name_other",
 ]
 
 

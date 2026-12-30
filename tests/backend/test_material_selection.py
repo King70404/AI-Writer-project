@@ -307,6 +307,30 @@ def test_g_same_named_object_pin_exclude_and_semantic_fallback(jade):
     assert j.clue["id"] in recalled(run)
 
 
+def test_g_same_named_other_thing_is_not_background_filler_when_budget_has_room(jade):
+    # P4-02 (#scale v*-same_name_resolved): with room in the recall budget the market fake
+    # came back as an ordinary earlier fact although the request points at the Jiang pendant.
+    j, w = jade, jade.w
+    entity(w, name="玉玦", aliases=["江家玉玦"], fact_ids=[j.clue["id"]])
+    entity(w, name="玉玦", aliases=["集市赝品"], fact_ids=[j.fake["id"]])
+    plan(w, j.c3, chapter_goal="查清江家玉玦的来历")
+    policy(w, j.c3, excluded_fact_ids=[item["id"] for item in j.weather])
+    run = prepare_run(w, j.c3)
+    assert j.clue["id"] in recalled(run) and j.origin["id"] in recalled(run)
+    assert j.fake["id"] not in recalled(run)
+    assert "赝品" not in source(run, "story_memory")["text"]
+    [fake] = items(run["context"]["manifest"]["selection"], key=f"fact:{j.fake['id']}")
+    assert fake["decision"] == "omitted" and "同名异物" in fake["reason"]
+    # The recall preview and a prepared review explain the same omission.
+    shown = api(w, "post", f"/chapters/{j.c3}/recall-preview", {})
+    assert {"id": j.fake["id"], "reason": "same_name_other"}.items() <= next(
+        item for item in shown["omitted"] if item["id"] == j.fake["id"]
+    ).items()
+    # An author pin still wins over the same-name judgement.
+    policy(w, j.c3, pinned_fact_ids=[j.fake["id"]])
+    assert j.fake["id"] in recalled(prepare_run(w, j.c3))
+
+
 # ---------------------------------------------------------------------------- E
 
 

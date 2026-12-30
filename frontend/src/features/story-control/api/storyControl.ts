@@ -37,7 +37,8 @@ export type OmitReason =
   | "pin_stale"
   | "pin_not_earlier"
   | "pin_missing"
-  | "pin_over_budget";
+  | "pin_over_budget"
+  | "same_name_other";
 
 export const LINK_LABELS: Record<LinkStatus, string> = {
   planned: "计划",
@@ -86,6 +87,7 @@ export const OMIT_LABELS: Record<OmitReason, string> = {
   pin_not_earlier: "固定项不在本章之前",
   pin_missing: "固定项已不存在",
   pin_over_budget: "固定项超出召回预算，请减少固定项",
+  same_name_other: "同名异物：本次请求按上下文指向另一同名词条",
 };
 
 export interface GoalLink {
