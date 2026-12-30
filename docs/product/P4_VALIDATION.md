@@ -106,3 +106,114 @@
 - 叠加目录用符号链接；Windows 上需要允许创建符号链接（开发者模式或管理员），否则请用 `--checks-from target` 或在 Linux 运行。未在 Windows 上运行本工具（需 Windows 本地验证）。
 - 历史检查依赖完整 Git 历史；CI 的浅克隆会报“无法核对”，不会当作通过。
 - 锁定场景由开发代理编写，题材/视角覆盖按验收文档建议，样本小，只用于查找问题，不能代表所有作品。
+
+<a id="p4-02"></a>
+
+## P4-02 百万字工程验收
+
+2026-12-30 · 分支 `codex/p4-02-scale`，基线 `6ff6efb`（P4-01 / PR #91），草稿 PR 见下（base `codex/p4-01-baseline`）。不加迁移、不加表/API/触发器，不调用任何真实或付费模型，只用回环假模型。只在 Linux 沙盒运行与定向测试；Windows 本地界面、耗时、内存与升级未测（见第 6 节的本地验证步骤）。
+
+### 1. 做了什么
+
+在 P1-08 的 `scripts/large_book_generate.py` 上扩展，不另起第二套：
+
+- **样本**：`--seed`（默认 `20261230`）决定全部记录与修订 ID，同一种子两次生成可比较；`--scale-scenarios` 每卷追加 13 个预设检查点场景（换卷、别名、近义、超远回收、错误信念、受限视角、同名异物歧义/可区分、倒叙、近章干扰、同场景状态开/关、未知时点），第 4 卷另加上下文容纳与两类溢出，以及 500+ 目标、1,000+ 伏笔的边界组、跨书同名、修订历史、拒绝与未确认项。生成器在任何产品查询之前按自己写入的记录写出真值 `truth.json`、`scenario-truth.json`，不用产品检索结果生成答案。
+- **检查**：新脚本 `scripts/large_book_scale_check.py` 经进程内真实 FastAPI 与回环假模型运行；假模型记录**最终发送文本**，每个检查点都真正准备并发送一次请求，再核对发送文本，不只看选材清单。阶段：规模、记忆（禁用语义检索）、已建受控索引后重测 3 卷、严格预算、八类修改、作者等待（Linux 参考）、可靠性（重启、中断续建索引、损坏索引重建、备份校验并恢复到新副本、失败请求与回执、采用重放幂等、同版本双重确认）。按 `thresholds.json` 中最新的 `p4-02.*` 登记判定；Windows 指标恒为“未测”；每个失败附 `--only <检查点或阶段>` 的最小重现命令。
+- **登记**（首次正式测量前）：清单追加样本 `P4-C1M-SCALE`（`corpora/C1M-SCALE.json`，指纹方法 `large_book_generate.scale_spec_sha256` = `4c7c8211de034b16…`，覆盖 400 章正文、全部规模常量、默认种子与各卷场景词和人物）；阈值追加 `p4-02-r1`（登记于 `a67deea`，2026-12-30 22:42 CST，提交 `24b8aae`），共 24 项，数值取[验收文档 #scale](LONGFORM_CREATION_ACCEPTANCE.md#scale)首版建议值，未放宽。旧条目一字未改，`p4_baseline.py validate --history` 通过。`p4_baseline.py compare` 只判定它自己能算的 A–L 类度量，`p4-02.*` 由检查脚本判定（否则会误报“未测”）。
+- **产品修复**：
+  1. 选材一次读取整书数据（`domain/read_scope.py`，只在单次选材的只读范围内缓存整书快照，出错即重置）：百万字库上一次准备上下文由约 33 秒降到约 3.6 秒（Linux 参考值）。
+  2. 同场景人物状态排序：本场时点刚开始的状态排在更早的状态之前（预算紧张时不被旧状态挤掉）。
+  3. 同名异物混入（本次）：请求按上下文已判定指向另一同名词条时，只挂在被排除词条上的事实不再作为“前文事实”背景补位进入请求（作者固定仍优先）；选材清单、召回预览与评审记录都写明省略原因 `same_name_other`（“同名异物：本次请求按上下文指向另一同名词条”）。前端两处原因类型同步加了这一值。回归测试 `test_material_selection.py::test_g_same_named_other_thing_is_not_background_filler_when_budget_has_room`（修复前失败、修复后通过）。
+
+### 2. 全量测量（Linux 沙盒）
+
+干净检出 `03ccd53`（含阈值登记），`p4-02-scale-check/1`（脚本 `e14e475f07bdb1e6`，生成器 `6d6fd5e1414911c0`），种子 `20261230`，真值 `53892109897805207c…`，场景真值 `bbffdae11e1d877e…`。Linux aarch64、2 核、8 GB、Python 3.12.16、SQLite 3.46.1，数据在 `/tmp`；结果文件未提交。生成 185 秒、峰值 RSS 358 MB、库 21.0 MB；检查 948 秒、峰值 RSS 760 MB（Linux 参考值，不是 Windows 目标设备）。197 项检查 184 PASS、13 FAIL。之后的 `92019bb` 只改类型标注，未重跑全量。
+
+| 登记指标（p4-02-r1） | 实测 | 阈值 | 结果 |
+| --- | --- | --- | --- |
+| scale.volumes / chapters | 10 / 400 | ≥ 10 / ≥ 400 | PASS |
+| scale.non_whitespace_characters | 1,031,630 | ≥ 1,000,000 | PASS |
+| scale.fact | 6,462 | ≥ 6,000 | PASS（其中已确认 5,262、待确认 800、已拒绝 400；只计已确认则不足 6,000，如实注明） |
+| scale.event / state | 3,050 / 4,010 | ≥ 3,000 / ≥ 4,000 | PASS |
+| scale.goal_boundary / thread_boundary | 518 / 1,065 | ≥ 501 / ≥ 1,001 | PASS |
+| scale.checkpoints_per_volume | 13 | ≥ 10 | PASS |
+| memory.required_evidence_delivery | 0.8831（68/77） | ≥ 1.0 | **FAIL** |
+| memory.restricted_leaks | 0（10 处受限信息） | ≤ 0 | PASS |
+| memory.unknown_not_flagged | 0 | ≤ 0 | PASS |
+| memory.checkpoint_failures | 10（134 个中 124 通过） | ≤ 0 | **FAIL** |
+| budget.unauthorised_cost | 0 | ≤ 0 | PASS |
+| budget.fixed_material_lost | 0（容纳场景 7/7 固定资料送达，含排在长资料之后的结尾固定设定） | ≤ 0 | PASS |
+| changes.direct_missed | 0 | ≤ 0 | PASS |
+| changes.unrelated_outdated | 0 | ≤ 0 | PASS |
+| changes.failures | 1（八类中 7 通过） | ≤ 0 | **FAIL** |
+| reliability.text_history_diff | 0 | ≤ 0 | PASS |
+| reliability.receipts_duplicated | 0（模型调用 178 = 显式发送 178 = 回执） | ≤ 0 | PASS |
+| reliability.failures | 0（7/7） | ≤ 0 | PASS |
+| windows.chapter_save_p95_ms | — | ≤ 1,000 | 未测（需 Windows 本地验证） |
+| windows.chapter_open_p95_ms | — | ≤ 2,000 | 未测（需 Windows 本地验证） |
+| windows.context_prepare_p95_ms | — | ≤ 3,000 | 未测（需 Windows 本地验证） |
+
+**可靠性复跑**：在生成后的原始副本上单独复跑 `--only reliability`，8 项（7 项可靠性 + 计量）全部 PASS，64 秒、峰值 RSS 360 MB。
+
+**只报告、不设门槛的项**：
+
+| 项 | 实测 |
+| --- | --- |
+| 非必需相关证据查全 | 记忆阶段 0.667（20/30）；索引阶段 0.667（6/9）。缺的是近义表述（不在别名里，确定性检索按设计找不到） |
+| 字符开销 | 每次选材平均 16,992、最大 20,606 字（事实召回与选材各有预算） |
+| 改早章“可能受影响”查全 | 0.857（18/21：引用本章但原句仍在的记录，有独立真值）；其余按人物/名物提及列出的项没有独立真值，只报数量，不计误报 |
+| 跨卷移场 | 确定失效 0、可能受影响 51，章节计数按移动更新 |
+| 受控索引 | 9 步建成并校验，0 不符；40 个检查点的选材与未建索引时逐项相同 |
+| Linux 作者等待参考（各 30 次） | 打开章节 p95 4.8 ms、保存正文 p95 7.6 ms、准备上下文 p50 2.7 s / p95 **4.2 s**；全部检查点准备上下文 p50 约 3.8 s。Linux 上准备上下文已超过 Windows 建议的 3 秒，Windows 结果需本地测 |
+
+**保留的十万字评测**：`scripts/longform_eval.py --scale full` 在 `92019bb` 上重跑，指纹 `f1790e10dc6c7ca6`，LE-01..13 全部 PASS（Linux 参考，67.7 秒，峰值 RSS 约 202 MB）。
+
+### 3. 失败与最小重现（未修，如实记为失败）
+
+通用前缀：`python scripts/large_book_generate.py --work-root <仓库外新空目录> --seed 20261230 --scale-scenarios && python scripts/large_book_scale_check.py --work-root <同一目录> --only <下列入口>`。
+
+| 失败 | 入口 | 原因 | 性质 |
+| --- | --- | --- | --- |
+| 同场景状态开（第 1–9 卷，索引阶段第 5、9 卷同样）：本场刚开始的“左臂受伤”状态未进请求 | `v1-same_scene_state_on`（任一卷 `vN-same_scene_state_on`） | 选材预算被 500+ 目标与 1,000+ 伏笔先占（如第 1 卷：目标 104 项约 4,300 字、伏笔 200 项约 3,600 字），状态以“选材预算不足，按优先级省略”落选。第 0 卷目标较少，通过。必需证据 9 处缺失全部来自这里 | 设计问题：目标/伏笔与前因、同场景状态的优先级与配额 |
+| 补前因：新补的前因事件未进请求 | `changes`（`change-add_cause`） | 同上，第 3 卷选材中目标 188 项入选，前因以预算不足省略 | 同上 |
+| 固定事实超预算：拒绝了，但没有拆分方案 | `v4-context_overflow_fact_pins` | 预览只说“固定的事实已失效或超出事实召回预算，请调整召回设置”，准备返回 `AI_RECALL_PINS_INVALID` 而无拆分建议；选材超限（`AI_SELECTION_BUDGET_CONFLICT`）则已给出拆分方案。未授权费用为 0 | 设计问题：事实召回预算与选材预算两套拒绝口径未统一 |
+
+不靠缩小样本或放宽阈值通过；上述设计问题需另行决定优先级与配额规则后修复并按同一登记重测。
+
+### 4. 测试（只在 Linux，定向）
+
+- `tests/backend/test_p4_scale.py` 9 项、`test_p4_baseline.py` 21 项（compare 只判定自身度量；正式测量前置检查覆盖每次登记）、`test_material_selection.py` 12 项（含新回归）、`test_review_recall_policy.py`、`test_semantic_index.py`、`test_story_control.py`、`test_story_memory.py`、`test_closure_review.py` 全部通过。
+- 前端：`review-recall-policy.test.tsx`、`story-memory-api.test.ts` 通过；`tsc -b`、相关文件 eslint/prettier 通过。
+- `tests/architecture`：78 failed / 258 passed / 1 skipped，失败清单与基线 `6ff6efb` 逐条相同（Linux 上 powershell 基线失败）。
+- `ruff check`（backend 与 `tests/ruff.toml`）、`ruff format --check`、`mypy --platform win32`（backend src 392 文件；`scripts/large_book_generate.py`、`large_book_scale_check.py`、`p4_baseline.py`）通过。
+- 未跑全量后端、Playwright、Windows 门禁。
+
+### 5. 未测
+
+| 项 | 原因 |
+| --- | --- |
+| Windows 本地界面、冷启动与热操作 p95、UI 卡顿、峰值内存 | Linux 沙盒测不了，需目标 Windows 设备（见第 6 节） |
+| 语义检索 | 建语义索引需要嵌入模型请求，本次不调用任何模型；只测了禁用语义检索与已建受控索引两种 |
+| 旧版升级的百万字库 | 样本建于当前迁移头；P1 集成 C 曾在 0028→0036 上验证过，未覆盖当前迁移链 |
+| 潜在影响的误报率 | 除“引用本章但原句仍在”外没有独立真值 |
+| 规划、写作方法同时入请求的预算场景 | 本次合成样本未纳入 |
+| 文笔、效率、作者获益、读者是否愿意继续 | 工程测试不涉及，不得据此宣称 |
+
+### 6. Windows 本地验证步骤（需作者在目标设备执行）
+
+固定设备型号、Windows 版本、磁盘类型、构建提交与参数，全程断网或不配置任何真实模型 Key（只用假模型）。
+
+1. **准备**：干净检出本分支（或合并后的提交），`backend\.venv` 按 `scripts/environment_doctor.ps1` 检查通过。数据目录用仓库外的新空目录，例如 `D:\aiw-p4\scale`。
+2. **生成与检查（同 Linux 口径）**：`python scripts\large_book_generate.py --work-root D:\aiw-p4\scale --seed 20261230 --scale-scenarios`，然后 `python scripts\large_book_scale_check.py --work-root D:\aiw-p4\scale`。保存 `scale-report.json/.md`，记下总耗时；用任务管理器或 `Get-Process python | Select PeakWorkingSet64` 记录检查进程峰值内存（Windows 没有 `resource` 模块）。
+3. **界面 p95**：先把第 2 步之前的原始生成目录另复制一份（检查会改动数据），用 `scripts\start_integrated.ps1 -DataRoot <副本>\root` 启动（数据目录是工作目录下的 `root`；若脚本的隔离目录规则拒绝该路径，按提示换到允许的目录），浏览器打开该书。冷启动（重启应用后第一次）与热操作分开记：打开章节、保存正文、准备上下文（AI 面板准备，不点发送）各至少 30 次，用浏览器性能面板或开发者工具网络时间取 p95；目标：保存 ≤ 1 秒、打开章节 ≤ 2 秒、准备上下文 ≤ 3 秒（不含模型网络时间）。
+4. **UI 卡顿**：性能面板录制上述操作，记录超过 50 ms 的长任务数量与最长一次；滚动章节列表与选材清单时观察是否掉帧。
+5. **旧版升级百万字库**：在一个已含 `scripts/large_book_generate.py`、迁移头早于当前版本的旧提交上生成百万字库（不带 `--scale-scenarios`，旧版没有该参数），复制一份后用当前版本启动完成迁移，再用 `scripts\large_book_check.py` 检查（`large_book_scale_check.py` 需要新版生成的场景真值）；记录升级耗时与检查结果。原件不动。
+6. **语义检索**：需要嵌入模型，另行授权服务与费用上限后，在测试副本中建语义索引，再跑记忆阶段（`--only memory`），与禁用语义检索的结果逐项对比。未授权时保持“未测”。
+7. **回填**：把设备信息、构建提交、各项 p95、峰值内存、卡顿与失败记录写回本节，`windows.*` 三项按 `p4-02-r1` 判定；本地与 Linux 的差异单列。
+
+### 7. 已知限制
+
+- `scale.fact` 计入了待确认与已拒绝事实（验收文档要求保留拒绝项与未确认分支）；只计已确认为 5,262。
+- `p4-02-r1` 的 `first_formal_measurement` 仍为 `null`：登记已提交，按只追加规则不改写；首次测量的时间与提交以本节为准（2026-12-30 22:54 CST 开始，`03ccd53`）。
+- 合并实体：产品没有一键合并，以作者两次保存（并入词条、撤下同名词条）完成。
+- 恢复旧版会产生新修订号，按产品契约旧修订号的引用继续标为待复核。
