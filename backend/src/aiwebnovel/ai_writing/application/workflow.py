@@ -18,6 +18,7 @@ from aiwebnovel.ai_writing.application.services import (
 from aiwebnovel.ai_writing.application.workflow_models import (
     MAX_EDIT_CHARACTERS,
     MAX_EDIT_LENGTH,
+    WRITING_RULES_PROMPT,
     CandidateEdit,
     CandidateEditInvalid,
     ContextPack,
@@ -203,10 +204,7 @@ class AIWorkflowService:
         if run.scene_target is not None:
             prompt += SCENE_GOAL_PROMPT
         if "writing_rules" in run.context.manifest.included_sources:
-            prompt += (
-                "运用作者确认的写作规则中可迁移的方法，结合本小说人物与情节原创表达。"
-                "不要搬用范文的句子、名称、独有意象或情节。不要用重复解释填充字数。"
-            )
+            prompt += WRITING_RULES_PROMPT
         if run.operation == "rewrite":
             prompt += REWRITE_GOALS[run.rewrite_mode or "directed"]
             prompt += (

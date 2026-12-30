@@ -17,6 +17,11 @@ import {
   type ChapterPlanningHandle,
 } from "./ChapterPlanningEditor";
 import { MethodValidation } from "./MethodValidation";
+import { AuthorEditLearning } from "./AuthorEditLearning";
+import { PersonalExperiencePanel } from "./PersonalExperiencePanel";
+import { ReferenceLibrary } from "./ReferenceLibrary";
+import { TransferableMethods } from "./TransferableMethods";
+import { MethodTransferTrials } from "./MethodTransferTrials";
 
 const STATUS = {
   ready: "待确认分析",
@@ -472,6 +477,12 @@ export function ReferenceWritingWorkbench({
               ) : null}
             </section>
           ) : null}
+          <ReferenceLibrary projectId={projectId} profile={profile} />
+          <AuthorEditLearning projectId={projectId} />
+          <PersonalExperiencePanel
+            projectId={projectId}
+            chapterId={chapterId}
+          />
           <section aria-label="确认写作规则">
             <h4>可复用的写作规则</h4>
             {actionTarget === "rules" && error ? (
@@ -717,6 +728,14 @@ export function ReferenceWritingWorkbench({
               }
             />
           ) : null}
+          <TransferableMethods projectId={projectId} chapterId={chapterId} />
+          <MethodTransferTrials
+            projectId={projectId}
+            chapterId={chapterId}
+            manuscriptRevision={manuscriptRevision}
+            plan={plan}
+            profile={profile}
+          />
           {planSavedNotice && onOpenGenerate ? (
             <div
               className="reference-shortcut"

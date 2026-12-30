@@ -179,3 +179,11 @@ class WorkflowRepository(Protocol):
     def discard(self, chapter_id: str, candidate_id: str) -> WorkflowRun: ...
 
     def recover_interrupted(self) -> None: ...
+
+
+# The instruction a formal request adds whenever author-confirmed ``writing_rules`` are
+# included. P3-04 method trials reuse it so a trial injects methods exactly the same way.
+WRITING_RULES_PROMPT = (
+    "运用作者确认的写作规则中可迁移的方法，结合本小说人物与情节原创表达。"
+    "不要搬用范文的句子、名称、独有意象或情节。不要用重复解释填充字数。"
+)

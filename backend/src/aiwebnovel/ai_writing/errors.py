@@ -95,3 +95,12 @@ class AISelectionBlocked(_SelectionError):
 
 class AISelectionChanged(_SelectionError):
     message = "Selected material changed after preparation. Prepare the request again."
+
+
+class ReferenceMaterialBlocked(DomainError):
+    """P3-01: an original-writing request carried reference sentences or protected names."""
+
+    message = (
+        "This request contains reference-work sentences or protected names; nothing was sent. "
+        "Remove the copied material and prepare again."
+    )

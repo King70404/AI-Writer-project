@@ -18,6 +18,7 @@ from aiwebnovel.core.config import Settings
 from aiwebnovel.db.engine import create_database_engine
 from aiwebnovel.db.model_registry import (
     AI_WORKFLOW_TABLE_NAMES,
+    AUTHOR_EDIT_TABLE_NAMES,
     BOOK_PLAN_TABLE_NAMES,
     BUSINESS_TABLE_NAMES,
     CANDIDATE_BUDGET_TABLE_NAMES,
@@ -28,7 +29,10 @@ from aiwebnovel.db.model_registry import (
     HANDOFF_TABLE_NAMES,
     IMPORT_TABLE_NAMES,
     METHOD_VALIDATION_TABLE_NAMES,
+    PERSONAL_EXPERIENCE_TABLE_NAMES,
     PLAN_PROPOSAL_TABLE_NAMES,
+    REFERENCE_LIBRARY_TABLE_NAMES,
+    REFERENCE_MECHANISM_TABLE_NAMES,
     REVIEW_TARGET_TABLE_NAMES,
     SEMANTIC_INDEX_TABLE_NAMES,
     STORY_CONTROL_TABLE_NAMES,
@@ -45,6 +49,7 @@ from aiwebnovel.db.model_registry import (
     WRITING_JOB_BUDGET_TABLE_NAMES,
     WRITING_JOB_SCENE_TABLE_NAMES,
     WRITING_JOB_TABLE_NAMES,
+    WRITING_METHOD_TABLE_NAMES,
     WRITING_STUDIO_TABLE_NAMES,
     load_model_metadata,
 )
@@ -73,6 +78,11 @@ _PRE_AI_TABLE_NAMES = (
     - REVIEW_TARGET_TABLE_NAMES
     - TEAM_TASK_TABLE_NAMES
     - TEAM_REVIEW_TABLE_NAMES
+    - REFERENCE_LIBRARY_TABLE_NAMES
+    - REFERENCE_MECHANISM_TABLE_NAMES
+    - WRITING_METHOD_TABLE_NAMES
+    - AUTHOR_EDIT_TABLE_NAMES
+    - PERSONAL_EXPERIENCE_TABLE_NAMES
     - AI_WORKFLOW_TABLE_NAMES
     - WRITING_STUDIO_TABLE_NAMES
     - STORY_MEMORY_TABLE_NAMES
@@ -191,7 +201,7 @@ def _migrated_database_fixture(
 def test_metadata_registers_authorized_tables_with_unchanged_author_schema() -> None:
     metadata = load_model_metadata()
 
-    assert len(BUSINESS_TABLE_NAMES) == 65
+    assert len(BUSINESS_TABLE_NAMES) == 82
     assert len(_PRE_AI_TABLE_NAMES) == 18
     assert frozenset(metadata.tables) == BUSINESS_TABLE_NAMES
     assert _NEW_TABLES <= BUSINESS_TABLE_NAMES

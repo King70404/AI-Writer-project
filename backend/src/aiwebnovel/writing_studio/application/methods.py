@@ -17,6 +17,7 @@ from aiwebnovel.writing_studio.application.models import (
 )
 from aiwebnovel.writing_studio.application.rule_selection import method_text, render_method
 from aiwebnovel.writing_studio.application.service import validate_rules
+from aiwebnovel.writing_studio.application.validation import TransferVariant, status
 
 Arm = Literal["without", "with"]
 Rating = Literal["embodied", "not_embodied", "not_applicable"]
@@ -52,6 +53,9 @@ class Candidate:
     status: Literal["ready", "running", "completed", "failed"] = "ready"
     text: str | None = None
     error: str | None = None
+    # P3-04: when the request started and ended (UTC ISO); absent on older trials.
+    started_at: str | None = None
+    finished_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +123,9 @@ class Trial:
     first_slot: Literal["A", "B"] | None = None
     unblinded: bool = False
     common_reservation: bool = False
+    # P3-04: set when the variable is a confirmed transferable method (or two versions
+    # of it) instead of one rule of a rule version.
+    variant: TransferVariant | None = None
 
 
 def validate_baseline(baseline: Baseline, *, manuscript_limit: int = 50_000) -> Baseline:
@@ -201,6 +208,10 @@ def claim(trial: Trial, arm: Arm) -> Trial:
         or trial.without.status == "running"
         or trial.with_rule.status == "running"
         or trial.a_score is not None
+        or (
+            trial.variant is not None
+            and (trial.variant.verdict is not None or trial.variant.abstained is not None)
+        )
     ):
         raise WritingConflict
     updated = replace(current, status="running")
@@ -234,7 +245,8 @@ def release_unsent(trial: Trial, arm: Arm) -> Trial:
 
 def score(trial: Trial, a: Score, b: Score) -> Trial:
     if (
-        trial.a_score is not None
+        trial.variant is not None
+        or trial.a_score is not None
         or trial.unblinded
         or trial.without.status != "completed"
         or trial.with_rule.status != "completed"
@@ -258,14 +270,21 @@ def score(trial: Trial, a: Score, b: Score) -> Trial:
     return replace(trial, a_score=a, b_score=b)
 
 
-def unblind(trial: Trial) -> Trial:
+def unblind(trial: Trial, at: str | None = None) -> Trial:
     if (
         trial.unblinded
+        or (
+            trial.variant is not None
+            and (trial.variant.verdict is not None or trial.variant.abstained is not None)
+        )
         or trial.a_score is not None
         or trial.without.status == "running"
         or trial.with_rule.status == "running"
     ):
         raise WritingConflict
+    if trial.variant is not None:
+        # Revealed before any verdict: kept, but never counted as blind evidence.
+        return replace(trial, unblinded=True, variant=replace(trial.variant, revealed_at=at))
     return replace(trial, unblinded=True)
 
 
@@ -291,4 +310,63 @@ def display(trial: Trial) -> dict[str, object]:
         result["first_slot"] = trial.first_slot
     if trial.a_score is not None and trial.b_score is not None:
         result.update(a_uses_rule=trial.a_is_with, a_score=trial.a_score, b_score=trial.b_score)
+    if trial.variant is not None:
+        if trial.variant.verdict is not None or trial.variant.abstained is not None:
+            result["a_uses_rule"] = trial.a_is_with
+        result["transfer"] = _transfer_view(trial, a, b, waiting)
     return result
+
+
+_UNSET = "unset"
+
+
+def stamp(
+    trial: Trial, arm: Arm, *, started_at: str | None = _UNSET, finished_at: str | None = _UNSET
+) -> Trial:
+    """Record when an arm's request started or finished (P3-04 time evidence)."""
+    current = trial.with_rule if arm == "with" else trial.without
+    updated = replace(
+        current,
+        started_at=current.started_at if started_at == _UNSET else started_at,
+        finished_at=current.finished_at if finished_at == _UNSET else finished_at,
+    )
+    return replace(trial, with_rule=updated) if arm == "with" else replace(trial, without=updated)
+
+
+def _transfer_view(trial: Trial, a: Candidate, b: Candidate, waiting: bool) -> dict[str, object]:
+    variant = trial.variant
+    assert variant is not None
+    revealed = trial.unblinded or variant.verdict is not None
+    if revealed or variant.abstained is not None:
+        # Verdict and abstention end the blind phase; record the arm mapping.
+        trial_view: dict[str, object] = {"a_uses_rule": trial.a_is_with}
+    else:
+        trial_view = {}
+    verdict = variant.verdict
+    return {
+        **trial_view,
+        "method_id": variant.method_id,
+        "mode": variant.mode,
+        "purpose": variant.purpose,
+        "goal": variant.goal,
+        "genre": variant.genre,
+        "source_genre": variant.source_genre,
+        "genre_changed": variant.genre_changed,
+        "features": list(variant.features),
+        "match_reason": variant.match_reason,
+        "with_version_id": variant.with_version_id,
+        "with_number": variant.with_number,
+        "without_version_id": variant.without_version_id,
+        "without_number": variant.without_number,
+        "created_at": variant.created_at,
+        "status": status(variant, trial.without.status, trial.with_rule.status, trial.unblinded),
+        "verdict": verdict,
+        "abstained": variant.abstained,
+        "revealed_at": variant.revealed_at,
+        "timing": None
+        if waiting
+        else {
+            "a": {"started_at": a.started_at, "finished_at": a.finished_at},
+            "b": {"started_at": b.started_at, "finished_at": b.finished_at},
+        },
+    }

@@ -27,6 +27,7 @@ from aiwebnovel.ai_writing.errors import (
     AISelectionChanged,
     AISelectionSecretLeak,
     InvalidAIInput,
+    ReferenceMaterialBlocked,
 )
 from aiwebnovel.core.errors import AppError
 from aiwebnovel.domain.errors import DomainError, InvalidDomainIdentifier
@@ -162,6 +163,11 @@ def map_error(error: DomainError) -> AppError:
             UsageLedgerUnavailable.message,
         ),
         BudgetRefused: (409, "AI_BUDGET_REFUSED", BudgetRefused.message),
+        ReferenceMaterialBlocked: (
+            422,
+            "REFERENCE_MATERIAL_BLOCKED",
+            ReferenceMaterialBlocked.message,
+        ),
         RecallPinsInvalid: (409, "AI_RECALL_PINS_INVALID", RecallPinsInvalid.message),
     }
     selection: dict[type[DomainError], str] = {

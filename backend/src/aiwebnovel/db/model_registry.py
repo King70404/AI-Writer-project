@@ -70,6 +70,34 @@ STORY_RECORD_INDEX_TABLE_NAMES = frozenset(
 REVIEW_TARGET_TABLE_NAMES = frozenset({"review_targets"})
 TEAM_TASK_TABLE_NAMES = frozenset({"team_tasks", "team_role_attempts"})
 TEAM_REVIEW_TABLE_NAMES = frozenset({"team_reviews"})
+WRITING_METHOD_TABLE_NAMES = frozenset(
+    {"writing_methods", "writing_method_versions", "writing_method_applications"}
+)
+REFERENCE_MECHANISM_TABLE_NAMES = frozenset(
+    {
+        "reference_mechanism_analyses",
+        "reference_mechanism_links",
+        "reference_mechanism_conclusions",
+    }
+)
+REFERENCE_LIBRARY_TABLE_NAMES = frozenset(
+    {
+        "reference_works",
+        "reference_material_chunks",
+        "reference_segments",
+        "reference_studies",
+        "reference_findings",
+    }
+)
+AUTHOR_EDIT_TABLE_NAMES = frozenset({"author_edit_records", "author_edit_preferences"})
+PERSONAL_EXPERIENCE_TABLE_NAMES = frozenset(
+    {
+        "personal_experiences",
+        "personal_experience_versions",
+        "personal_experience_uses",
+        "personal_experience_profiles",
+    }
+)
 HANDOFF_TABLE_NAMES = frozenset({"handoff_snapshots", "external_candidates"})
 IMPORT_TABLE_NAMES = frozenset({"import_previews", "import_receipts"})
 STORY_CONTROL_TABLE_NAMES = frozenset({"story_control_revisions"})
@@ -109,6 +137,11 @@ BUSINESS_TABLE_NAMES = (
     | REVIEW_TARGET_TABLE_NAMES
     | TEAM_TASK_TABLE_NAMES
     | TEAM_REVIEW_TABLE_NAMES
+    | REFERENCE_LIBRARY_TABLE_NAMES
+    | REFERENCE_MECHANISM_TABLE_NAMES
+    | WRITING_METHOD_TABLE_NAMES
+    | AUTHOR_EDIT_TABLE_NAMES
+    | PERSONAL_EXPERIENCE_TABLE_NAMES
 )
 
 
@@ -196,6 +229,28 @@ def load_model_metadata() -> MetaData:
         WritingJobRunRecord,
         WritingJobSceneMarkRecord,
     )
+    from aiwebnovel.writing_studio.persistence.author_edit_models import (
+        AuthorEditPreferenceRecord,
+        AuthorEditRecord,
+    )
+    from aiwebnovel.writing_studio.persistence.experience_models import (
+        PersonalExperienceProfileRecord,
+        PersonalExperienceRecord,
+        PersonalExperienceUseRecord,
+        PersonalExperienceVersionRecord,
+    )
+    from aiwebnovel.writing_studio.persistence.library_models import (
+        ReferenceFindingRecord,
+        ReferenceMaterialChunkRecord,
+        ReferenceSegmentRecord,
+        ReferenceStudyRecord,
+        ReferenceWorkRecord,
+    )
+    from aiwebnovel.writing_studio.persistence.mechanism_models import (
+        ReferenceMechanismAnalysisRecord,
+        ReferenceMechanismConclusionRecord,
+        ReferenceMechanismLinkRecord,
+    )
     from aiwebnovel.writing_studio.persistence.method_models import (
         MethodAnnotationRecord,
         MethodTemplateRecord,
@@ -204,6 +259,11 @@ def load_model_metadata() -> MetaData:
     from aiwebnovel.writing_studio.persistence.models import (
         WritingReferenceRecord,
         WritingRuleVersionRecord,
+    )
+    from aiwebnovel.writing_studio.persistence.transfer_models import (
+        WritingMethodApplicationRecord,
+        WritingMethodRecord,
+        WritingMethodVersionRecord,
     )
 
     registered_records = (
@@ -236,6 +296,23 @@ def load_model_metadata() -> MetaData:
         TeamTaskRecord,
         TeamRoleAttemptRecord,
         TeamReviewRecord,
+        ReferenceWorkRecord,
+        ReferenceMaterialChunkRecord,
+        ReferenceSegmentRecord,
+        ReferenceStudyRecord,
+        ReferenceFindingRecord,
+        ReferenceMechanismAnalysisRecord,
+        ReferenceMechanismLinkRecord,
+        ReferenceMechanismConclusionRecord,
+        WritingMethodRecord,
+        WritingMethodVersionRecord,
+        WritingMethodApplicationRecord,
+        AuthorEditRecord,
+        AuthorEditPreferenceRecord,
+        PersonalExperienceRecord,
+        PersonalExperienceVersionRecord,
+        PersonalExperienceUseRecord,
+        PersonalExperienceProfileRecord,
         HandoffRecord,
         ExternalCandidateRecord,
         ImportPreviewRecord,

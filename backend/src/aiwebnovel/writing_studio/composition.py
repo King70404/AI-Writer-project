@@ -54,7 +54,88 @@ def compose_writing_studio(
     )
     method_store = MethodRepository(session_factory, projects)
     method_store.recover_interrupted()
-    studio.method_service = MethodService(
+    method_service = MethodService(
         method_store, structure, planning, studio, provider, model_reader, budgets
     )
+    studio.method_service = method_service
+    from aiwebnovel.writing_studio.application.library_service import ReferenceLibraryService
+    from aiwebnovel.writing_studio.persistence.library_repository import (
+        SqlAlchemyReferenceLibraryRepository,
+    )
+
+    library_store = SqlAlchemyReferenceLibraryRepository(session_factory, projects)
+    library = ReferenceLibraryService(
+        library_store,
+        provider,
+        model_reader,
+        budgets,
+    )
+    library.recover_interrupted()
+    studio.library_service = library
+    from aiwebnovel.writing_studio.application.mechanism_service import (
+        ReferenceMechanismService,
+    )
+    from aiwebnovel.writing_studio.persistence.mechanism_repository import (
+        SqlAlchemyMechanismRepository,
+    )
+
+    mechanisms = ReferenceMechanismService(
+        SqlAlchemyMechanismRepository(session_factory, projects),
+        library_store,
+        provider,
+        model_reader,
+        budgets,
+    )
+    mechanisms.recover_interrupted()
+    studio.mechanism_service = mechanisms
+    from aiwebnovel.novel_structure.application.queries import GetChapterQuery
+    from aiwebnovel.writing_studio.application.transfer_service import (
+        TransferableMethodService,
+    )
+    from aiwebnovel.writing_studio.persistence.transfer_repository import (
+        SqlAlchemyTransferRepository,
+    )
+
+    transfer_store = SqlAlchemyTransferRepository(session_factory, projects)
+    transfer = TransferableMethodService(
+        transfer_store,
+        library.guard,
+        lambda chapter_id: structure.get_chapter(GetChapterQuery(chapter_id)).project_id,
+    )
+    studio.transfer_service = transfer
+    # P3-04: validate confirmed transferable methods with the existing method trials.
+    method_service.attach_transfer(transfer_store, library.guard)
+    # Drafting requests built from the chapter plan carry the chapter's latest drafting
+    # application (abstract fields only) as one more ``writing_rules`` source.
+    planning.method_source = transfer.method_source
+    from aiwebnovel.writing_studio.application.author_edit_service import AuthorEditService
+    from aiwebnovel.writing_studio.persistence.author_edit_repository import (
+        AuthorEditRepository,
+    )
+
+    author_edits = AuthorEditRepository(session_factory, projects)
+    studio.author_edit_service = AuthorEditService(author_edits)
+    studio.author_edit_recorder = author_edits.record_adoption
+    from aiwebnovel.writing_studio.application.experience_service import (
+        PersonalExperienceService,
+    )
+    from aiwebnovel.writing_studio.experience_sources import experience_readers
+    from aiwebnovel.writing_studio.persistence.experience_repository import (
+        ExperienceRepository,
+    )
+
+    readers = experience_readers(author_edits, transfer_store, structure, characters, planning)
+    experiences = PersonalExperienceService(
+        ExperienceRepository(session_factory, projects),
+        readers.sources,
+        library.guard,
+        readers.chapter_characters,
+        readers.chapter_project,
+        readers.book_texts,
+        readers.character_names,
+    )
+    studio.experience_service = experiences
+    # P3-06: chapter-plan based requests carry the applicable scoped experience and
+    # record which versions they used (after facts, plan and methods).
+    planning.experience_source = experiences.experience_source
     return studio, planning

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import literal_column, select
 from sqlalchemy.orm import Session
 
 from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot
@@ -25,6 +25,7 @@ from aiwebnovel.writing_studio.application.models import (
     WritingNotFound,
     WritingRule,
 )
+from aiwebnovel.writing_studio.application.validation import TransferVariant
 from aiwebnovel.writing_studio.persistence.method_models import (
     MethodAnnotationRecord,
     MethodTemplateRecord,
@@ -48,6 +49,11 @@ def _trial(payload: dict[str, Any]) -> Trial:
         data["model_snapshot"] = ModelSnapshot(**data["model_snapshot"])
     # Legacy records used one mapping for send order and display order.
     data.setdefault("send_a_is_with", data["a_is_with"])
+    variant = data.get("variant")
+    if variant is not None:
+        data["variant"] = TransferVariant(
+            **{**variant, "features": tuple(variant.get("features", ()))}
+        )
     return Trial(**data)
 
 
@@ -90,7 +96,16 @@ class MethodRepository:
                     id=trial.id,
                     project_id=project,
                     chapter_id=trial.baseline.chapter_id,
-                    rule_version_id=trial.baseline.rule_version_id,
+                    rule_version_id=None
+                    if trial.variant is not None
+                    else trial.baseline.rule_version_id,
+                    method_id=None if trial.variant is None else trial.variant.method_id,
+                    method_version_id=None
+                    if trial.variant is None
+                    else trial.variant.with_version_id,
+                    alt_method_version_id=None
+                    if trial.variant is None
+                    else trial.variant.without_version_id,
                     version=1,
                     payload=asdict(trial),
                 )
@@ -118,9 +133,25 @@ class MethodRepository:
                 .where(
                     MethodTrialRecord.project_id == project,
                     MethodTrialRecord.chapter_id == chapter_id,
+                    # Transferable-method trials are listed per method (P3-04).
+                    MethodTrialRecord.method_id.is_(None),
                 )
                 .order_by(MethodTrialRecord.id.desc())
                 .limit(100)
+            ).all()
+            return tuple((_trial(record.payload), record.version) for record in records)
+
+    def list_by_method(self, project_id: str, method_id: str) -> tuple[tuple[Trial, int], ...]:
+        """Every retained trial of one transferable method, oldest first (none deleted)."""
+        project = self._active(project_id)
+        with self._sessions() as session:
+            records = session.scalars(
+                select(MethodTrialRecord)
+                .where(
+                    MethodTrialRecord.project_id == project,
+                    MethodTrialRecord.method_id == method_id,
+                )
+                .order_by(literal_column("rowid"))
             ).all()
             return tuple((_trial(record.payload), record.version) for record in records)
 

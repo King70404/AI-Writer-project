@@ -147,6 +147,11 @@ def compose_ai_workflow(
         "team_tasks",
         "team_role_attempts",
         "team_reviews",
+        "reference_works",
+        "reference_material_chunks",
+        "reference_segments",
+        "reference_studies",
+        "reference_findings",
     } <= set(inspector.get_table_names()):
         raise AIWorkflowSchemaRequired
     # Revision 0026 has all the same tables but cannot persist short or long rewrites.
@@ -181,6 +186,9 @@ def compose_ai_workflow(
         usage, budgets = compose_usage_ledger(session_factory, projects, gateway.get_profile)
         assert budgets is not None
         usage.recover_interrupted()
+        # P3-01: original-writing requests are checked against the reference library
+        # after final serialization and before budget, ledger or network.
+        request_guards: list[Callable[[tuple[GenerationMessage, ...]], None]] = []
 
         def generate(
             profile_id: str | None,
@@ -199,6 +207,8 @@ def compose_ai_workflow(
                     model_snapshot.max_output_tokens,
                 )
             )
+            for guard in request_guards:
+                guard(messages)
             # Every request that leaves the process is recorded under the caller's
             # explicit attribution; local pre-send failures write no ledger row.
             return usage.metered(
@@ -232,6 +242,12 @@ def compose_ai_workflow(
             read_model,
             budgets,
         )
+        from aiwebnovel.writing_studio.application.library_service import (
+            ReferenceLibraryService,
+        )
+
+        if isinstance(studio.library_service, ReferenceLibraryService):
+            request_guards.append(studio.library_service.guard)
 
         def generation_sources(chapter_id: str) -> tuple[ContextSource, ...]:
             from sqlalchemy import select
@@ -427,6 +443,9 @@ def compose_ai_workflow(
 
         drafts = SqlAlchemyChapterDraftStore(session_factory)
         drafts.recover_interrupted()
+        # P3-05: adopted edits are recorded in the same adoption transaction.
+        if studio.author_edit_recorder is not None:
+            drafts.adoption_listeners.append(studio.author_edit_recorder)
         # Chapter drafts share the frozen writing context but always send through the
         # metered gateway under their own ``chapter_draft`` usage operation.
         chapter_drafts = ChapterDraftService(
@@ -501,6 +520,13 @@ def compose_ai_workflow(
             generate,
             arc_reader(structure, control),
         )
+        transfer = getattr(studio, "transfer_service", None)
+        if transfer is not None:
+            # P3-03: review and plot-planning requests carry the author's latest
+            # application of transferable methods for that layer (abstract fields only).
+            reviewers.method_reader = transfer.current
+            if control.proposal_service is not None:
+                control.proposal_service.method_reader = transfer.current
         for kind in REVIEWER_KINDS:
             roles.register(ReviewerRole(kind, reviewers))
         # P2-05: chapter/volume reviews on author request (single checks) and the chief
