@@ -45,6 +45,7 @@ from aiwebnovel.ai_writing.errors import (
     AISelectionChanged,
 )
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.read_scope import read_scope
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.story_control.character_situation_models import SituationQuery
 from aiwebnovel.story_control.knowledge_models import (
@@ -401,6 +402,11 @@ class MaterialSelectionService:
     # ------------------------------------------------------------------ selection
 
     def select(self, request: SelectionRequest) -> SelectionResult:
+        # P4-02: the selection is read-only; whole-book snapshots are read once for it.
+        with read_scope():
+            return self._select(request)
+
+    def _select(self, request: SelectionRequest) -> SelectionResult:
         chapter_id = request.chapter_id
         control = self._control
         project_id = control._chapter_project(chapter_id)

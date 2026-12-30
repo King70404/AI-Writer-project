@@ -20,6 +20,7 @@ from aiwebnovel.character.application.queries import (
 )
 from aiwebnovel.character.application.services import CharacterQueryService
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.read_scope import memo
 from aiwebnovel.novel_structure.application.models import ChapterPlace, ChapterSnapshot
 from aiwebnovel.novel_structure.application.queries import (
     GetChapterContentQuery,
@@ -279,6 +280,12 @@ class StoryControlService:
         )
 
     def _layout(self, project_id: str) -> BookLayout:
+        # P4-02: inside one selection the layout is read once (see domain.read_scope).
+        return memo(
+            ("story_control.layout", id(self), project_id), lambda: self._read_layout(project_id)
+        )
+
+    def _read_layout(self, project_id: str) -> BookLayout:
         # P1-08: one structure-only read for the whole book. Layout decisions (order,
         # volume membership, current revision ids) never read prose, so the manuscripts
         # are neither loaded nor re-validated here; evidence checks read the chapter
@@ -299,7 +306,11 @@ class StoryControlService:
     def _items(
         self, project_id: str, kinds: Collection[str] | None = None
     ) -> tuple[ControlItem, ...]:
-        return self._repository.list(project_id, kinds)
+        key = None if kinds is None else tuple(sorted(kinds))
+        return memo(
+            ("story_control.items", id(self), project_id, key),
+            lambda: self._repository.list(project_id, kinds),
+        )
 
     @staticmethod
     def _of[T](items: Iterable[ControlItem], kind: type[T]) -> list[T]:

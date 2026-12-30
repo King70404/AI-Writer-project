@@ -12,6 +12,16 @@ what it built, never from product queries.
 
 Usage: python scripts/large_book_generate.py --work-root <absolute new folder>
 Never point it at the formal author data root: the shared isolation check refuses it.
+
+P4-02 additions: ``--seed`` (default ``DEFAULT_SEED``) makes every record revision id and
+timestamp the script writes reproducible; ids the product creates over HTTP (project,
+volumes, chapters, characters) are mapped to stable symbols (``ch:<n>``, ``vol:<n>``,
+``char:<n>``) in ``truth.json`` so two runs can be compared. ``--scale-scenarios`` adds the
+P4-02 scenario fixtures (scenario events, facts, a state and a thread per volume, retrieval
+terms, knowledge, chapter summaries, pins, a story bible and an empty chapter) and writes
+``scenario-truth.json``: the expected answer of every checkpoint, derived only from what
+this script built, before any product query. The 400 chapter texts are unchanged in both
+modes, so the P4-01 fingerprint of ``P4-C1M`` still holds.
 """
 
 # Synthetic Chinese text uses full-width punctuation by design.
@@ -20,8 +30,10 @@ Never point it at the formal author data root: the shared isolation check refuse
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
+import random
 import sqlite3
 import sys
 import time
@@ -43,11 +55,32 @@ THREADS = 1_050
 GOALS = 520
 CHARACTERS = 60
 TARGET_CHARACTERS = 2_560  # non-whitespace characters per chapter
+DEFAULT_SEED = 20261230
+GENERATED_AT = "2026-12-30T00:00:00+00:00"  # fixed timestamp of every seeded record
 
 _SURNAMES = "林沈顾苏陆许韩温秦白江叶"
 _GIVEN = "照砚青晚迟棠"
-_PLACES = ("雾港", "盐仓", "灯塔", "茶楼", "船坞", "藏书阁", "城防营", "海神祠", "南岸", "北渡")
-_ACTIONS = ("收起铜灯", "记下账目", "点亮塔灯", "说完一段", "修好船舵", "抄完残卷", "换岗巡夜")
+_PLACES = (
+    "雾港",
+    "盐仓",
+    "灯塔",
+    "茶楼",
+    "船坞",
+    "藏书阁",
+    "城防营",
+    "海神祠",
+    "南岸",
+    "北渡",
+)
+_ACTIONS = (
+    "收起铜灯",
+    "记下账目",
+    "点亮塔灯",
+    "说完一段",
+    "修好船舵",
+    "抄完残卷",
+    "换岗巡夜",
+)
 _FILLER = (
     "潮水退去时，街巷里只剩下湿冷的石板和远处断续的钟声。",
     "风从海面吹来，带着盐和铁锈的味道，檐下的灯笼轻轻摇晃。",
@@ -72,8 +105,22 @@ def non_whitespace(text: str) -> int:
     return sum(not character.isspace() for character in text)
 
 
+class Ids:
+    """Seeded revision ids: the same seed gives the same ids in the same order."""
+
+    def __init__(self, seed: int = DEFAULT_SEED) -> None:
+        self.seed = seed
+        self._random = random.Random(seed)
+
+    def revision(self) -> str:
+        return str(uuid.UUID(int=self._random.getrandbits(128), version=4))
+
+
 def character_name(index: int) -> str:
-    return _SURNAMES[index % len(_SURNAMES)] + _GIVEN[(index // len(_SURNAMES)) % len(_GIVEN)]
+    return (
+        _SURNAMES[index % len(_SURNAMES)]
+        + _GIVEN[(index // len(_SURNAMES)) % len(_GIVEN)]
+    )
 
 
 def fact_sentence(chapter: int, number: int) -> str:
@@ -91,14 +138,18 @@ def chapter_text(chapter: int) -> str:
         if step % 3 == 0 and step // 3 < FACTS_PER_CHAPTER:
             sentence = fact_sentence(chapter, step // 3)
         else:
-            sentence = _FILLER[(chapter + step) % len(_FILLER)] + f"（{chapter + 1}-{step}）"
+            sentence = (
+                _FILLER[(chapter + step) % len(_FILLER)] + f"（{chapter + 1}-{step}）"
+            )
         parts.append(sentence)
         count += non_whitespace(sentence)
         step += 1
     while step // 3 < FACTS_PER_CHAPTER:  # every fact sentence must be present
         parts.append(fact_sentence(chapter, step // 3))
         step += 3
-    paragraphs = ["".join(parts[index : index + 6]) for index in range(0, len(parts), 6)]
+    paragraphs = [
+        "".join(parts[index : index + 6]) for index in range(0, len(parts), 6)
+    ]
     return "\n\n".join(paragraphs)
 
 
@@ -110,34 +161,65 @@ class Builder:
         self.client: Any = None
         self.headers: dict[str, str] = {}
         self.timings: dict[str, float] = {}
-        self.now = datetime.now(UTC).isoformat()
+        self.now = GENERATED_AT
+        self.started_at = datetime.now(UTC).isoformat()
 
     def call(self, method: str, path: str, expected: int, **kwargs: Any) -> Any:
         response = self.client.request(method, path, **kwargs)
         if response.status_code != expected:
-            raise RuntimeError(f"{method} {path} -> {response.status_code}: {response.text[:200]}")
+            raise RuntimeError(
+                f"{method} {path} -> {response.status_code}: {response.text[:200]}"
+            )
         return response
 
-    def write(self, method: str, path: str, body: dict[str, Any], expected: int = 200, **kw: Any):
+    def write(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any],
+        expected: int = 200,
+        **kw: Any,
+    ):
         headers = {**self.headers, **kw.pop("headers", {})}
         return self.call(method, path, expected, json=body, headers=headers, **kw)
 
     # ---------------------------------------------------------------- structure
-    def structure(self) -> dict[str, Any]:
+    def structure_session(self) -> None:
         session = self.call(
-            "GET", "/api/v1/security/session", 200, headers={"Origin": self.longform.ORIGIN}
+            "GET",
+            "/api/v1/security/session",
+            200,
+            headers={"Origin": self.longform.ORIGIN},
         )
         self.headers = {
             "Origin": self.longform.ORIGIN,
             "X-CSRF-Token": str(session.json()["csrf_token"]),
         }
-        project = self.write("POST", "/api/v1/projects", {"title": "百万字合成样本"}, 201).json()
+
+    def structure(self) -> dict[str, Any]:
+        session = self.call(
+            "GET",
+            "/api/v1/security/session",
+            200,
+            headers={"Origin": self.longform.ORIGIN},
+        )
+        self.headers = {
+            "Origin": self.longform.ORIGIN,
+            "X-CSRF-Token": str(session.json()["csrf_token"]),
+        }
+        project = self.write(
+            "POST", "/api/v1/projects", {"title": "百万字合成样本"}, 201
+        ).json()
         project_id = project["project_id"]
         characters = [
             self.write(
                 "POST",
                 f"/api/v1/projects/{project_id}/characters",
-                {"name": character_name(index), "role": "合成人物", "profile": "合成样本"},
+                {
+                    "name": character_name(index),
+                    "role": "合成人物",
+                    "profile": "合成样本",
+                },
                 201,
             ).json()["character_id"]
             for index in range(CHARACTERS)
@@ -147,7 +229,11 @@ class Builder:
             volume = self.write(
                 "POST",
                 f"/api/v1/projects/{project_id}/volumes",
-                {"title": f"第{volume_index + 1}卷", "summary": "", "position": volume_index + 1},
+                {
+                    "title": f"第{volume_index + 1}卷",
+                    "summary": "",
+                    "position": volume_index + 1,
+                },
                 201,
             ).json()["volume_id"]
             volumes.append(volume)
@@ -156,7 +242,11 @@ class Builder:
                 created = self.write(
                     "POST",
                     f"/api/v1/projects/{project_id}/volumes/{volume}/chapters",
-                    {"title": f"第{index + 1}章", "summary": "", "position": position + 1},
+                    {
+                        "title": f"第{index + 1}章",
+                        "summary": "",
+                        "position": position + 1,
+                    },
                     201,
                 )
                 chapter = created.json()["chapter_id"]
@@ -171,7 +261,9 @@ class Builder:
                 chapters.append(chapter)
                 revisions.append(saved["current_revision_id"])
         # A second book reusing the same character names (cross-book same-name entities).
-        other = self.write("POST", "/api/v1/projects", {"title": "同名对照书"}, 201).json()
+        other = self.write(
+            "POST", "/api/v1/projects", {"title": "同名对照书"}, 201
+        ).json()
         other_id = other["project_id"]
         other_characters = [
             self.write(
@@ -216,12 +308,184 @@ class Builder:
             },
         }
 
+    # ---------------------------------------------------------------- P4-02 scenarios
+    def chapter_meta(self, chapter: str, summary: str) -> None:
+        current = self.call("GET", f"/api/v1/chapters/{chapter}", 200)
+        body = current.json()
+        self.write(
+            "PUT",
+            f"/api/v1/chapters/{chapter}",
+            {"title": body["title"], "summary": summary, "position": body["position"]},
+            headers={"If-Match": current.headers["etag"]},
+        )
 
-def _stored(kind: str, project: str, entity: str, version: int, now: str, **document: Any):
+    def pins(self, chapter: str, facts: list[str], items: list[str]) -> None:
+        current = self.call(
+            "GET", f"/api/v1/chapters/{chapter}/recall-policy", 200
+        ).json()
+        self.write(
+            "PUT",
+            f"/api/v1/chapters/{chapter}/recall-policy",
+            {
+                "expected_version": current["version"],
+                "pinned_fact_ids": facts,
+                "excluded_fact_ids": [],
+                "pinned_items": items,
+                "excluded_items": [],
+            },
+        )
+
+    def apply_scenarios(
+        self, layout: dict[str, Any], seeded: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Retrieval terms, knowledge, summaries, pins, a story bible and an empty chapter.
+
+        Everything goes through the product's HTTP API as an author would enter it. The
+        returned ids map the scenario symbols (``stance:belief-3``) to product ids.
+        """
+        project = layout["project_id"]
+        chapters, characters = layout["chapters"], layout["characters"]
+        base_path = f"/api/v1/projects/{project}"
+        symbols: dict[str, str] = {}
+        for volume in range(VOLUMES):
+            base = volume * CHAPTERS_PER_VOLUME
+            words = scenario_names(volume)
+            viewpoint, other = scenario_people(volume)
+            x, y = characters[viewpoint], characters[other]
+            terms = (
+                (
+                    "compass",
+                    words["compass"],
+                    [words["compass_alias"], words["compass_alias2"]],
+                    [f"sc-clue-{volume}"],
+                    "罗盘",
+                ),
+                ("keyA", words["key"], [], [f"sc-keyA-{volume}"], "祠堂供桌"),
+                ("keyB", words["key"], [], [f"sc-keyB-{volume}"], "船坞缆桩"),
+            )
+            for symbol, name, aliases, fact_ids, note in terms:
+                created = self.write(
+                    "POST",
+                    f"{base_path}/story-entities",
+                    {
+                        "name": name,
+                        "aliases": aliases,
+                        "entity_type": "object",
+                        "fact_ids": fact_ids,
+                        "note": note,
+                    },
+                    201,
+                ).json()
+                symbols[f"entity:{symbol}-{volume}"] = created["id"]
+            propositions = (
+                ("false", words["false_claim"], "false"),
+                ("secret", words["secret"], "true"),
+                ("relay", words["relay"], "true"),
+            )
+            for symbol, text, truth_value in propositions:
+                created = self.write(
+                    "POST",
+                    f"{base_path}/story-knowledge/propositions",
+                    {"text": text, "truth": truth_value},
+                    201,
+                ).json()
+                symbols[f"proposition:{symbol}-{volume}"] = created["id"]
+            stances = (
+                ("belief", "false", x, "believes", "heard", None),
+                ("secret", "secret", y, "aware", "witnessed", None),
+                ("relay", "relay", x, "believes", "told", y),
+            )
+            for symbol, proposition, holder, attitude, channel, source in stances:
+                body = {
+                    "proposition_id": symbols[f"proposition:{proposition}-{volume}"],
+                    "holder": "character",
+                    "character_id": holder,
+                    "attitude": attitude,
+                    "channel": channel,
+                    "start_event_id": f"sc-ev-{volume}-a",
+                }
+                if source is not None:
+                    body["source_character_id"] = source
+                created = self.write(
+                    "POST", f"{base_path}/story-knowledge/stances", body, 201
+                ).json()
+                symbols[f"stance:{symbol}-{volume}"] = created["id"]
+            summaries = {
+                30: f"众人追问{words['compass_alias']}的下落",
+                31: f"寻找那只{words['box_synonym']}",
+                33: f"{words['key']}不见了",
+                36: f"船坞里的{words['key']}",
+            }
+            for offset, summary in summaries.items():
+                self.chapter_meta(chapters[base + offset], summary)
+            self.pins(chapters[base + 35], [], [f"thread:sc-thread-{volume}"])
+            self.pins(chapters[base + 38], [f"sc-pin-{volume}"], [])
+        # Context pressure (one volume): a long story bible whose fixed line comes last,
+        # a fitting set of pins and an over-budget set of pins.
+        budget = BUDGET_VOLUME * CHAPTERS_PER_VOLUME
+        filler = "雾港的潮水一日两涨，盐仓的账房按潮汐记账，城防营按钟声换岗。" * 200
+        self.write(
+            "POST",
+            f"{base_path}/story-bible",
+            {
+                "title": "雾港设定",
+                "content": "【固定设定·开头】灯塔的钟只在子时敲响。\n"
+                + filler
+                + "\n【固定设定·结尾】盐仓的井水不能饮用。",
+            },
+            201,
+        )
+        big = [f"sc-big-{BUDGET_VOLUME}-{number}" for number in range(BIG_FACTS)]
+        self.pins(
+            chapters[budget + 28],
+            [*big[:4], f"sc-pin-{BUDGET_VOLUME}"],
+            [f"thread:sc-thread-{BUDGET_VOLUME}"],
+        )
+        self.pins(chapters[budget + 29], big, [])
+        # An empty chapter at the end of the last volume.
+        last_volume = layout["volumes"][-1]
+        created = self.write(
+            "POST",
+            f"/api/v1/projects/{project}/volumes/{last_volume}/chapters",
+            {
+                "title": "空章检查点",
+                "summary": f"{scenario_names(VOLUMES - 1)['compass_alias']}去了哪里",
+                "position": CHAPTERS_PER_VOLUME + 1,
+            },
+            201,
+        ).json()
+        symbols["chapter:empty"] = created["chapter_id"]
+        # The same-name book gets a same-name retrieval term that must never cross over.
+        other = layout["other"]
+        created = self.write(
+            "POST",
+            f"/api/v1/projects/{other['project_id']}/story-entities",
+            {
+                "name": scenario_names(0)["compass"],
+                "aliases": [scenario_names(0)["compass_alias"]],
+                "entity_type": "object",
+                "fact_ids": ["other-fact-0"],
+                "note": "另一本书",
+            },
+            201,
+        ).json()
+        symbols["entity:other-compass"] = created["id"]
+        return symbols
+
+
+def _stored(
+    ids: Ids,
+    kind: str,
+    project: str,
+    entity: str,
+    version: int,
+    now: str,
+    **document: Any,
+):
     return {
         "kind": kind,
         "id": entity,
-        "revision_id": str(uuid.uuid4()),
+        "revision_id": ids.revision(),
         "project_id": project,
         "version": version,
         "created_at": now,
@@ -230,8 +494,15 @@ def _stored(kind: str, project: str, entity: str, version: int, now: str, **docu
     }
 
 
-def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, Any]:
+def seed_records(
+    database: Path,
+    layout: dict[str, Any],
+    now: str,
+    ids: Ids | None = None,
+    scenarios: bool = False,
+) -> dict[str, Any]:
     """Validate every payload with the product models, then append it to the revisions."""
+    ids = ids or Ids()
     from pydantic import TypeAdapter
 
     from aiwebnovel.story_control.models import ControlItem
@@ -239,23 +510,36 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
 
     control_item = TypeAdapter[ControlItem](ControlItem)
     project = layout["project_id"]
-    chapters, revisions, characters = layout["chapters"], layout["revisions"], layout["characters"]
+    chapters, revisions, characters = (
+        layout["chapters"],
+        layout["revisions"],
+        layout["characters"],
+    )
     memory_rows: list[tuple[Any, ...]] = []
     control_rows: list[tuple[Any, ...]] = []
 
-    def add_fact(entity: str, chapter: int, version: int, status: str, title: str) -> None:
+    def add_fact(
+        entity: str,
+        chapter: int,
+        version: int,
+        status: str,
+        title: str,
+        text: str | None = None,
+        quote_number: int | None = None,
+    ) -> None:
+        number = int(title.rsplit("-", 1)[1]) if quote_number is None else quote_number
         payload = Fact.model_validate(
             {
                 "id": entity,
-                "revision_id": str(uuid.uuid4()),
+                "revision_id": ids.revision(),
                 "kind": "fact",
                 "project_id": project,
                 "chapter_id": chapters[chapter],
                 "version": version,
                 "source_revision": revisions[chapter],
                 "title": title,
-                "text": title + "（合成事实）",
-                "quote": fact_sentence(chapter, int(title.rsplit("-", 1)[1])),
+                "text": title + "（合成事实）" if text is None else text,
+                "quote": fact_sentence(chapter, number),
                 "status": status,
                 "updated_at": now,
             }
@@ -292,7 +576,11 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
         for number in range(FACTS_PER_CHAPTER):
             entity = f"fact-{chapter}-{number}"
             status = (
-                "rejected" if number % 16 == 5 else "pending" if number % 8 == 7 else "confirmed"
+                "rejected"
+                if number % 16 == 5
+                else "pending"
+                if number % 8 == 7
+                else "confirmed"
             )
             title = f"事实{chapter + 1}-{number}"
             if number % 4 == 0:
@@ -304,7 +592,9 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
 
     # Events: one story chain across the whole book plus loose (unordered) events,
     # flashbacks ("before" an earlier chapter's event) and a few simultaneous pairs.
-    per_chapter = [EVENTS // len(chapters) + (1 if c % 2 else 0) for c in range(len(chapters))]
+    per_chapter = [
+        EVENTS // len(chapters) + (1 if c % 2 else 0) for c in range(len(chapters))
+    ]
     while sum(per_chapter) > EVENTS:
         per_chapter[per_chapter.index(max(per_chapter))] -= 1
     events: list[dict[str, Any]] = []
@@ -313,7 +603,9 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
         for number in range(count):
             index = len(events)
             entity = f"event-{index}"
-            kind = "loose" if index % 10 == 9 else "flash" if index % 37 == 17 else "chain"
+            kind = (
+                "loose" if index % 10 == 9 else "flash" if index % 37 == 17 else "chain"
+            )
             after: list[str] = []
             before: list[str] = []
             simultaneous: list[str] = []
@@ -324,7 +616,10 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
             if kind == "loose" and index % 50 == 49 and chain:
                 kind = "same"
                 simultaneous = [chain[-1]]
-            who = [characters[(index * 3) % CHARACTERS], characters[(index * 3 + 1) % CHARACTERS]]
+            who = [
+                characters[(index * 3) % CHARACTERS],
+                characters[(index * 3 + 1) % CHARACTERS],
+            ]
             document = {
                 "title": f"事件{index}",
                 "chapter_id": chapters[chapter],
@@ -336,7 +631,7 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
                 "viewpoint_character_id": who[0],
                 "branch_id": "alt" if index % 211 == 100 else None,
             }
-            add_control(_stored("event", project, entity, 1, now, **document))
+            add_control(_stored(ids, "event", project, entity, 1, now, **document))
             events.append(
                 {
                     "id": entity,
@@ -363,7 +658,7 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
             "scene_key": "S0",
             "viewpoint_character_id": event["characters"][0],
         }
-        add_control(_stored("event", project, event["id"], 2, now, **document))
+        add_control(_stored(ids, "event", project, event["id"], 2, now, **document))
 
     # States: start at an event, end (for most) at a later chain event.
     position = {entity: index for index, entity in enumerate(chain)}
@@ -377,7 +672,9 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
         fact_ids = [f"fact-{start['chapter']}-1"] if index % 3 == 0 else []
         document = {
             "character_id": start["characters"][index % 2],
-            "attribute": ("identity", "injury", "possession", "knowledge", "other")[index % 5],
+            "attribute": ("identity", "injury", "possession", "knowledge", "other")[
+                index % 5
+            ],
             "label": f"状态{index}",
             "value": "合成状态值",
             "start_event_id": start["id"],
@@ -385,7 +682,9 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
             "fact_ids": fact_ids,
             "archived": index % 97 == 0,
         }
-        add_control(_stored("state", project, f"state-{index}", 1, now, **document))
+        add_control(
+            _stored(ids, "state", project, f"state-{index}", 1, now, **document)
+        )
         states.append({"id": f"state-{index}", "start": start["id"], "end": end})
 
     # Plot threads (boundary group > 1,000): setup evidence, many paid off later.
@@ -420,7 +719,9 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
             "status": status,
             "anchors": anchors,
         }
-        add_control(_stored("thread", project, f"thread-{index}", 1, now, **document))
+        add_control(
+            _stored(ids, "thread", project, f"thread-{index}", 1, now, **document)
+        )
         threads.append({"id": f"thread-{index}", "setup": setup, "payoff": payoff})
 
     # Goals (boundary group > 500): one per volume plus book goals linked to chapters.
@@ -441,13 +742,15 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
                 for chapter in sorted(set(linked))
             ],
         }
-        add_control(_stored("goal", project, f"goal-{index}", 1, now, **document))
-        goals.append({"id": f"goal-{index}", "volume": volume, "links": sorted(set(linked))})
+        add_control(_stored(ids, "goal", project, f"goal-{index}", 1, now, **document))
+        goals.append(
+            {"id": f"goal-{index}", "volume": volume, "links": sorted(set(linked))}
+        )
     # Two goals retracted by a tombstone revision (as plan-proposal undo does).
     for retracted in ("goal-518", "goal-519"):
         control_rows.append(
             (
-                str(uuid.uuid4()),
+                ids.revision(),
                 retracted,
                 "goal",
                 2,
@@ -458,13 +761,19 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
         )
     goals = [goal for goal in goals if goal["id"] not in ("goal-518", "goal-519")]
 
+    scenario: dict[str, Any] = {}
+    if scenarios:
+        scenario = seed_scenario_records(
+            layout, ids, now, facts, events, states, threads, add_fact, add_control
+        )
+
     # The same-name second book gets its own facts and events that must never leak.
     other = layout["other"]
     for number in range(3):
         payload = Fact.model_validate(
             {
                 "id": f"other-fact-{number}",
-                "revision_id": str(uuid.uuid4()),
+                "revision_id": ids.revision(),
                 "kind": "fact",
                 "project_id": other["project_id"],
                 "chapter_id": other["chapter"],
@@ -509,7 +818,180 @@ def seed_records(database: Path, layout: dict[str, Any], now: str) -> dict[str, 
         "goals": goals,
         "memory_revisions": len(memory_rows),
         "control_revisions": len(control_rows),
+        "scenario": scenario,
     }
+
+
+# ---------------------------------------------------------------------------- P4-02 scenarios
+SCENARIO_EVENT_CHAPTERS = {"0": 1, "a": 5, "b": 12, "c": 25, "d": 25}
+BIG_FACTS = 12  # the context-pressure volume gets this many ~900-character facts
+BUDGET_VOLUME = 4
+RELAY_VOLUME = 6
+
+
+def scenario_names(volume: int) -> dict[str, str]:
+    """Scenario words of one volume; every word carries the volume number."""
+    return {
+        "compass": f"青铜罗盘{volume}",
+        "compass_alias": f"老盘{volume}",
+        "compass_alias2": f"罗盘{volume}号",
+        "box": f"铁皮箱{volume}",
+        "box_synonym": f"金属匣子{volume}",
+        "key": f"铜钥匙{volume}",
+        "bell": f"铜铃{volume}之约",
+        "false_claim": f"码头老周{volume}已死于海难",
+        "secret": f"城防图{volume}藏在钟楼夹墙",
+        "relay": f"北渡码头今夜换防{volume}",
+        "injury": f"左臂受伤{volume}",
+        "big": f"潮汐账册{volume}",
+    }
+
+
+def scenario_people(volume: int) -> tuple[int, int]:
+    """(viewpoint character index, other character index) of one volume's scenes."""
+    return (volume * 6) % CHARACTERS, (volume * 6 + 1) % CHARACTERS
+
+
+def seed_scenario_records(
+    layout: dict[str, Any],
+    ids: Ids,
+    now: str,
+    facts: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+    states: list[dict[str, Any]],
+    threads: list[dict[str, Any]],
+    add_fact: Any,
+    add_control: Any,
+) -> dict[str, Any]:
+    """Per volume: five ordered scenario events, clue facts, one state and one far thread."""
+    project = layout["project_id"]
+    chapters, revisions, characters = (
+        layout["chapters"],
+        layout["revisions"],
+        layout["characters"],
+    )
+    last_chain: dict[int, str] = {}
+    for event in events:
+        if event["kind"] == "chain":
+            last_chain[event["chapter"]] = event["id"]
+    added_events: list[str] = []
+    added_facts: list[str] = []
+    for volume in range(VOLUMES):
+        base = volume * CHAPTERS_PER_VOLUME
+        words = scenario_names(volume)
+        viewpoint, other = scenario_people(volume)
+        who = [characters[viewpoint], characters[other]]
+        previous: str | None = None
+        for step, offset in SCENARIO_EVENT_CHAPTERS.items():
+            chapter = base + offset
+            after = [
+                item for item in (previous, last_chain.get(chapter)) if item is not None
+            ]
+            if step == "d":
+                after = [previous] if previous else []
+            entity = f"sc-ev-{volume}-{step}"
+            document = {
+                "title": f"场景事件{volume}{step}",
+                "chapter_id": chapters[chapter],
+                "character_ids": who,
+                "after_event_ids": after,
+                "before_event_ids": [],
+                "simultaneous_event_ids": [],
+                "scene_key": "SC" if step in ("c", "d") else f"SC{step}",
+                "viewpoint_character_id": who[0],
+                "branch_id": None,
+            }
+            add_control(_stored(ids, "event", project, entity, 1, now, **document))
+            events.append(
+                {
+                    "id": entity,
+                    "chapter": chapter,
+                    "kind": "scenario",
+                    "after": after,
+                    "before": [],
+                    "simultaneous": [],
+                    "characters": who,
+                }
+            )
+            added_events.append(entity)
+            previous = entity
+        clue_facts = (
+            (f"sc-clue-{volume}", 2, f"{words['compass']}背面刻着北渡的潮汐表"),
+            (f"sc-syn-{volume}", 3, f"{words['box']}沉在盐仓井底"),
+            (f"sc-keyA-{volume}", 4, f"祠堂供桌下压着{words['key']}"),
+            (f"sc-keyB-{volume}", 6, f"船坞缆桩旁埋着{words['key']}"),
+            (f"sc-pin-{volume}", 1, f"远处的约定{volume}：灯塔第三层的木箱不能打开"),
+        )
+        for entity, offset, text in clue_facts:
+            chapter = base + offset
+            add_fact(
+                entity,
+                chapter,
+                1,
+                "confirmed",
+                f"场景事实{entity}",
+                text,
+                quote_number=2,
+            )
+            facts.append({"id": entity, "chapter": chapter, "status": "confirmed"})
+            added_facts.append(entity)
+        if volume == BUDGET_VOLUME:
+            filler = "账页上记着每一次潮水涨落的时辰与船只进出的数目，" * 40
+            for number in range(BIG_FACTS):
+                chapter = base + 7 + number
+                entity = f"sc-big-{volume}-{number}"
+                text = f"{words['big']}第{number}页：" + filler[: 900 - 12]
+                add_fact(
+                    entity,
+                    chapter,
+                    1,
+                    "confirmed",
+                    f"大事实{number}",
+                    text,
+                    quote_number=4,
+                )
+                facts.append({"id": entity, "chapter": chapter, "status": "confirmed"})
+                added_facts.append(entity)
+        state = {
+            "character_id": who[0],
+            "attribute": "injury",
+            "label": words["injury"],
+            "value": "合成状态值",
+            "start_event_id": f"sc-ev-{volume}-c",
+            "end_event_id": f"sc-ev-{volume}-d",
+            "fact_ids": [],
+            "archived": False,
+        }
+        add_control(
+            _stored(ids, "state", project, f"sc-state-{volume}", 1, now, **state)
+        )
+        states.append(
+            {
+                "id": f"sc-state-{volume}",
+                "start": f"sc-ev-{volume}-c",
+                "end": f"sc-ev-{volume}-d",
+            }
+        )
+        setup = volume * 3 + 1  # volume one: the far setup of every volume's payoff
+        thread = {
+            "title": words["bell"],
+            "content": f"合成伏笔：{words['bell']}在全书开头立下，直到第{volume + 1}卷才回收",
+            "character_ids": [who[0]],
+            "status": "planted",
+            "anchors": [
+                {
+                    "role": "setup",
+                    "chapter_id": chapters[setup],
+                    "chapter_revision_id": revisions[setup],
+                    "quote": fact_sentence(setup, 2),
+                }
+            ],
+        }
+        add_control(
+            _stored(ids, "thread", project, f"sc-thread-{volume}", 1, now, **thread)
+        )
+        threads.append({"id": f"sc-thread-{volume}", "setup": setup, "payoff": None})
+    return {"events": added_events, "facts": added_facts}
 
 
 class Order:
@@ -532,9 +1014,13 @@ class Order:
         self.edges: dict[str, set[str]] = {}
         for event in events:
             for earlier in event["after"]:
-                self.edges.setdefault(self.group[earlier], set()).add(self.group[event["id"]])
+                self.edges.setdefault(self.group[earlier], set()).add(
+                    self.group[event["id"]]
+                )
             for later in event["before"]:
-                self.edges.setdefault(self.group[event["id"]], set()).add(self.group[later])
+                self.edges.setdefault(self.group[event["id"]], set()).add(
+                    self.group[later]
+                )
         self._cache: dict[str, set[str]] = {}
 
     def reach(self, node: str) -> set[str]:
@@ -575,7 +1061,9 @@ def truth(layout: dict[str, Any], seeded: dict[str, Any]) -> dict[str, Any]:
                 "chapter_from": chapters[low],
                 "chapter_to": chapters[high],
                 "facts_in_range": sum(low <= item["chapter"] <= high for item in facts),
-                "events_in_range": sum(low <= item["chapter"] <= high for item in events),
+                "events_in_range": sum(
+                    low <= item["chapter"] <= high for item in events
+                ),
                 "states_in_range": sum(
                     low <= event_chapter[item["start"]] <= high for item in states
                 ),
@@ -610,7 +1098,9 @@ def truth(layout: dict[str, Any], seeded: dict[str, Any]) -> dict[str, Any]:
                 active += 1
             else:
                 unknown += 1
-        checkpoints.append({"at_event_id": cutoff, "states_active": active, "unknown": unknown})
+        checkpoints.append(
+            {"at_event_id": cutoff, "states_active": active, "unknown": unknown}
+        )
     return {
         "counts": {
             "fact": len(facts),
@@ -629,9 +1119,273 @@ def truth(layout: dict[str, Any], seeded: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _in_effect(order: Order, start: str, end: str | None, cutoff: str) -> bool:
+    """The generator's own interval rule (the same one ``truth`` uses for states)."""
+    if end is not None and order.compare(end, cutoff) in ("before", "same"):
+        return False
+    return order.compare(start, cutoff) in ("before", "same")
+
+
+def scenario_truth(
+    layout: dict[str, Any], seeded: dict[str, Any], symbols: dict[str, str]
+) -> dict[str, Any]:
+    """Every P4-02 checkpoint with its expected answer, from what the generator built.
+
+    Chapters are named by reading-order index (``ch:<n>``) or ``chapter:empty``; records by
+    their seeded ids or scenario symbols. Nothing here reads the product.
+    """
+    events = seeded["events"]
+    order = Order(events)
+    texts = {item: chapter_text(item) for item in range(len(layout["chapters"]))}
+    checkpoints: list[dict[str, Any]] = []
+
+    def add(volume: int, kind: str, chapter: int | str, **expect: Any) -> None:
+        checkpoints.append(
+            {
+                "id": f"v{volume}-{kind}",
+                "volume": volume,
+                "type": kind,
+                "chapter": chapter if isinstance(chapter, str) else f"ch:{chapter}",
+                "story_event_id": expect.pop("story_event_id", None),
+                "expect": expect,
+            }
+        )
+
+    for volume in range(VOLUMES):
+        base = volume * CHAPTERS_PER_VOLUME
+        words = scenario_names(volume)
+        belief, secret = f"stance:belief-{volume}", f"stance:secret-{volume}"
+        relay = f"stance:relay-{volume}"
+        # Switching volumes: the narrative previous ending crosses the volume boundary.
+        if volume:
+            add(
+                volume,
+                "volume_switch",
+                base,
+                previous_chapter=f"ch:{base - 1}",
+                previous_reason_contains="跨卷",
+                final_contains=[texts[base - 1][-30:]],
+            )
+        else:
+            add(volume, "volume_switch", base, previous_chapter=None)
+        add(
+            volume,
+            "alias",
+            base + 30,
+            include=[f"fact:sc-clue-{volume}"],
+            matched_terms={f"fact:sc-clue-{volume}": words["compass_alias"]},
+            final_contains=[f"{words['compass']}背面刻着北渡的潮汐表"],
+            forbid_prefix=["fact:other-fact"],
+        )
+        add(
+            volume,
+            "synonym",
+            base + 31,
+            relevant=[f"fact:sc-syn-{volume}"],
+            note="近义表述不在别名中：确定性检索预期找不到，只计入非必需证据查全",
+        )
+        add(
+            volume,
+            "far_payoff",
+            base + 35,
+            include=[f"thread:sc-thread-{volume}"],
+            required_pinned=[f"thread:sc-thread-{volume}"],
+            final_contains=[words["bell"]],
+            distance_chapters=base + 35 - (volume * 3 + 1),
+        )
+        point_b = f"sc-ev-{volume}-b"
+        assert _in_effect(order, f"sc-ev-{volume}-a", None, point_b)
+        add(
+            volume,
+            "false_belief",
+            base + 12,
+            story_event_id=point_b,
+            include=[belief],
+            required=[belief],
+            final_contains=[words["false_claim"], "不等于客观事实"],
+            final_absent=[words["secret"]],
+        )
+        add(
+            volume,
+            "restricted_view",
+            base + 13,
+            story_event_id=point_b,
+            include=[relay],
+            exclude=[secret],
+            final_absent=[words["secret"]],
+            restricted=[words["secret"]],
+        )
+        add(
+            volume,
+            "same_name_ambiguous",
+            base + 33,
+            ambiguous_term=words["key"],
+            relevant=[f"fact:sc-keyA-{volume}", f"fact:sc-keyB-{volume}"],
+        )
+        add(
+            volume,
+            "same_name_resolved",
+            base + 36,
+            include=[f"fact:sc-keyB-{volume}"],
+            exclude=[f"fact:sc-keyA-{volume}"],
+        )
+        point_0 = f"sc-ev-{volume}-0"
+        assert not _in_effect(order, f"sc-ev-{volume}-a", None, point_0)
+        flash = any(
+            event["chapter"] == base + 19
+            and order.compare(event["id"], point_0) == "after"
+            for event in events
+        )
+        add(
+            volume,
+            "flashback",
+            base + 20,
+            story_event_id=point_0,
+            exclude=[belief, relay],
+            final_absent=[words["false_claim"], words["relay"]],
+            previous_reason_contains="倒叙" if flash else None,
+        )
+        add(
+            volume,
+            "near_distractor",
+            base + 38,
+            include=[f"fact:sc-pin-{volume}"],
+            required_pinned=[f"fact:sc-pin-{volume}"],
+            final_contains=[f"远处的约定{volume}"],
+        )
+        point_c, point_d = f"sc-ev-{volume}-c", f"sc-ev-{volume}-d"
+        assert _in_effect(order, point_c, point_d, point_c)
+        assert not _in_effect(order, point_c, point_d, point_d)
+        add(
+            volume,
+            "same_scene_state_on",
+            base + 25,
+            story_event_id=point_c,
+            include=[f"state:sc-state-{volume}"],
+            final_contains=[words["injury"]],
+        )
+        add(
+            volume,
+            "same_scene_state_off",
+            base + 25,
+            story_event_id=point_d,
+            exclude=[f"state:sc-state-{volume}"],
+            final_absent=[words["injury"]],
+        )
+        loose = next(
+            (
+                event["id"]
+                for chapter in range(base + 15, base + CHAPTERS_PER_VOLUME)
+                for event in events
+                if event["chapter"] == chapter and event["kind"] == "loose"
+            ),
+            None,
+        )
+        if loose is not None:
+            assert order.compare(f"sc-ev-{volume}-a", loose) == "unknown"
+            add(
+                volume,
+                "unknown_time",
+                base + 15,
+                story_event_id=loose,
+                unknown_marker={"text": words["false_claim"], "marker": "时点不明"},
+                notes_contain="先后不明",
+            )
+    last = VOLUMES - 1
+    add(
+        last,
+        "empty_chapter",
+        "chapter:empty",
+        include=[f"fact:sc-clue-{last}"],
+        previous_chapter=f"ch:{len(layout['chapters']) - 1}",
+        final_contains=[f"{scenario_names(last)['compass']}背面刻着北渡的潮汐表"],
+    )
+    budget = BUDGET_VOLUME * CHAPTERS_PER_VOLUME
+    big = [f"fact:sc-big-{BUDGET_VOLUME}-{number}" for number in range(BIG_FACTS)]
+    add(
+        BUDGET_VOLUME,
+        "context_fit",
+        budget + 28,
+        include=[
+            *big[:4],
+            f"fact:sc-pin-{BUDGET_VOLUME}",
+            f"thread:sc-thread-{BUDGET_VOLUME}",
+        ],
+        required_pinned=[*big[:4], f"fact:sc-pin-{BUDGET_VOLUME}"],
+        final_contains=[
+            f"{scenario_names(BUDGET_VOLUME)['big']}第{number}页" for number in range(4)
+        ]
+        + [
+            f"远处的约定{BUDGET_VOLUME}",
+            "【固定设定·开头】灯塔的钟只在子时敲响",
+            texts[budget + 27][-30:],
+        ],
+        observe_contains=["【固定设定·结尾】盐仓的井水不能饮用"],
+        final_absent=[scenario_names(BUDGET_VOLUME)["secret"]],
+    )
+    add(
+        BUDGET_VOLUME,
+        "context_overflow",
+        budget + 29,
+        blocked=True,
+        problem_contains="拆",
+        pinned_characters=sum(900 for _ in big),
+    )
+    return {
+        "version": "p4-02-scenarios/1",
+        "symbols": symbols,
+        "checkpoints": checkpoints,
+        "per_volume": {
+            str(volume): sum(item["volume"] == volume for item in checkpoints)
+            for volume in range(VOLUMES)
+        },
+    }
+
+
+def symbolic(value: Any, mapping: dict[str, str]) -> Any:
+    """Replace product-created ids by stable symbols so two runs compare equal."""
+    if isinstance(value, dict):
+        return {key: symbolic(item, mapping) for key, item in value.items()}
+    if isinstance(value, list):
+        return [symbolic(item, mapping) for item in value]
+    if isinstance(value, str):
+        return mapping.get(value, value)
+    return value
+
+
+def id_symbols(layout: dict[str, Any]) -> dict[str, str]:
+    mapping = {layout["project_id"]: "project:main"}
+    for prefix, key in (("ch", "chapters"), ("rev", "revisions"), ("vol", "volumes")):
+        for index, item in enumerate(layout[key]):
+            mapping[item] = f"{prefix}:{index}"
+    for index, item in enumerate(layout["characters"]):
+        mapping[item] = f"char:{index}"
+    other = layout["other"]
+    mapping[other["project_id"]] = "project:other"
+    mapping[other["chapter"]] = "other:ch"
+    mapping[other["revision"]] = "other:rev"
+    for index, item in enumerate(other["characters"]):
+        mapping[item] = f"other:char:{index}"
+    return mapping
+
+
+def digest(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-root", required=True)
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--scale-scenarios",
+        action="store_true",
+        help="add the P4-02 scenario fixtures and write scenario-truth.json",
+    )
     arguments = parser.parse_args(argv)
     longform = load_longform()
     try:
@@ -641,6 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     work_root.mkdir(exist_ok=True)
     builder = Builder(longform, work_root)
+    ids = Ids(arguments.seed)
     started = time.perf_counter()
     database = longform.migrate(builder.data_root)
     with (
@@ -653,17 +1408,55 @@ def main(argv: list[str] | None = None) -> int:
         structure_s = time.perf_counter() - started
         calls = len(server.calls)
     seeded_at = time.perf_counter()
-    seeded = seed_records(database, layout, builder.now)
+    seeded = seed_records(database, layout, builder.now, ids, arguments.scale_scenarios)
     seed_s = time.perf_counter() - seeded_at
     expected = truth(layout, seeded)
+    mapping = id_symbols(layout)
+    symbolic_truth = symbolic(expected, mapping)
+    report: dict[str, Any] = {}
+    if arguments.scale_scenarios:
+        scenario_at = time.perf_counter()
+        with (
+            longform.isolated_environment(builder.data_root),
+            longform.FakeModelServer() as server,
+            longform.application(builder.data_root, server.base_url) as client,
+        ):
+            builder.client = client
+            builder.structure_session()
+            symbols = builder.apply_scenarios(layout, seeded)
+            calls += len(server.calls)
+        scenarios = scenario_truth(layout, seeded, symbols)
+        scenario_symbols = {value: key for key, value in symbols.items()}
+        scenario_digest = digest(symbolic(scenarios, {**mapping, **scenario_symbols}))
+        (work_root / "scenario-truth.json").write_text(
+            json.dumps(scenarios, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        report["scenario_seconds"] = round(time.perf_counter() - scenario_at, 1)
+        report["scenario_checkpoints"] = len(scenarios["checkpoints"])
+        report["scenario_checkpoints_per_volume"] = scenarios["per_volume"]
+        report["scenario_truth_sha256"] = scenario_digest
     (work_root / "truth.json").write_text(
-        json.dumps({"layout": layout, "truth": expected}, ensure_ascii=False), encoding="utf-8"
+        json.dumps(
+            {
+                "layout": layout,
+                "truth": expected,
+                "seed": arguments.seed,
+                "id_symbols": mapping,
+                "truth_symbolic_sha256": digest(symbolic_truth),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
     )
     report = {
         "generator": "scripts/large_book_generate.py",
+        "seed": arguments.seed,
+        "scale_scenarios": arguments.scale_scenarios,
         "volumes": VOLUMES,
         "chapters": len(layout["chapters"]),
         "manuscript_non_whitespace_characters": layout["manuscript_characters"],
+        "chapter_text_sha256": chapter_text_digest(),
+        "truth_symbolic_sha256": digest(symbolic_truth),
         "counts": expected["counts"],
         "memory_revisions": seeded["memory_revisions"],
         "control_revisions": seeded["control_revisions"],
@@ -671,13 +1464,28 @@ def main(argv: list[str] | None = None) -> int:
         "structure_seconds": round(structure_s, 1),
         "seed_seconds": round(seed_s, 1),
         "database_bytes": database.stat().st_size,
-        "seeding": "structure and manuscript via HTTP; records appended after model validation",
+        "seeding": "structure and manuscript via HTTP; records appended after model validation"
+        + (
+            "; scenario terms, knowledge, pins and summaries via HTTP"
+            if arguments.scale_scenarios
+            else ""
+        ),
+        **report,
     }
     (work_root / "generate-report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
+
+
+def chapter_text_digest() -> str:
+    """SHA-256 of the 400 chapter texts (the P4-01 ``P4-C1M`` fingerprint method)."""
+    hasher = hashlib.sha256()
+    for index in range(VOLUMES * CHAPTERS_PER_VOLUME):
+        hasher.update(chapter_text(index).encode("utf-8"))
+        hasher.update(b"\n")
+    return hasher.hexdigest()
 
 
 if __name__ == "__main__":
