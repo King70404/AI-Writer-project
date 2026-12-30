@@ -59,6 +59,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_VERSION = "p4-02-scale-check/1"
 PHASES = ("scale", "memory", "index", "budget", "changes", "latency", "reliability")
 INDEX_VOLUMES = (0, 5, 9)
+RECORDS = ("fact", "thread", "goal", "state", "event")
 LATENCY_SAMPLES = 30
 PROFILE = "default-local"
 # The #scale floor (LONGFORM_CREATION_ACCEPTANCE.md, 三、百万字工程样本).
@@ -630,15 +631,30 @@ class Check:
             timing=timing,
         ).json()
 
-    def citers(self, index: int) -> set[str]:
-        """Records citing chapter ``index`` directly, from the generator's own records."""
-        found = {f"fact:{item['id']}" for item in self.records["facts"] if item["chapter"] == index}
+    def citers(self, index: int, sentence: int | None = None) -> set[str]:
+        """Records citing chapter ``index`` (optionally quoting its sentence ``sentence``).
+
+        Taken from the generator's own records, never from the product.
+        """
+
+        def quoting(item: dict[str, Any]) -> bool:
+            return sentence is None or item.get("quote") == sentence
+
+        found = {
+            f"fact:{item['id']}"
+            for item in self.records["facts"]
+            if item["chapter"] == index and quoting(item)
+        }
         found |= {
             f"thread:{item['id']}"
             for item in self.records["threads"]
-            if index in (item["setup"], item["payoff"])
+            if index in (item["setup"], item["payoff"]) and quoting(item)
         }
-        found |= {f"goal:{item['id']}" for item in self.records["goals"] if index in item["links"]}
+        found |= {
+            f"goal:{item['id']}"
+            for item in self.records["goals"]
+            if index in item["links"] and quoting(item)
+        }
         return found
 
     @staticmethod
@@ -682,24 +698,37 @@ class Check:
         removed = generator.fact_sentence(index, 3)
         self.save(chapter, original.replace(removed, "（此句被作者删去）"))
         report = self.impact(f"chapter:{chapter}")
-        expected = self.citers(index)
-        stale = self.impact_keys(report, "stale")
-        recorded = {key for key in stale if key.split(":")[0] in ("fact", "thread", "goal")}
-        missed = sorted(expected - recorded)
-        unrelated = sorted(recorded - expected)
+        # Definitely outdated: records whose quoted sentence was removed. Other records that
+        # cite this chapter keep their quote and are "possible" (P1-07 contract).
+        direct = self.citers(index, 3)
+        citing = self.citers(index)
+        stale = {k for k in self.impact_keys(report, "stale") if k.split(":")[0] in RECORDS}
+        possible = {k for k in self.impact_keys(report, "possible") if k.split(":")[0] in RECORDS}
+        missed = sorted(direct - stale)
+        unrelated = sorted(stale - direct)
+        mixed = sorted(stale & possible)
         problems = []
         if missed:
             problems.append(f"direct dependencies missed: {missed[:10]} ({len(missed)})")
         if unrelated:
-            problems.append(f"unrelated records marked stale: {unrelated[:10]}")
+            problems.append(f"records marked definitely outdated without cause: {unrelated[:10]}")
+        if mixed:
+            problems.append(f"records listed as both outdated and possible: {mixed[:10]}")
         if report["truncated"]:
             problems.append("impact list truncated")
+        expected_possible = citing - direct
+        found = expected_possible & possible
+        candidates = [e for e in report["stale"] if e["category"] == "candidate"]
         return {
-            "expected_direct": len(expected),
-            "stale_records": len(recorded),
-            "stale_items_total": len(report["stale"]),
-            "possible_items": len(report["possible"]),
-            "possible_note": "潜在影响只报数量；没有独立真值，查全率与误报未测",
+            "direct_expected": sorted(direct),
+            "direct_found": sorted(stale),
+            "possible_citing_expected": len(expected_possible),
+            "possible_citing_found": len(found),
+            "possible_recall": ratio(len(found), len(expected_possible)),
+            "possible_other_items": len(report["possible"]) - len(found),
+            "possible_note": "潜在影响：引用本章但原句仍在的记录有独立真值（计查全）；"
+            "其余按人物/名物提及列出的项没有独立真值，只报数量，不计误报",
+            "stale_prepared_requests": len(candidates),
             "unaffected_chapters": report["unaffected_chapters"],
             "problems": problems,
         }
@@ -780,7 +809,7 @@ class Check:
             problems.append(f"viewpoint name {selection['viewpoint_name']} != {new_name}")
         if f"{new_name}相信" not in final:
             problems.append("renamed viewpoint not used in the final sent text")
-        count = len(revisions.get("revisions", revisions if isinstance(revisions, list) else []))
+        count = len(revisions.get("items", []))
         return {"new_name": new_name, "character_revisions": count, "problems": problems}
 
     def merge_terms(self) -> dict[str, Any]:
@@ -1031,10 +1060,13 @@ class Check:
         assert self.server is not None
         self.server.fail_next = 1
         failed = self.generate(chapter, run["run_id"], None)
+        paused = self.call("GET", f"/api/v1/chapters/{chapter}/ai/runs/{run['run_id']}").json()
+        self.write("POST", f"/api/v1/chapters/{chapter}/ai/runs/{run['run_id']}/resume", {})
         retried = self.generate(chapter, run["run_id"], None)
         attempts = self.usage_attempts()
         detail = {
             "failed_status": failed.status_code,
+            "run_after_failure": paused["status"],
             "retry_status": retried.status_code,
             "model_calls": self.calls() - state["calls"],
             "receipts": attempts - state["attempts"],
@@ -1286,6 +1318,91 @@ def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def metric_values(data: dict[str, Any], checks: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Values for the ``p4-02.*`` registered thresholds; None means not measured here."""
+    values: dict[str, Any] = {}
+    for key, value in (data.get("scale") or {}).get("measured", {}).items():
+        values[f"scale.{key}"] = value
+    memory = data.get("memory")
+    if memory:
+        values["memory.required_evidence_delivery"] = memory["required_evidence_delivery"]
+        values["memory.restricted_leaks"] = memory["restricted_leaks"]
+        values["memory.checkpoint_failures"] = memory["checkpoints"] - memory["passed"]
+        values["memory.unknown_not_flagged"] = (
+            memory["by_type"].get("unknown_time", {}).get("fail", 0)
+        )
+    checkpoints = data.get("memory_checkpoints") or []
+    overflow = [item for item in checkpoints if item["type"].startswith("context_overflow")]
+    budget = data.get("budget_strict")
+    if overflow or budget:
+        values["budget.unauthorised_cost"] = sum(item.get("cost", 0) for item in overflow) + (
+            budget or {}
+        ).get("unauthorised_requests_and_receipts", 0)
+    fit = [item for item in checkpoints if item["type"] == "context_fit"]
+    if fit:
+        values["budget.fixed_material_lost"] = sum(
+            item.get("required_total", 0) - item.get("required_delivered", 0) for item in fit
+        )
+    changes = data.get("changes")
+    if changes:
+        edit = changes.get("edit_early_chapter", {})
+        expected, found = set(edit.get("direct_expected", [])), set(edit.get("direct_found", []))
+        if "direct_expected" in edit:
+            values["changes.direct_missed"] = len(expected - found)
+            values["changes.unrelated_outdated"] = len(found - expected)
+        values["changes.failures"] = sum(bool(item["problems"]) for item in changes.values())
+    reliability = {k: v for k, v in checks.items() if k.startswith("reliability:")}
+    if reliability:
+        restart = reliability.get("reliability:restart_text_history_receipts_equal", {})
+        detail = restart.get("detail") or {}
+        if isinstance(detail, dict) and "text_diff" in detail:
+            values["reliability.text_history_diff"] = detail["text_diff"] + detail["history_diff"]
+        metering = checks.get("metering:model_calls_equal_explicit_sends", {}).get("detail") or {}
+        receipts = reliability.get("reliability:failed_request_receipts_not_doubled", {})
+        if isinstance(receipts.get("detail"), dict):
+            values["reliability.receipts_duplicated"] = abs(
+                receipts["detail"]["receipts"] - receipts["detail"]["model_calls"]
+            ) + abs(metering.get("model_calls", 0) - metering.get("explicit_sends", 0))
+        values["reliability.failures"] = sum(not item["pass"] for item in reliability.values())
+    for name in ("chapter_save_p95_ms", "chapter_open_p95_ms", "context_prepare_p95_ms"):
+        values[f"windows.{name}"] = None  # measured on the Windows target device only
+    return values
+
+
+def evaluate_thresholds(values: dict[str, Any], repository: Path = REPOSITORY_ROOT) -> list:
+    path = repository / "sample_data" / "p4" / "thresholds.json"
+    registrations = json.loads(path.read_text(encoding="utf-8"))["registrations"]
+    latest: dict[str, dict[str, Any]] = {}
+    for registration in registrations:
+        for metric in registration.get("metrics", []):
+            if str(metric["id"]).startswith("p4-02."):
+                latest[metric["id"]] = {
+                    **metric,
+                    "registration_id": registration["registration_id"],
+                }
+    rows = []
+    for metric_id, metric in sorted(latest.items()):
+        value = values.get(metric["measure"])
+        threshold = f"{'≤' if metric['direction'] == 'max' else '≥'} {metric['value']}"
+        if value is None:
+            result = "未测"
+        elif metric["direction"] == "max":
+            result = "PASS" if value <= metric["value"] else "FAIL"
+        else:
+            result = "PASS" if value >= metric["value"] else "FAIL"
+        rows.append(
+            {
+                "metric": metric_id,
+                "registration_id": metric["registration_id"],
+                "value": value,
+                "threshold": threshold,
+                "result": result,
+                "scope": metric.get("scope", ""),
+            }
+        )
+    return rows
+
+
 def environment() -> dict[str, Any]:
     return {
         "platform": platform.platform(),
@@ -1314,6 +1431,9 @@ def markdown(report: dict[str, Any]) -> str:
     lines = ["# P4-02 百万字工程验收报告（Linux 参考）", ""]
     meta = report["meta"]
     lines += [f"- {key}: {value}" for key, value in meta.items()]
+    lines += ["", "| 登记指标 | 实测 | 阈值 | 结果 |", "| --- | --- | --- | --- |"]
+    for row in report.get("thresholds", []):
+        lines.append(f"| {row['metric']} | {row['value']} | {row['threshold']} | {row['result']} |")
     lines += ["", "| 检查 | 结果 | 说明 |", "| --- | --- | --- |"]
     for name, item in report["checks"].items():
         detail = json.dumps(item["detail"], ensure_ascii=False)[:160].replace("|", "/")
@@ -1377,6 +1497,7 @@ def main(argv: list[str] | None = None) -> int:
             "environment": environment(),
         },
         "checks": check.checks,
+        "thresholds": evaluate_thresholds(metric_values(data, check.checks)),
         "data": data,
         "not_measured": NOT_MEASURED,
     }

@@ -521,7 +521,7 @@ def seed_records(
                 add_fact(entity, chapter, 2, status, title)
             else:
                 add_fact(entity, chapter, 1, status, title)
-            facts.append({"id": entity, "chapter": chapter, "status": status})
+            facts.append({"id": entity, "chapter": chapter, "status": status, "quote": number})
 
     # Events: one story chain across the whole book plus loose (unordered) events,
     # flashbacks ("before" an earlier chapter's event) and a few simultaneous pairs.
@@ -642,7 +642,14 @@ def seed_records(
             "anchors": anchors,
         }
         add_control(_stored(ids, "thread", project, f"thread-{index}", 1, now, **document))
-        threads.append({"id": f"thread-{index}", "setup": setup, "payoff": payoff})
+        threads.append(
+            {
+                "id": f"thread-{index}",
+                "setup": setup,
+                "payoff": payoff,
+                "quote": index % FACTS_PER_CHAPTER,
+            }
+        )
 
     # Goals (boundary group > 500): one per volume plus book goals linked to chapters.
     goals: list[dict[str, Any]] = []
@@ -663,7 +670,9 @@ def seed_records(
             ],
         }
         add_control(_stored(ids, "goal", project, f"goal-{index}", 1, now, **document))
-        goals.append({"id": f"goal-{index}", "volume": volume, "links": sorted(set(linked))})
+        goals.append(
+            {"id": f"goal-{index}", "volume": volume, "links": sorted(set(linked)), "quote": 0}
+        )
     # Two goals retracted by a tombstone revision (as plan-proposal undo does).
     for retracted in ("goal-518", "goal-519"):
         control_rows.append(
@@ -844,7 +853,7 @@ def seed_scenario_records(
         for entity, offset, text in clue_facts:
             chapter = base + offset
             add_fact(entity, chapter, 1, "confirmed", f"场景事实{entity}", text, quote_number=2)
-            facts.append({"id": entity, "chapter": chapter, "status": "confirmed"})
+            facts.append({"id": entity, "chapter": chapter, "status": "confirmed", "quote": 2})
             added_facts.append(entity)
         if volume == BUDGET_VOLUME:
             filler = "账页上记着每一次潮水涨落的时辰与船只进出的数目，" * 40
@@ -853,7 +862,7 @@ def seed_scenario_records(
                 entity = f"sc-big-{volume}-{number}"
                 text = f"{words['big']}第{number}页：" + filler[: 900 - 12]
                 add_fact(entity, chapter, 1, "confirmed", f"大事实{number}", text, quote_number=4)
-                facts.append({"id": entity, "chapter": chapter, "status": "confirmed"})
+                facts.append({"id": entity, "chapter": chapter, "status": "confirmed", "quote": 4})
                 added_facts.append(entity)
         if volume == BUDGET_VOLUME:
             for number in range(LONG_THREADS):
@@ -875,7 +884,7 @@ def seed_scenario_records(
                 }
                 entity = f"sc-long-{volume}-{number}"
                 add_control(_stored(ids, "thread", project, entity, 1, now, **long_thread))
-                threads.append({"id": entity, "setup": setup, "payoff": None})
+                threads.append({"id": entity, "setup": setup, "payoff": None, "quote": 6})
         state = {
             "character_id": who[0],
             "attribute": "injury",
@@ -906,7 +915,7 @@ def seed_scenario_records(
             ],
         }
         add_control(_stored(ids, "thread", project, f"sc-thread-{volume}", 1, now, **thread))
-        threads.append({"id": f"sc-thread-{volume}", "setup": setup, "payoff": None})
+        threads.append({"id": f"sc-thread-{volume}", "setup": setup, "payoff": None, "quote": 2})
     return {"events": added_events, "facts": added_facts}
 
 
@@ -1393,6 +1402,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
+
+
+def scale_spec_digest() -> str:
+    """Fingerprint of the P4-02 sample without building it: the chapter texts, every size
+    constant and every scenario word and person. Any change to the fixtures changes it."""
+    spec = {
+        "chapter_text_sha256": chapter_text_digest(),
+        "constants": {
+            "volumes": VOLUMES,
+            "chapters_per_volume": CHAPTERS_PER_VOLUME,
+            "facts_per_chapter": FACTS_PER_CHAPTER,
+            "events": EVENTS,
+            "states": STATES,
+            "threads": THREADS,
+            "goals": GOALS,
+            "characters": CHARACTERS,
+            "default_seed": DEFAULT_SEED,
+            "generated_at": GENERATED_AT,
+            "scenario_event_chapters": SCENARIO_EVENT_CHAPTERS,
+            "big_facts": BIG_FACTS,
+            "long_threads": LONG_THREADS,
+            "budget_volume": BUDGET_VOLUME,
+            "relay_volume": RELAY_VOLUME,
+        },
+        "volumes": [
+            {"words": scenario_names(volume), "people": scenario_people(volume)}
+            for volume in range(VOLUMES)
+        ],
+    }
+    return digest(spec)
 
 
 def chapter_text_digest() -> str:

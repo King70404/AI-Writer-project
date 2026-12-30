@@ -157,11 +157,19 @@ def _large_book_text_digest(repository: Path, arguments: dict[str, Any]) -> str:
     return digest.hexdigest()
 
 
+def _large_book_scale_digest(repository: Path, arguments: dict[str, Any]) -> str:
+    """P4-02: chapter texts plus every scale constant and scenario fixture word."""
+    del arguments
+    module = _load_script(repository, "scripts/large_book_generate.py")
+    return str(module.scale_spec_digest())
+
+
 # Deterministic generator fingerprints the validator can recompute without a model,
 # a database or the network. Each one is named in the sample file as ``fingerprint_method``.
 FINGERPRINTS = {
     "longform_eval.sample_fingerprint": _longform_fingerprint,
     "large_book_generate.chapter_text_sha256": _large_book_text_digest,
+    "large_book_generate.scale_spec_sha256": _large_book_scale_digest,
 }
 
 
