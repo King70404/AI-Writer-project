@@ -255,9 +255,18 @@ class AIWorkflowService:
             ),
         )
 
-    def send_text(self, messages: tuple[GenerationMessage, ...]) -> GeneratedText:
-        """Send through the metered, budget-checked provider; the caller attributes it."""
-        return self._provider(None, messages, 0, None)
+    def send_text(
+        self,
+        messages: tuple[GenerationMessage, ...],
+        *,
+        profile_id: str | None = None,
+        model_snapshot: ModelSnapshot | None = None,
+    ) -> GeneratedText:
+        """Send through the metered, budget-checked provider; the caller attributes it.
+
+        ``profile_id`` and ``model_snapshot`` pin one model profile (P4-03 controlled
+        comparisons): the gateway refuses the send when the profile changed since."""
+        return self._provider(profile_id, messages, 0, model_snapshot)
 
     def generate(self, chapter_id: str, run_id: str) -> WorkflowRun:
         chapter_id = str(ChapterId.parse(chapter_id))
