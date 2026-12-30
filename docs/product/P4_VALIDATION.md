@@ -6,7 +6,7 @@
 
 ## P4-01 留下可比较的起点
 
-2026-12-30 · 分支 `codex/p4-01-baseline`，基线 `6b556a5`（`codex/p4-validation` = main），草稿 PR 见文末。不加迁移、不加表/API/触发器，不调用任何模型。只在 Linux 定向测试；未跑 Windows 门禁与 IncludeE2E。
+2026-12-30 · 分支 `codex/p4-01-baseline`，基线 `6b556a5`（`codex/p4-validation` = main），草稿 PR #91（base `codex/p4-validation`）。不加迁移、不加表/API/触发器，不调用任何模型。只在 Linux 定向测试；未跑 Windows 门禁与 IncludeE2E。
 
 ### 1. 盘点：仓库里已有的、不重造的部分
 
