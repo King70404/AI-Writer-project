@@ -32,6 +32,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -585,6 +586,45 @@ def _match(nodeid: str, outcomes: dict[str, tuple[str, float]]) -> list[tuple[st
     return found
 
 
+CHECK_SOURCES = ("tool", "target")
+
+
+def _check_files(nodes: list[str]) -> list[str]:
+    return sorted({n.split("::", 1)[0] for n in nodes})
+
+
+def _files_sha256(root: Path, files: list[str]) -> str:
+    digest = hashlib.sha256()
+    for relative in files:
+        path = root / relative
+        digest.update(relative.encode("utf-8") + b"\0")
+        if path.is_file():
+            # Normalize line endings so Windows and Linux checkouts hash the same.
+            digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _overlay(target: Path, assertions: Path, scratch: Path) -> Path:
+    """A test root whose ``tests/`` comes from ``assertions`` while every other top-level
+    entry (backend code, scripts, migrations) links to ``target``. This runs the same
+    assertions against the old or the candidate code."""
+    overlay = scratch / "overlay"
+    overlay.mkdir()
+    for item in target.iterdir():
+        if item.name in {"tests", ".git"}:
+            continue
+        (overlay / item.name).symlink_to(item, target_is_directory=item.is_dir())
+    (overlay / "tests").mkdir()
+    shutil.copy2(assertions / "tests" / "pytest.ini", overlay / "tests" / "pytest.ini")
+    shutil.copytree(
+        assertions / "tests" / "backend",
+        overlay / "tests" / "backend",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    return overlay
+
+
 def run_checks(
     target: Path,
     *,
@@ -592,7 +632,17 @@ def run_checks(
     python: str,
     manifest_repository: Path = REPOSITORY_ROOT,
     formal: bool = False,
+    checks_from: str = "tool",
 ) -> dict[str, Any]:
+    """Run every sample's checks against ``target``.
+
+    ``checks_from="tool"`` (default) runs the assertions of the manifest's own checkout
+    (the candidate's fix assertions) against the target's code, so the old baseline and the
+    candidate answer the same assertions. ``"target"`` runs the target's own same-named
+    tests, which in an old checkout may be older, weaker assertions; the result says so.
+    """
+    if checks_from not in CHECK_SOURCES:
+        raise ManifestError(f"checks_from 必须是 {list(CHECK_SOURCES)}")
     report, summary = validate_manifest(manifest_repository)
     if not report.ok:
         raise ManifestError("清单校验失败，不能运行：" + "；".join(report.errors[:5]))
@@ -602,15 +652,23 @@ def run_checks(
     for entry in manifest["samples"]:
         content = load_json(sample_root / entry["path"])
         plan[entry["id"]] = [str(n) for n in content.get("checks", [])]
-    existing = sorted({n for nodes in plan.values() for n in nodes if _test_exists(target, n)})
+    all_nodes = sorted({n for nodes in plan.values() for n in nodes})
+    assertions_root = manifest_repository if checks_from == "tool" else target
+    files = _check_files(all_nodes)
     outcomes: dict[str, tuple[str, float]] = {}
     pytest_exit: int | None = None
-    if existing:
-        with tempfile.TemporaryDirectory(prefix="p4-baseline-") as scratch:
-            junit = Path(scratch) / "junit.xml"
+    with tempfile.TemporaryDirectory(prefix="p4-baseline-") as scratch_name:
+        scratch = Path(scratch_name)
+        if checks_from == "tool" and (target / "tests").is_dir():
+            run_root = _overlay(target, manifest_repository, scratch)
+        else:
+            run_root = target
+        existing = [n for n in all_nodes if _test_exists(run_root, n)]
+        if existing:
+            junit = scratch / "junit.xml"
             environment = {
                 **os.environ,
-                "PYTHONPATH": os.pathsep.join([str(target / "backend" / "src"), str(target)]),
+                "PYTHONPATH": os.pathsep.join([str(target / "backend" / "src"), str(run_root)]),
             }
             environment.pop("AIWEBNOVEL_DATABASE_URL", None)
             completed = subprocess.run(
@@ -622,13 +680,13 @@ def run_checks(
                     "-p",
                     "no:cacheprovider",
                     "-c",
-                    str(target / "tests" / "pytest.ini"),
+                    str(run_root / "tests" / "pytest.ini"),
                     "--rootdir",
-                    str(target),
+                    str(run_root),
                     f"--junitxml={junit}",
                     *existing,
                 ],
-                cwd=target,
+                cwd=run_root,
                 env=environment,
                 capture_output=True,
                 text=True,
@@ -638,26 +696,29 @@ def run_checks(
             pytest_exit = completed.returncode
             if junit.is_file():
                 outcomes = _junit_outcomes(junit)
-    results: dict[str, Any] = {}
-    for sample_id, nodes in plan.items():
-        checks = []
-        for nodeid in nodes:
-            if not _test_exists(target, nodeid):
-                checks.append({"nodeid": nodeid, "outcome": "missing", "seconds": 0.0})
-                continue
-            matched = _match(nodeid, outcomes)
-            if not matched:
-                checks.append({"nodeid": nodeid, "outcome": "fail", "seconds": 0.0})
-                continue
-            worst = "fail" if any(o == "fail" for o, _ in matched) else matched[0][0]
-            checks.append(
-                {
-                    "nodeid": nodeid,
-                    "outcome": worst,
-                    "seconds": round(sum(s for _, s in matched), 3),
-                }
-            )
-        results[sample_id] = {"status": _status(checks), "checks": checks}
+        results: dict[str, Any] = {}
+        for sample_id, nodes in plan.items():
+            checks = []
+            for nodeid in nodes:
+                if not _test_exists(run_root, nodeid):
+                    checks.append({"nodeid": nodeid, "outcome": "missing", "seconds": 0.0})
+                    continue
+                matched = _match(nodeid, outcomes)
+                if not matched:
+                    # Collected nothing: an import or collection error counts as failing.
+                    checks.append(
+                        {"nodeid": nodeid, "outcome": "fail", "seconds": 0.0, "collected": False}
+                    )
+                    continue
+                worst = "fail" if any(o == "fail" for o, _ in matched) else matched[0][0]
+                checks.append(
+                    {
+                        "nodeid": nodeid,
+                        "outcome": worst,
+                        "seconds": round(sum(s for _, s in matched), 3),
+                    }
+                )
+            results[sample_id] = {"status": _status(checks), "checks": checks}
     head, tree, dirty = _revision(target)
     return {
         "tool_version": TOOL_VERSION,
@@ -666,6 +727,8 @@ def run_checks(
         "manifest_version": summary["manifest_version"],
         "manifest_digest": summary["manifest_digest"],
         "baseline_sha": summary["baseline_sha"],
+        "checks_from": checks_from,
+        "checks_sha256": _files_sha256(assertions_root, files),
         "target": {"head": head, "tree": tree, "dirty": dirty},
         "environment": {
             "python": platform.python_version(),
@@ -785,6 +848,8 @@ def compare_runs(
 ) -> dict[str, Any]:
     if old.get("manifest_digest") != new.get("manifest_digest"):
         raise ManifestError("两次结果来自不同的样本清单，不可比较")
+    if old.get("checks_sha256") != new.get("checks_sha256"):
+        raise ManifestError("两次结果使用的断言文件不同，不可比较（请用同一份候选断言重跑）")
     sample_root = repository / SAMPLE_ROOT_RELATIVE
     manifest = load_json(sample_root / MANIFEST_NAME)
     if canonical_sha256(manifest) != new["manifest_digest"]:
@@ -826,6 +891,8 @@ def compare_runs(
     return {
         "tool_version": TOOL_VERSION,
         "manifest_digest": new["manifest_digest"],
+        "checks_from": new.get("checks_from"),
+        "checks_sha256": new.get("checks_sha256"),
         "old": {"label": old.get("label"), "target": old.get("target")},
         "new": {"label": new.get("label"), "target": new.get("target")},
         "rows": rows,
@@ -915,6 +982,13 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument("--out", required=True)
     run.add_argument("--python", default=sys.executable)
     run.add_argument("--formal", action="store_true")
+    run.add_argument(
+        "--checks-from",
+        choices=CHECK_SOURCES,
+        default="tool",
+        help="tool: this checkout's assertions on the target code (default); "
+        "target: the target's own same-named tests",
+    )
     hash_ = commands.add_parser("hash", help="canonical SHA-256 of a JSON file, for a new entry")
     hash_.add_argument("file")
     compare = commands.add_parser("compare")
@@ -966,6 +1040,7 @@ def main(argv: list[str] | None = None) -> int:
                 label=arguments.label,
                 python=arguments.python,
                 formal=arguments.formal,
+                checks_from=arguments.checks_from,
             )
             write_result(payload, out)
             counts: dict[str, int] = {}

@@ -334,11 +334,11 @@ def test_history_reports_missing_git_instead_of_passing(tool: ModuleType, repo: 
 # --------------------------------------------------------------------------- run / compare
 
 
-def test_run_against_a_checkout_without_the_fix_assertions_reports_missing(
+def test_run_against_a_checkout_without_the_tests_reports_missing(
     tool: ModuleType, tmp_path: Path
 ) -> None:
     old_checkout = tmp_path / "old"
-    (old_checkout / "tests").mkdir(parents=True)
+    old_checkout.mkdir()
 
     payload = tool.run_checks(old_checkout, label="baseline", python=sys.executable)
 
@@ -348,6 +348,79 @@ def test_run_against_a_checkout_without_the_fix_assertions_reports_missing(
     assert all(statuses[s] == "missing" for s in _A_TO_L)
     assert statuses["P4-H01"] == "not_automated"
     assert payload["target"]["head"] is None
+
+
+def _fake_pytest(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, passing: set[str]
+) -> list[dict[str, Any]]:
+    """Replace the pytest subprocess: write a JUnit file marking ``passing`` node ids."""
+    calls: list[dict[str, Any]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[0] == "git":
+            raise FileNotFoundError("git")  # the temporary checkout is not a repository
+        calls.append({"command": command, **kwargs})
+        junit = next(a for a in command if a.startswith("--junitxml=")).split("=", 1)[1]
+        cases = []
+        for nodeid in (a for a in command if "::" in a):
+            module, name = nodeid.split("::", 1)
+            classname = module.removesuffix(".py").replace("/", ".")
+            body = "" if nodeid in passing else "<failure/>"
+            cases.append(
+                f'<testcase classname="{classname}" name="{name}" time="0.1">{body}</testcase>'
+            )
+        Path(junit).write_text(
+            "<testsuites><testsuite>" + "".join(cases) + "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(command, 1, "", "")
+
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    return calls
+
+
+def test_default_run_uses_the_candidate_assertions_on_the_old_code(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_checkout = tmp_path / "old"
+    (old_checkout / "backend" / "src").mkdir(parents=True)
+    (old_checkout / "tests" / "backend").mkdir(parents=True)
+    # The old checkout has a same-named but older test; it must not be the one that runs.
+    (old_checkout / "tests" / "backend" / "test_chapter_drafts.py").write_text(
+        "def test_adopt_one_segment_then_whole_draft_idempotently():\n    pass\n",
+        encoding="utf-8",
+    )
+    d_check = (
+        "tests/backend/test_chapter_drafts.py::test_adopt_one_segment_then_whole_draft_idempotently"
+    )
+    seen: dict[str, str] = {}
+    calls = _fake_pytest(tool, monkeypatch, passing={d_check})
+    real_overlay = tool._overlay
+
+    def spy(target: Path, assertions: Path, scratch: Path) -> Path:
+        root: Path = real_overlay(target, assertions, scratch)
+        seen["test"] = (root / "tests/backend/test_chapter_drafts.py").read_text(encoding="utf-8")
+        seen["backend"] = str((root / "backend").resolve())
+        return root
+
+    monkeypatch.setattr(tool, "_overlay", spy)
+
+    payload = tool.run_checks(old_checkout, label="baseline", python=sys.executable)
+
+    assert seen["test"] == (_REPOSITORY_ROOT / "tests/backend/test_chapter_drafts.py").read_text(
+        encoding="utf-8"
+    )
+    assert seen["backend"] == str((old_checkout / "backend").resolve())
+    assert calls[0]["env"]["PYTHONPATH"].startswith(str(old_checkout / "backend" / "src"))
+    assert payload["checks_from"] == "tool"
+    assert payload["results"]["P4-D"]["status"] == "pass"
+    assert payload["results"]["P4-A"]["status"] == "fail"
+    target_own = tool.run_checks(
+        old_checkout, label="baseline-own", python=sys.executable, checks_from="target"
+    )
+    assert target_own["checks_sha256"] != payload["checks_sha256"]
+    assert target_own["results"]["P4-A"]["status"] == "missing"
+    assert target_own["results"]["P4-D"]["status"] == "pass"
 
 
 def test_junit_outcomes_and_parametrized_matching(tool: ModuleType, tmp_path: Path) -> None:
@@ -377,6 +450,7 @@ def _payload(tool: ModuleType, label: str, statuses: dict[str, str]) -> dict[str
         "label": label,
         "formal": False,
         "manifest_digest": summary["manifest_digest"],
+        "checks_sha256": "c" * 64,
         "target": {"head": label},
         "results": {
             e["id"]: {"status": statuses.get(e["id"], "not_automated"), "checks": []}
@@ -411,11 +485,14 @@ def test_compare_shows_transitions_keeps_original_observations_and_checks_thresh
     assert results["p4-01.regression.fix_assertions_pass"] == "FAIL"
 
 
-def test_compare_refuses_different_sample_sets(tool: ModuleType) -> None:
+def test_compare_refuses_different_sample_sets_or_assertions(tool: ModuleType) -> None:
     old = _payload(tool, "baseline", {})
     new = _payload(tool, "candidate", {}) | {"manifest_digest": "0" * 64}
     with pytest.raises(tool.ManifestError, match="不同的样本清单"):
         tool.compare_runs(old, new, _REPOSITORY_ROOT)
+    other_assertions = _payload(tool, "candidate", {}) | {"checks_sha256": "d" * 64}
+    with pytest.raises(tool.ManifestError, match="断言文件不同"):
+        tool.compare_runs(old, other_assertions, _REPOSITORY_ROOT)
 
 
 def test_results_never_overwrite_files_or_land_in_the_sample_folder(
