@@ -16,6 +16,7 @@
 | `longform_eval.ps1 -WorkRoot <根> [-Scale small\|full]` | RF-16 长篇规模评测（隔离数据+本地假模型）；默认 small 冒烟，契约结论只来自 full。 |
 | `python scripts/p4_baseline.py validate\|select\|run\|compare\|hash` | P4-01 基准样本清单：校验哈希与登记、用同一份断言对照旧版和候选版；不调用模型。见 [P4 实施记录](../docs/product/P4_VALIDATION.md#p4-01)。 |
 | `python scripts/p4_effect.py validate\|check-plan\|preflight\|run\|self-test\|blind-export\|judge\|reveal\|record-metrics\|report` | P4-03 创作效果对照：登记计划与作者授权后，才在独立测试副本经现有网关、预估与严格预算运行；随机匿名盲评与报告。`self-test` 只用假模型，不代表创作效果。见 [P4 实施记录](../docs/product/P4_VALIDATION.md#p4-03)。 |
+| `python scripts/p4_completion.py points\|template\|validate-record\|report\|self-test` | P4-04 从连续章节到完结：五个观察点的证据定义；从一本书的数据库副本**只读**生成观察报告（开篇承诺 ↔ 结局 ↔ 有意留白对照、伏笔兑现、改早章、长期重复粗算、作者纠错频次、返工与费用曲线）与四项结论；作者记录格式（读者反馈默认关闭）。不调用模型，拒绝正式数据目录。`self-test` 是合成数据自检，不代表作品质量。见 [P4 实施记录](../docs/product/P4_VALIDATION.md#p4-04)。 |
 
 启动服务保持在前台，使用 `Ctrl+C` 停止；脚本核对 PID 和启动时间，只终止自己启动的进程。服务只绑定环回地址。
 
