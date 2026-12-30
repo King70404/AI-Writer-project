@@ -1052,6 +1052,13 @@ class MaterialSelectionService:
                     source = (
                         "open_actions" if state.attribute == "promise" else "character_situation"
                     )
+                    # P4-02: a change that begins at this very time point or in this chapter
+                    # (the same scene) outranks older standing states of the same person;
+                    # otherwise a long book's many older states crowd it out of the budget.
+                    began = events.get(state.start_event_id or "")
+                    fresh = began is not None and (
+                        began.id == point.id or began.chapter_id == point.chapter_id
+                    )
                     work.candidates.append(
                         _Candidate(
                             key=f"state:{state.id}",
@@ -1063,8 +1070,10 @@ class MaterialSelectionService:
                             else text,
                             reason="本场时点仍有效的承诺"
                             if source == "open_actions"
+                            else "本场刚发生的处境变化"
+                            if fresh
                             else "本场时点生效的处境",
-                            priority=4 if pov else 2,
+                            priority=(4 if pov else 2) + fresh,
                             references=((state.id, state.revision_id),),
                             matched_terms=words_in(state.label + state.value),
                         )
