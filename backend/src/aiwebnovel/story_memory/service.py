@@ -793,7 +793,13 @@ class StoryMemoryService:
                 ReviewRecallOmission(
                     id=fact_id,
                     title=title,
-                    reason=(reason if reason in ("excluded", "same_name_other") else "budget"),
+                    reason=(
+                        "excluded"
+                        if reason == "excluded"
+                        else "same_name_other"
+                        if reason == "same_name_other"
+                        else "budget"
+                    ),
                 )
                 for fact_id, title, reason in outcome.omitted[:RECALL_EXPLANATION_LIMIT]
             ],

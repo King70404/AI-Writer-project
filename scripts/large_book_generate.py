@@ -145,7 +145,9 @@ class Builder:
             raise RuntimeError(f"{method} {path} -> {response.status_code}: {response.text[:200]}")
         return response
 
-    def write(self, method: str, path: str, body: dict[str, Any], expected: int = 200, **kw: Any):
+    def write(
+        self, method: str, path: str, body: dict[str, Any], expected: int = 200, **kw: Any
+    ) -> Any:
         headers = {**self.headers, **kw.pop("headers", {})}
         return self.call(method, path, expected, json=body, headers=headers, **kw)
 
@@ -422,7 +424,7 @@ class Builder:
 
 def _stored(
     ids: Ids, kind: str, project: str, entity: str, version: int, now: str, **document: Any
-):
+) -> dict[str, Any]:
     return {
         "kind": kind,
         "id": entity,

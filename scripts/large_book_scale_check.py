@@ -208,7 +208,9 @@ class Check:
         self.selections: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------ http
-    def call(self, method: str, path: str, expected: int | None = 200, timing: str = "", **kw):
+    def call(
+        self, method: str, path: str, expected: int | None = 200, timing: str = "", **kw: Any
+    ) -> Any:
         started = time.perf_counter()
         response = self.client.request(method, path, **kw)
         if timing:
@@ -217,7 +219,9 @@ class Check:
             raise CheckError(f"{method} {path} -> {response.status_code}: {response.text[:300]}")
         return response
 
-    def write(self, method: str, path: str, body: Any, expected: int | None = 200, **kw: Any):
+    def write(
+        self, method: str, path: str, body: Any, expected: int | None = 200, **kw: Any
+    ) -> Any:
         headers = {**self.headers, **kw.pop("headers", {})}
         return self.call(method, path, expected, json=body, headers=headers, **kw)
 
@@ -275,13 +279,13 @@ class Check:
         return str(self.server.calls[-1]["text"])
 
     # ------------------------------------------------------------------ requests
-    def prepare(self, chapter: str, event: str | None, timing: str = "context_prepare"):
+    def prepare(self, chapter: str, event: str | None, timing: str = "context_prepare") -> Any:
         body: dict[str, Any] = {"profile_id": PROFILE, "instruction": "继续本章"}
         if event is not None:
             body["story_event_id"] = event
         return self.write("POST", f"/api/v1/chapters/{chapter}/ai/runs", body, None, timing=timing)
 
-    def generate(self, chapter: str, run_id: str, expected: int | None = 200):
+    def generate(self, chapter: str, run_id: str, expected: int | None = 200) -> Any:
         response = self.write(
             "POST", f"/api/v1/chapters/{chapter}/ai/runs/{run_id}/generate", {}, expected
         )
@@ -290,9 +294,10 @@ class Check:
 
     def preview(self, chapter: str, event: str | None = None) -> dict[str, Any]:
         body = {} if event is None else {"story_event_id": event}
-        return self.write(
+        result: dict[str, Any] = self.write(
             "POST", f"/api/v1/chapters/{chapter}/material-selection/preview", body
         ).json()
+        return result
 
     # ------------------------------------------------------------------ scale
     def scale(self) -> None:
@@ -347,9 +352,10 @@ class Check:
         return int(row[0])
 
     def records_page(self, **params: Any) -> dict[str, Any]:
-        return self.call(
+        result: dict[str, Any] = self.call(
             "GET", f"/api/v1/projects/{self.project}/story-records", params=params
         ).json()
+        return result
 
     # ------------------------------------------------------------------ memory
     def checkpoint(self, item: dict[str, Any], label: str = "memory") -> dict[str, Any]:
@@ -516,12 +522,18 @@ class Check:
         }
 
     def index(self) -> dict[str, Any]:
-        return self.call("GET", f"/api/v1/projects/{self.project}/story-index").json()
+        result: dict[str, Any] = self.call(
+            "GET", f"/api/v1/projects/{self.project}/story-index"
+        ).json()
+        return result
 
     def index_action(self, action: str, **body: Any) -> dict[str, Any]:
         version = self.index()["version"]
         path = f"/api/v1/projects/{self.project}/story-index/{action}"
-        return self.write("POST", path, {"expected_version": version, **body}).json()
+        result: dict[str, Any] = self.write(
+            "POST", path, {"expected_version": version, **body}
+        ).json()
+        return result
 
     def index_phase(self) -> None:
         raw = dict(self.selections)
@@ -614,22 +626,24 @@ class Check:
 
     # ------------------------------------------------------------------ changes
     def impact(self, key: str) -> dict[str, Any]:
-        return self.call(
+        result: dict[str, Any] = self.call(
             "GET", f"/api/v1/projects/{self.project}/story-impact", params={"key": key}
         ).json()
+        return result
 
     def content(self, chapter: str) -> Any:
         return self.call("GET", f"/api/v1/chapters/{chapter}/content")
 
     def save(self, chapter: str, text: str, timing: str = "") -> dict[str, Any]:
         current = self.content(chapter)
-        return self.write(
+        result: dict[str, Any] = self.write(
             "PUT",
             f"/api/v1/chapters/{chapter}/content",
             {"content": text},
             headers={"If-Match": current.headers["etag"]},
             timing=timing,
         ).json()
+        return result
 
     def citers(self, index: int, sentence: int | None = None) -> set[str]:
         """Records citing chapter ``index`` (optionally quoting its sentence ``sentence``).
@@ -1369,7 +1383,9 @@ def metric_values(data: dict[str, Any], checks: dict[str, dict[str, Any]]) -> di
     return values
 
 
-def evaluate_thresholds(values: dict[str, Any], repository: Path = REPOSITORY_ROOT) -> list:
+def evaluate_thresholds(
+    values: dict[str, Any], repository: Path = REPOSITORY_ROOT
+) -> list[dict[str, Any]]:
     path = repository / "sample_data" / "p4" / "thresholds.json"
     registrations = json.loads(path.read_text(encoding="utf-8"))["registrations"]
     latest: dict[str, dict[str, Any]] = {}
