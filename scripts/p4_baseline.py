@@ -657,6 +657,7 @@ def run_checks(
     files = _check_files(all_nodes)
     outcomes: dict[str, tuple[str, float]] = {}
     pytest_exit: int | None = None
+    pytest_tail: list[str] = []
     with tempfile.TemporaryDirectory(prefix="p4-baseline-") as scratch_name:
         scratch = Path(scratch_name)
         if checks_from == "tool" and (target / "tests").is_dir():
@@ -679,6 +680,8 @@ def run_checks(
                     "-q",
                     "-p",
                     "no:cacheprovider",
+                    "--continue-on-collection-errors",
+                    "-rfE",
                     "-c",
                     str(run_root / "tests" / "pytest.ini"),
                     "--rootdir",
@@ -694,6 +697,7 @@ def run_checks(
                 check=False,
             )
             pytest_exit = completed.returncode
+            pytest_tail = _summary_lines(completed.stdout)
             if junit.is_file():
                 outcomes = _junit_outcomes(junit)
         results: dict[str, Any] = {}
@@ -735,9 +739,21 @@ def run_checks(
             "platform": platform.platform(),
         },
         "pytest_exit": pytest_exit,
+        "pytest_summary": pytest_tail,
         "started_at": datetime.now(UTC).isoformat(),
         "results": results,
     }
+
+
+def _summary_lines(output: str, limit: int = 40) -> list[str]:
+    """The short test summary (FAILED/ERROR lines) only; the samples are synthetic, and
+    nothing beyond test ids and exception names is kept."""
+    lines = [
+        line[:300]
+        for line in output.splitlines()
+        if line.startswith(("FAILED ", "ERROR ")) or (line.startswith("=") and "passed" in line)
+    ]
+    return lines[-limit:]
 
 
 def _status(checks: list[dict[str, Any]]) -> str:
