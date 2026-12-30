@@ -15,6 +15,7 @@
 | `author_backup.ps1 <命令> -DataRoot <根>`  | 作者备份创建/列出/校验/恢复为新副本；必须显式给数据根。 |
 | `longform_eval.ps1 -WorkRoot <根> [-Scale small\|full]` | RF-16 长篇规模评测（隔离数据+本地假模型）；默认 small 冒烟，契约结论只来自 full。 |
 | `python scripts/p4_baseline.py validate\|select\|run\|compare\|hash` | P4-01 基准样本清单：校验哈希与登记、用同一份断言对照旧版和候选版；不调用模型。见 [P4 实施记录](../docs/product/P4_VALIDATION.md#p4-01)。 |
+| `python scripts/p4_effect.py validate\|check-plan\|preflight\|run\|self-test\|blind-export\|judge\|reveal\|record-metrics\|report` | P4-03 创作效果对照：登记计划与作者授权后，才在独立测试副本经现有网关、预估与严格预算运行；随机匿名盲评与报告。`self-test` 只用假模型，不代表创作效果。见 [P4 实施记录](../docs/product/P4_VALIDATION.md#p4-03)。 |
 
 启动服务保持在前台，使用 `Ctrl+C` 停止；脚本核对 PID 和启动时间，只终止自己启动的进程。服务只绑定环回地址。
 
