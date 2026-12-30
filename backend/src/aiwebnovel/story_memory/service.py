@@ -25,6 +25,7 @@ from aiwebnovel.ai_writing.application.workflow_models import ModelSnapshot, Wor
 from aiwebnovel.ai_writing.errors import AIProviderUnavailable, AISelectionBudgetConflict
 from aiwebnovel.ai_writing.scene_goal import SceneTargetRecord
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.read_scope import memo
 from aiwebnovel.novel_structure.application.models import ChapterContentSnapshot, ChapterSnapshot
 from aiwebnovel.novel_structure.application.queries import (
     GetChapterContentQuery,
@@ -229,6 +230,12 @@ class StoryMemoryService:
         )
 
     def _chapters(self, project_id: str) -> tuple[ChapterSnapshot, ...]:
+        return memo(
+            ("story_memory.chapters", id(self), project_id),
+            lambda: self._read_chapters(project_id),
+        )
+
+    def _read_chapters(self, project_id: str) -> tuple[ChapterSnapshot, ...]:
         return tuple(
             chapter
             for volume in self._structure.list_volumes(ListVolumesQuery(project_id))
@@ -272,7 +279,12 @@ class StoryMemoryService:
             if item.status == "confirmed" and not item.stale and earlier(item)
         ]
         excluded_total = sum(item.id in excluded for item in eligible)
-        related = [item for item in eligible if item.id not in excluded and item.id not in pinned]
+        other_things = frozenset() if focus is None else focus.other_things
+        related = [
+            item
+            for item in eligible
+            if item.id not in excluded and item.id not in pinned and item.id not in other_things
+        ]
         # Character n-gram overlap is deterministic and inspectable. Recency breaks ties;
         # explicit author confirmation remains the eligibility requirement.
         query = set(
@@ -382,6 +394,10 @@ class StoryMemoryService:
             if problem is not None:
                 blocked = True
                 omitted.append((fact_id, None if pin is None else pin.title, problem))
+        # Listed before budget omissions so the explanation (first 100) always shows them.
+        for item in eligible:
+            if item.id in other_things and item.id not in excluded and item.id not in pinned:
+                omitted.append((item.id, item.title, "same_name_other"))
         for item in related:
             if not admit(item, "related"):
                 omitted_total += 1
@@ -432,6 +448,14 @@ class StoryMemoryService:
         self, project_id: str
     ) -> tuple[tuple[Fact, ...], tuple[ChapterSnapshot, ...]]:
         """All latest facts of a visible project with source staleness, plus chapter order."""
+        return memo(
+            ("story_memory.project_facts", id(self), project_id),
+            lambda: self._project_facts(project_id),
+        )
+
+    def _project_facts(
+        self, project_id: str
+    ) -> tuple[tuple[Fact, ...], tuple[ChapterSnapshot, ...]]:
         items = self._repository.list(project_id)
         chapters = self._chapters(project_id)
         revisions = {item.chapter_id: item.current_revision_id for item in chapters}
@@ -769,7 +793,13 @@ class StoryMemoryService:
                 ReviewRecallOmission(
                     id=fact_id,
                     title=title,
-                    reason="excluded" if reason == "excluded" else "budget",
+                    reason=(
+                        "excluded"
+                        if reason == "excluded"
+                        else "same_name_other"
+                        if reason == "same_name_other"
+                        else "budget"
+                    ),
                 )
                 for fact_id, title, reason in outcome.omitted[:RECALL_EXPLANATION_LIMIT]
             ],

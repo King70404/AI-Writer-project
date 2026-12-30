@@ -60,10 +60,15 @@ class RecallFocus:
     the chapter title, summary, plan and scene goal to the manuscript tail for the n-gram
     overlap, so an empty chapter still has something to match. Pins and exclusions still
     win; nothing here needs a semantic index.
+
+    P4-02: ``other_things`` are facts linked only to a retrieval term that shares a name with
+    the term the request points at (同名异物). They are left out of the ordinary ranking, so
+    the other thing never comes back as background filler; an author pin still wins.
     """
 
     fact_matches: Mapping[str, tuple[int, tuple[str, ...]]]
     query_text: str = ""
+    other_things: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +205,7 @@ class ReviewRecallOmission(Document):
 
     id: Identifier
     title: str | None = Field(default=None, max_length=1000)
-    reason: Literal["excluded", "budget"]
+    reason: Literal["excluded", "budget", "same_name_other"]
 
 
 class ReviewRecall(Document):

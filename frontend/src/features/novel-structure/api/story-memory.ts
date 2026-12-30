@@ -69,7 +69,7 @@ export interface ReviewRecall {
   readonly omitted: readonly {
     readonly id: string;
     readonly title: string | null;
-    readonly reason: "excluded" | "budget";
+    readonly reason: "excluded" | "budget" | "same_name_other";
   }[];
   readonly omitted_total: number;
   readonly excluded_total: number;
@@ -215,7 +215,11 @@ export function parseReviewRecall(
       return {
         id: id(omission.id),
         title: omission.title === null ? null : str(omission.title),
-        reason: oneOf(omission.reason, ["excluded", "budget"] as const),
+        reason: oneOf(omission.reason, [
+          "excluded",
+          "budget",
+          "same_name_other",
+        ] as const),
       };
     }),
     omitted_total: number(item.omitted_total),

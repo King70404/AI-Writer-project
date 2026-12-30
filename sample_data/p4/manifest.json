@@ -790,6 +790,29 @@
         "P3-05",
         "P3-06"
       ]
+    },
+    {
+      "id": "P4-C1M-SCALE",
+      "kind": "corpus",
+      "title": "百万字工程验收样本（#scale，P4-02）",
+      "path": "corpora/C1M-SCALE.json",
+      "content_sha256": "433e708af5a458b5537263ee2b6d694b1d903052c42e6e7b3cf4f0e3f0fc5c0a",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港）",
+        "pov": "不适用",
+        "scene_type": "全书",
+        "scale": "1m"
+      },
+      "generator": {
+        "kind": "script",
+        "script": "scripts/large_book_generate.py",
+        "seed": 20261230,
+        "note": "--scale-scenarios；正文确定，记录 ID 由种子派生"
+      },
+      "tasks": [
+        "P4-02"
+      ]
     }
   ]
 }

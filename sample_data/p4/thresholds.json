@@ -34,6 +34,208 @@
           "samples": ["P4-X1", "P4-X3", "P4-X4", "P4-P3-METHOD", "P4-C100K-SMALL"]
         }
       ]
+    },
+    {
+      "registration_id": "p4-02-r1",
+      "registered_at": "2026-12-30T22:42:00+08:00",
+      "registered_on_commit": "a67deea508220b863b8d55b1a99f0bf856df395c",
+      "registered_by": "P4-02 开发代理；数值取 LONGFORM_CREATION_ACCEPTANCE.md #scale 首版建议值，未放宽",
+      "scope": "仅工程：百万字合成样本 P4-C1M-SCALE 的规模、记忆、预算、修改、可靠性与 Windows 作者等待。潜在影响查全/误报、非必需证据查全/误召与字符开销只报告不设门槛。不含文笔、效率、作者获益或读者反馈。windows.* 只在 Windows 目标设备测量，Linux 结果不计入。",
+      "first_formal_measurement": null,
+      "metrics": [
+        {
+          "id": "p4-02.scale.volumes",
+          "description": "卷数",
+          "measure": "scale.volumes",
+          "direction": "min",
+          "value": 10,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.chapters",
+          "description": "章数",
+          "measure": "scale.chapters",
+          "direction": "min",
+          "value": 400,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.non_whitespace_characters",
+          "description": "非空白正文字符数",
+          "measure": "scale.non_whitespace_characters",
+          "direction": "min",
+          "value": 1000000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.fact",
+          "description": "事实条数",
+          "measure": "scale.fact",
+          "direction": "min",
+          "value": 6000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.event",
+          "description": "事件条数",
+          "measure": "scale.event",
+          "direction": "min",
+          "value": 3000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.state",
+          "description": "人物状态条数",
+          "measure": "scale.state",
+          "direction": "min",
+          "value": 4000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.goal_boundary",
+          "description": "边界组目标数（超过 500）",
+          "measure": "scale.goal_boundary",
+          "direction": "min",
+          "value": 501,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.thread_boundary",
+          "description": "边界组伏笔数（超过 1,000）",
+          "measure": "scale.thread_boundary",
+          "direction": "min",
+          "value": 1001,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.scale.checkpoints_per_volume",
+          "description": "每卷预设记忆检查点数（取最少的一卷）",
+          "measure": "scale.checkpoints_per_volume",
+          "direction": "min",
+          "value": 10,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.memory.required_evidence_delivery",
+          "description": "必需证据在可容纳的受控请求最终发送文本中的送达率",
+          "measure": "memory.required_evidence_delivery",
+          "direction": "min",
+          "value": 1.0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.memory.restricted_leaks",
+          "description": "受限信息出现在最终发送文本中的次数",
+          "measure": "memory.restricted_leaks",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.memory.unknown_not_flagged",
+          "description": "无解场景未提示冲突或未知的数量",
+          "measure": "memory.unknown_not_flagged",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.memory.checkpoint_failures",
+          "description": "未通过的记忆检查点数（含同名异物、近章干扰、同场景状态、溢出须拒绝并给拆分方案）",
+          "measure": "memory.checkpoint_failures",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.budget.unauthorised_cost",
+          "description": "未授权的模型请求、回执与费用",
+          "measure": "budget.unauthorised_cost",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.budget.fixed_material_lost",
+          "description": "可容纳请求中因前面长资料而丢失的固定资料条数",
+          "measure": "budget.fixed_material_lost",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.changes.direct_missed",
+          "description": "改早章后已知直接依赖的遗漏数",
+          "measure": "changes.direct_missed",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.changes.unrelated_outdated",
+          "description": "明确无关项被标为失效（锁死）的数量",
+          "measure": "changes.unrelated_outdated",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.changes.failures",
+          "description": "八类修改场景中未通过的数量",
+          "measure": "changes.failures",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.reliability.text_history_diff",
+          "description": "重启/恢复后正文及历史摘要校验差异",
+          "measure": "reliability.text_history_diff",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.reliability.receipts_duplicated",
+          "description": "计量与回执重复（回执数与模型调用数、调用数与显式发送数之差）",
+          "measure": "reliability.receipts_duplicated",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.reliability.failures",
+          "description": "可靠性检查未通过的数量",
+          "measure": "reliability.failures",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.windows.chapter_save_p95_ms",
+          "description": "Windows 目标设备正文保存 p95（毫秒，不含模型网络时间）",
+          "measure": "windows.chapter_save_p95_ms",
+          "direction": "max",
+          "value": 1000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.windows.chapter_open_p95_ms",
+          "description": "Windows 目标设备打开章节 p95（毫秒）",
+          "measure": "windows.chapter_open_p95_ms",
+          "direction": "max",
+          "value": 2000,
+          "samples": ["P4-C1M-SCALE"]
+        },
+        {
+          "id": "p4-02.windows.context_prepare_p95_ms",
+          "description": "Windows 目标设备准备上下文 p95（毫秒，不含模型网络时间）",
+          "measure": "windows.context_prepare_p95_ms",
+          "direction": "max",
+          "value": 3000,
+          "samples": ["P4-C1M-SCALE"]
+        }
+      ]
     }
   ]
 }

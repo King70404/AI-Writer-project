@@ -45,6 +45,7 @@ from aiwebnovel.ai_writing.errors import (
     AISelectionChanged,
 )
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.read_scope import read_scope
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.story_control.character_situation_models import SituationQuery
 from aiwebnovel.story_control.knowledge_models import (
@@ -390,10 +391,20 @@ class MaterialSelectionService:
             result,
             entities,
         )
+        # P4-02: facts linked only to a displaced same-name term are the other thing.
+        displaced = {entity.id for entity, _term in result.displaced}
+        other_things = frozenset(
+            fact_id
+            for entity in entities
+            if entity.id in displaced and not entity.archived
+            for fact_id in entity.fact_ids
+            if fact_id not in matches
+        )
         return (
             RecallFocus(
                 {key: (value.score, value.terms) for key, value in matches.items()},
                 request,
+                other_things,
             ),
             result,
         )
@@ -401,6 +412,11 @@ class MaterialSelectionService:
     # ------------------------------------------------------------------ selection
 
     def select(self, request: SelectionRequest) -> SelectionResult:
+        # P4-02: the selection is read-only; whole-book snapshots are read once for it.
+        with read_scope():
+            return self._select(request)
+
+    def _select(self, request: SelectionRequest) -> SelectionResult:
         chapter_id = request.chapter_id
         control = self._control
         project_id = control._chapter_project(chapter_id)
@@ -1046,6 +1062,13 @@ class MaterialSelectionService:
                     source = (
                         "open_actions" if state.attribute == "promise" else "character_situation"
                     )
+                    # P4-02: a change that begins at this very time point or in this chapter
+                    # (the same scene) outranks older standing states of the same person;
+                    # otherwise a long book's many older states crowd it out of the budget.
+                    began = events.get(state.start_event_id or "")
+                    fresh = began is not None and (
+                        began.id == point.id or began.chapter_id == point.chapter_id
+                    )
                     work.candidates.append(
                         _Candidate(
                             key=f"state:{state.id}",
@@ -1057,8 +1080,10 @@ class MaterialSelectionService:
                             else text,
                             reason="本场时点仍有效的承诺"
                             if source == "open_actions"
+                            else "本场刚发生的处境变化"
+                            if fresh
                             else "本场时点生效的处境",
-                            priority=4 if pov else 2,
+                            priority=(4 if pov else 2) + fresh,
                             references=((state.id, state.revision_id),),
                             matched_terms=words_in(state.label + state.value),
                         )
@@ -1267,6 +1292,7 @@ class MaterialSelectionService:
                 )
             labels = {
                 "excluded": "作者排除",
+                "same_name_other": "同名异物:本次请求按上下文指向另一同名词条",
                 "budget": "事实召回预算不足(24 项 / 10000 字)",
             }
             for fact_id, title, reason in recall.omitted[:100]:
