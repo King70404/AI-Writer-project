@@ -1,0 +1,280 @@
+{
+  "format": "p4-completion-points/1",
+  "title": "P4-04 从连续章节到完结 · 观察点",
+  "source": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md「再看能否连续写到完结」；docs/product/LONGFORM_CREATION_TASKS.md P4-04",
+  "modes": {
+    "auto": "工具从书的现有数据只读计算",
+    "author": "作者填写，工具不判断",
+    "mixed": "工具给出可核对的线索，结论由作者填写"
+  },
+  "points": [
+    {
+      "id": "short_trial",
+      "label": "原创短篇试写",
+      "reach": {
+        "chapters_with_content": 1
+      },
+      "note": "作者用原创短篇试写时观察；不用范文原句、人名与独有情节。",
+      "evidence": [
+        {
+          "id": "short_trial.continuity",
+          "label": "每章承接",
+          "mode": "author",
+          "question": "每章开头是否接住上一章的结果与情绪？"
+        },
+        {
+          "id": "short_trial.first_choice",
+          "label": "人物首次选择与后果",
+          "mode": "author",
+          "question": "主要人物第一次主动选择是什么，后果是否在后文出现？"
+        },
+        {
+          "id": "short_trial.opening_promises",
+          "label": "开篇承诺登记",
+          "mode": "auto",
+          "metric": "opening_promises"
+        },
+        {
+          "id": "short_trial.ending",
+          "label": "短篇结局与开篇承诺对照",
+          "mode": "mixed",
+          "metric": "completion_ledger",
+          "question": "结局是否回应开篇承诺，留白是否有意？"
+        },
+        {
+          "id": "short_trial.author_fixes",
+          "label": "作者手工补设定/纠错频次",
+          "mode": "auto",
+          "metric": "author_fixes"
+        },
+        {
+          "id": "short_trial.cost",
+          "label": "返工与费用",
+          "mode": "auto",
+          "metric": "rework_cost"
+        }
+      ]
+    },
+    {
+      "id": "ten_chapters",
+      "label": "连续十章",
+      "reach": {
+        "chapters_with_content": 10
+      },
+      "evidence": [
+        {
+          "id": "ten_chapters.continuity",
+          "label": "每章承接",
+          "mode": "mixed",
+          "metric": "chapter_continuity",
+          "question": "每章是否承接上一章？工具只列空章与断档，承接质量需作者判断。"
+        },
+        {
+          "id": "ten_chapters.first_choice",
+          "label": "人物首次选择与后果",
+          "mode": "author",
+          "question": "人物首次选择与后果是否成立、是否被后文记住？"
+        },
+        {
+          "id": "ten_chapters.reader_next",
+          "label": "读者为什么想看下一章",
+          "mode": "author",
+          "question": "作者自评：每章结尾给读者的继续理由是什么？（不是读者反馈）"
+        },
+        {
+          "id": "ten_chapters.author_fixes",
+          "label": "作者手工补设定/纠错频次",
+          "mode": "auto",
+          "metric": "author_fixes"
+        },
+        {
+          "id": "ten_chapters.cost",
+          "label": "返工与费用曲线",
+          "mode": "auto",
+          "metric": "rework_cost"
+        }
+      ]
+    },
+    {
+      "id": "c100k",
+      "label": "十万字",
+      "reach": {
+        "non_whitespace_characters": 100000
+      },
+      "evidence": [
+        {
+          "id": "c100k.volume_conflict",
+          "label": "一条完整的卷内矛盾",
+          "mode": "mixed",
+          "metric": "volume_conflicts",
+          "question": "是否有一条卷内矛盾从提出到解决完整成立？"
+        },
+        {
+          "id": "c100k.long_range_payoff",
+          "label": "一次远期伏笔兑现",
+          "mode": "auto",
+          "metric": "foreshadowing"
+        },
+        {
+          "id": "c100k.early_fix",
+          "label": "一次改早章后局部修复",
+          "mode": "mixed",
+          "metric": "early_chapter_fixes",
+          "question": "改早章后，后文是只做了局部修复，还是被迫大改？"
+        },
+        {
+          "id": "c100k.pacing_growth",
+          "label": "节奏与人物成长",
+          "mode": "author",
+          "question": "节奏是否拖沓或过快？人物成长是否有可见的转折？"
+        },
+        {
+          "id": "c100k.repetition",
+          "label": "长期重复句式",
+          "mode": "auto",
+          "metric": "repetition"
+        },
+        {
+          "id": "c100k.cost",
+          "label": "返工与费用曲线",
+          "mode": "auto",
+          "metric": "rework_cost"
+        },
+        {
+          "id": "c100k.author_fixes",
+          "label": "作者手工补设定/纠错频次",
+          "mode": "auto",
+          "metric": "author_fixes"
+        }
+      ]
+    },
+    {
+      "id": "multi_volume_mid",
+      "label": "多卷中期",
+      "reach": {
+        "volumes_with_content": 3
+      },
+      "evidence": [
+        {
+          "id": "multi_volume_mid.exit_return",
+          "label": "重要配角离场再回归",
+          "mode": "mixed",
+          "metric": "supporting_return",
+          "question": "回归的配角是否带着离场期间的变化与理由？"
+        },
+        {
+          "id": "multi_volume_mid.pov_switch",
+          "label": "视角切换",
+          "mode": "mixed",
+          "metric": "viewpoints",
+          "question": "视角切换是否守住了各视角人物知道与不知道的事？"
+        },
+        {
+          "id": "multi_volume_mid.ability_cost",
+          "label": "能力代价",
+          "mode": "author",
+          "question": "能力/资源的代价是否一直被遵守，没有越写越廉价？"
+        },
+        {
+          "id": "multi_volume_mid.cross_volume",
+          "label": "跨卷承诺",
+          "mode": "auto",
+          "metric": "cross_volume_promises"
+        },
+        {
+          "id": "multi_volume_mid.repeated_conflict",
+          "label": "重复冲突",
+          "mode": "mixed",
+          "metric": "repeated_conflicts",
+          "question": "工具列出的相似矛盾是否真的是重复冲突？"
+        },
+        {
+          "id": "multi_volume_mid.regression",
+          "label": "角色退化",
+          "mode": "author",
+          "question": "是否有人物为推剧情而变笨、失去已有能力或忘记已知信息？"
+        },
+        {
+          "id": "multi_volume_mid.drift",
+          "label": "主线漂移",
+          "mode": "mixed",
+          "metric": "mainline_drift",
+          "question": "近期章节是否偏离主线？工具只统计与主线目标有登记关联的章节。"
+        },
+        {
+          "id": "multi_volume_mid.repetition",
+          "label": "长期重复句式",
+          "mode": "auto",
+          "metric": "repetition"
+        },
+        {
+          "id": "multi_volume_mid.author_fixes",
+          "label": "作者手工补设定/纠错频次",
+          "mode": "auto",
+          "metric": "author_fixes"
+        }
+      ]
+    },
+    {
+      "id": "c1m_complete",
+      "label": "百万字完结",
+      "reach": {
+        "non_whitespace_characters": 1000000,
+        "author_declared_complete": true
+      },
+      "evidence": [
+        {
+          "id": "c1m_complete.promise_ledger",
+          "label": "开篇承诺 ↔ 结局 ↔ 有意留白",
+          "mode": "mixed",
+          "metric": "completion_ledger",
+          "question": "逐条确认：兑现是否成立，放弃的是否有意留白？"
+        },
+        {
+          "id": "c1m_complete.protagonist_change",
+          "label": "主角转变",
+          "mode": "author",
+          "question": "主角从开篇到结局的转变是什么，是否有因果基础？"
+        },
+        {
+          "id": "c1m_complete.sublines",
+          "label": "重要支线",
+          "mode": "mixed",
+          "metric": "sublines",
+          "question": "重要支线是否各有去向？"
+        },
+        {
+          "id": "c1m_complete.thread_fates",
+          "label": "伏笔去向",
+          "mode": "auto",
+          "metric": "foreshadowing"
+        },
+        {
+          "id": "c1m_complete.ending_causality",
+          "label": "结局的因果基础",
+          "mode": "author",
+          "question": "结局由哪些前文选择和代价推出？"
+        },
+        {
+          "id": "c1m_complete.author_investment",
+          "label": "作者投入与总成本",
+          "mode": "mixed",
+          "metric": "rework_cost",
+          "question": "作者总投入（小时）与主观负担如何？"
+        },
+        {
+          "id": "c1m_complete.reader_feedback",
+          "label": "实际阅读反馈",
+          "mode": "author",
+          "question": "仅在作者另行授权后收集；默认未授权、未收集。"
+        },
+        {
+          "id": "c1m_complete.author_fixes",
+          "label": "作者手工补设定/纠错频次",
+          "mode": "auto",
+          "metric": "author_fixes"
+        }
+      ]
+    }
+  ]
+}
