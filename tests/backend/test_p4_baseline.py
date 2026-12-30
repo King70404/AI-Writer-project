@@ -342,7 +342,7 @@ def test_run_against_a_checkout_without_the_tests_reports_missing(
 
     payload = tool.run_checks(old_checkout, label="baseline", python=sys.executable)
 
-    assert payload["pytest_exit"] is None  # nothing to run, nothing silently skipped
+    assert payload["pytest_exit"] == {}  # nothing to run, nothing silently skipped
     assert payload["baseline_sha"].startswith("912a0f8")
     statuses = {k: v["status"] for k, v in payload["results"].items()}
     assert all(statuses[s] == "missing" for s in _A_TO_L)
@@ -413,6 +413,10 @@ def test_default_run_uses_the_candidate_assertions_on_the_old_code(
     assert seen["backend"] == str((old_checkout / "backend").resolve())
     assert calls[0]["env"]["PYTHONPATH"].startswith(str(old_checkout / "backend" / "src"))
     assert payload["checks_from"] == "tool"
+    # One pytest process per check file, each with its own exit code.
+    assert len(calls) == len(payload["pytest_exit"]) > 1
+    assert all(sum("::" in a for a in c["command"]) >= 1 for c in calls)
+    assert len({a.split("::")[0] for a in calls[0]["command"] if "::" in a}) == 1
     assert payload["results"]["P4-D"]["status"] == "pass"
     assert payload["results"]["P4-A"]["status"] == "fail"
     target_own = tool.run_checks(

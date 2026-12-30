@@ -656,7 +656,7 @@ def run_checks(
     assertions_root = manifest_repository if checks_from == "tool" else target
     files = _check_files(all_nodes)
     outcomes: dict[str, tuple[str, float]] = {}
-    pytest_exit: int | None = None
+    pytest_exit: dict[str, int] = {}
     pytest_tail: list[str] = []
     with tempfile.TemporaryDirectory(prefix="p4-baseline-") as scratch_name:
         scratch = Path(scratch_name)
@@ -665,13 +665,16 @@ def run_checks(
         else:
             run_root = target
         existing = [n for n in all_nodes if _test_exists(run_root, n)]
-        if existing:
-            junit = scratch / "junit.xml"
-            environment = {
-                **os.environ,
-                "PYTHONPATH": os.pathsep.join([str(target / "backend" / "src"), str(run_root)]),
-            }
-            environment.pop("AIWEBNOVEL_DATABASE_URL", None)
+        environment = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(target / "backend" / "src"), str(run_root)]),
+        }
+        environment.pop("AIWEBNOVEL_DATABASE_URL", None)
+        # One pytest run per file: a module that cannot be collected on old code (or a
+        # node pytest cannot find) must not stop the other files from running.
+        for file_index, check_file in enumerate(_check_files(existing)):
+            nodes = [n for n in existing if n.split("::", 1)[0] == check_file]
+            junit = scratch / f"junit-{file_index}.xml"
             completed = subprocess.run(
                 [
                     python,
@@ -680,14 +683,13 @@ def run_checks(
                     "-q",
                     "-p",
                     "no:cacheprovider",
-                    "--continue-on-collection-errors",
                     "-rfE",
                     "-c",
                     str(run_root / "tests" / "pytest.ini"),
                     "--rootdir",
                     str(run_root),
                     f"--junitxml={junit}",
-                    *existing,
+                    *nodes,
                 ],
                 cwd=run_root,
                 env=environment,
@@ -696,10 +698,10 @@ def run_checks(
                 encoding="utf-8",
                 check=False,
             )
-            pytest_exit = completed.returncode
-            pytest_tail = _summary_lines(completed.stdout)
+            pytest_exit[check_file] = completed.returncode
+            pytest_tail.extend(_summary_lines(completed.stdout))
             if junit.is_file():
-                outcomes = _junit_outcomes(junit)
+                outcomes.update(_junit_outcomes(junit))
         results: dict[str, Any] = {}
         for sample_id, nodes in plan.items():
             checks = []
