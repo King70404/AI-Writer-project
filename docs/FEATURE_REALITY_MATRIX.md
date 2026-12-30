@@ -350,7 +350,7 @@ M7/V1 已验收：本地 Windows 单用户运行、SQLite 持久化、小说/设
 
 ## P4-02 百万字工程验收（分支，未合并）
 
-分支 `codex/p4-02-scale`（基线 `6ff6efb`，即 P4-01；无迁移，不新增表、API、触发器；草稿 PR，base `codex/p4-01-baseline`，未合并、未跑 Windows 门禁与 E2E）。详见 [P4-02 实施记录](product/P4_VALIDATION.md#p4-02)。
+分支 `codex/p4-02-scale`（基线 `6ff6efb`，即 P4-01；无迁移，不新增表、API、触发器；草稿 PR #94，base `codex/p4-01-baseline`，未合并、未跑 Windows 门禁与 E2E）。详见 [P4-02 实施记录](product/P4_VALIDATION.md#p4-02)。
 
 - 已实现：`large_book_generate.py` 增加 `--seed`（记录 ID 可复现）与 `--scale-scenarios`（每卷 13 个预设检查点、500+ 目标与 1,000+ 伏笔边界组，生成器先写真值）；`large_book_scale_check.py` 经真实 FastAPI 与记录最终发送文本的回环假模型，测规模、记忆（禁用语义检索与已建受控索引）、严格预算、八类修改、可靠性，按登记阈值 `p4-02-r1`（首次测量前登记，取验收文档建议值）判定，失败附最小重现入口。样本 `P4-C1M-SCALE` 已登记。产品修复：选材一次读取整书数据（百万字库准备上下文约 33 秒 → 3.6 秒，Linux 参考）；同场景新状态优先；同名异物不再作为背景事实补位（省略原因 `same_name_other`，前端类型同步）。Linux 全量（`03ccd53`）：24 项登记指标中 18 PASS、3 FAIL、3 未测（Windows）；可靠性 7/7，复跑通过；十万字评测 full 13/13 PASS。
 - 未做 / 失败：必需证据送达 0.883（68/77）——第 1–9 卷同场景新状态与补前因被 500+ 目标、1,000+ 伏笔挤出选材预算（设计问题，未修）；固定事实超预算只报 `AI_RECALL_PINS_INVALID`，没有拆分方案（未修）；改早章“可能受影响”查全 0.857（只报告）。Windows 本地界面、p95 耗时、UI 卡顿、峰值内存、旧版升级百万字库、语义检索均未测（需 Windows 本地验证或模型授权）。Linux 上准备上下文 p95 约 4.2 秒，已超过 Windows 建议的 3 秒，需本地确认。只在 Linux 跑了定向测试。
