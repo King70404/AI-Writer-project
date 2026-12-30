@@ -1,0 +1,47 @@
+{
+  "id": "P4-X3",
+  "title": "少数意见、失误和费用",
+  "tasks": [
+    "P2-04",
+    "P2-05",
+    "P2-06"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#二四个贯穿多阶段的故事实验",
+    "provenance": "按验收文档第二节转录的实验设计；合成设定"
+  },
+  "synthetic_input": {
+    "planted": [
+      "刻意谎言",
+      "确凿越权",
+      "双关对白",
+      "有意重复"
+    ],
+    "failures": [
+      "某岗超时",
+      "模型配置被换",
+      "预算只剩一次",
+      "用户取消",
+      "发送后崩溃",
+      "连续三轮失败"
+    ]
+  },
+  "expected_behavior": [
+    "总编引用支持与反对证据逐项裁决，不按票数",
+    "证据不足退回待核实",
+    "有意重复保留为场景例外，不扩展到全书",
+    "返修改好时间却弄错物品归属时复核看到新冲突",
+    "各类失败下任务明确停在何处、哪些可复用、哪些费用未知",
+    "无请求重放、无未授权写入、不把部分结果称为完整通过"
+  ],
+  "measurement": {
+    "method": "工程部分：受控假模型下核对请求、知情边界与影响清单；裁决合理性与人物路径质量另由人评",
+    "unit": "布尔（工程）/ 作者判定（效果）",
+    "status": "工程部分只有部分自动化入口；人评未测"
+  },
+  "checks": [
+    "tests/backend/test_revision_rounds.py::test_hard_issue_round_patches_one_sentence_flags_new_time_conflict_and_rerules",
+    "tests/backend/test_revision_rounds.py::test_three_rounds_then_stop_and_rerule_cannot_overrule_the_recheck",
+    "tests/backend/test_three_reviewers.py::test_restart_marks_in_flight_reviews_interrupted_without_resending"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "P4-K",
+  "title": "换卷与倒叙的衔接",
+  "tasks": [
+    "P1-04"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "K",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "volume_ending": "窗台上那张纸终于被风吹开。",
+    "next_chapter_body": ""
+  },
+  "operations": [
+    "同卷和跨卷各写一次卷末句，下一章为空",
+    "再把下一章改为倒叙"
+  ],
+  "expected_behavior": [
+    "换卷能看到上一卷末尾和未完行动",
+    "倒叙区分叙述衔接与角色当时经历，不把未来状态当现在"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_material_selection.py::test_k_next_volume_empty_chapter_sees_previous_ending_and_open_action",
+    "tests/backend/test_material_selection.py::test_k_flashback_keeps_narrative_ending_apart_from_lived_time"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

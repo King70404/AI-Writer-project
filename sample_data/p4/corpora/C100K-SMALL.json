@@ -1,0 +1,27 @@
+{
+  "id": "P4-C100K-SMALL",
+  "title": "十万字评测缩小样本（RF-16 small）",
+  "source": {
+    "doc": "docs/LONGFORM_EVALUATION.md",
+    "generator": "scripts/longform_eval.py"
+  },
+  "arguments": {
+    "scale": "small"
+  },
+  "fingerprint_method": "longform_eval.sample_fingerprint",
+  "expected_fingerprint": "be8a88e414709440989697d5190818b5cc3221f80218925e85ed6dc69a128f98",
+  "command": "python scripts/longform_eval.py --work-root <自有空目录> --scale small",
+  "expected_behavior": [
+    "按原评测契约的预登记阈值判定（不在此放宽或重登记）"
+  ],
+  "measurement": {
+    "method": "沿用原脚本的报告 JSON/Markdown",
+    "status": "本次未运行完整评测；P4-02 负责扩展与实测"
+  },
+  "notes": [
+    "仅供快速自动测试，结论只来自 full"
+  ],
+  "checks": [
+    "tests/backend/test_longform_eval.py::test_small_scale_run_passes_and_writes_reports"
+  ]
+}

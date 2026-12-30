@@ -1,0 +1,28 @@
+{
+  "id": "P4-P3-METHOD",
+  "title": "P3 方法提炼与验证所用的合成范文、场景与改稿记录",
+  "source": {
+    "doc": "docs/product/P3_WRITING_METHODS.md",
+    "files": [
+      "tests/backend/test_method_validation_trials.py",
+      "tests/backend/test_transferable_methods.py",
+      "tests/backend/test_reference_library.py",
+      "tests/backend/test_reference_mechanics.py",
+      "tests/backend/test_author_edit_learning.py",
+      "tests/backend/test_personal_experience.py",
+      "tests/backend/test_method_trial_contract.py"
+    ]
+  },
+  "extraction_record": "P3-01..P3-06 定向测试中用于范文分析、机制提炼、可迁移方法、改稿学习与个人经验的合成材料（如武侠→悬疑换题材、上船→留岸改稿、码头告别等场景）。已参与方法提炼，不得用于创作效果评测。",
+  "expected_behavior": [
+    "只用于工程回归：方法试验只变一项、来源重合拒绝、盲评后揭晓、作者确认才生效"
+  ],
+  "measurement": {
+    "method": "各文件定向 pytest",
+    "status": "工程回归"
+  },
+  "checks": [
+    "tests/backend/test_method_validation_trials.py::test_only_one_variable_and_same_injection_as_formal_requests",
+    "tests/backend/test_method_validation_trials.py::test_source_overlap_covers_evidence_and_examples"
+  ]
+}

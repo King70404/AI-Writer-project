@@ -1,0 +1,42 @@
+{
+  "id": "P4-I",
+  "title": "切换本步目标场景",
+  "tasks": [
+    "P1-03"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "I",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "scene_1": "码头告别",
+    "scene_2": "甲板夜谈"
+  },
+  "operations": [
+    "在同一规划的两场戏之间切换本步目标"
+  ],
+  "expected_behavior": [
+    "目标字段、提示、必需证据、评审依据及采用关联随之改变",
+    "进度标记有对应场景依据",
+    "作者手动完成可区分"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_scene_goal.py::test_switching_scene_goal_changes_frozen_request_preview_and_send",
+    "tests/backend/test_scene_goal.py::test_progress_needs_scene_linked_adoption_or_explicit_manual_mark"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

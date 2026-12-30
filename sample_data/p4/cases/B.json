@@ -1,0 +1,49 @@
+{
+  "id": "P4-B",
+  "title": "整章部分采用、编辑、丢弃后继续",
+  "tasks": [
+    "P0-02"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "B",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "segment_1": "他已经签收了红色信封。",
+    "segment_2": "（第二段，作者编辑）",
+    "segment_3": "（第三段，丢弃）"
+  },
+  "operations": [
+    "整章生成三段",
+    "采用第一段",
+    "编辑第二段",
+    "丢弃第三段",
+    "继续生成",
+    "重启后再核对"
+  ],
+  "expected_behavior": [
+    "请求按真实顺序包含已采用段与标明待定的编辑段",
+    "不含弃稿，没有重复",
+    "部分采用后重启结果一致"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_chapter_drafts.py::test_adopted_edits_are_frozen_in_next_request_in_real_order",
+    "tests/backend/test_chapter_drafts.py::test_edit_discard_and_restore_segments_without_model_or_chapter_write",
+    "tests/backend/test_chapter_drafts.py::test_adopt_one_segment_then_whole_draft_idempotently"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

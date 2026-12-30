@@ -1,0 +1,39 @@
+{
+  "rules": "阈值在首次正式测量前登记，只能追加新登记；同一指标的新登记只能收紧不能放宽。registered_on_commit 是登记时所在的提交（登记提交的父提交）。",
+  "registrations": [
+    {
+      "registration_id": "p4-01-r1",
+      "registered_at": "2026-12-30T21:30:00+08:00",
+      "registered_on_commit": "6b556a5185c82d241481ab3d1ec0d7293f3a194b",
+      "registered_by": "P4-01 开发代理（工程阈值）；创作效果阈值未登记，需作者约定后另行登记",
+      "scope": "仅工程回归：候选版上 A–L 修复断言与跨阶段实验的自动化入口。不含文笔、效率、作者获益或读者反馈。",
+      "first_formal_measurement": null,
+      "metrics": [
+        {
+          "id": "p4-01.regression.fix_assertions_pass",
+          "description": "A–L 十二个回归案例在候选版上全部修复断言通过",
+          "measure": "new_pass_count",
+          "direction": "min",
+          "value": 12,
+          "samples": ["P4-A", "P4-B", "P4-C", "P4-D", "P4-E", "P4-F", "P4-G", "P4-H", "P4-I", "P4-J", "P4-K", "P4-L"]
+        },
+        {
+          "id": "p4-01.regression.regressed",
+          "description": "与旧版或上一候选相比，已通过的 A–L 案例回退为未通过的数量",
+          "measure": "regressed_count",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-A", "P4-B", "P4-C", "P4-D", "P4-E", "P4-F", "P4-G", "P4-H", "P4-I", "P4-J", "P4-K", "P4-L"]
+        },
+        {
+          "id": "p4-01.engineering.automated_not_passing",
+          "description": "跨阶段实验、P3 方法材料与十万字缩小样本的自动化入口在候选版上未通过的数量",
+          "measure": "not_passing_count",
+          "direction": "max",
+          "value": 0,
+          "samples": ["P4-X1", "P4-X3", "P4-X4", "P4-P3-METHOD", "P4-C100K-SMALL"]
+        }
+      ]
+    }
+  ]
+}
