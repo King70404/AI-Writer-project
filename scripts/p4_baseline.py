@@ -898,6 +898,9 @@ def compare_runs(
     thresholds = current_thresholds(repository)
     evaluations: list[dict[str, Any]] = []
     for metric_id, metric in sorted(thresholds.items()):
+        if metric.get("measure") not in COMPARE_MEASURES:
+            # Judged by its own tool (p4-02.* by large_book_scale_check.py), not by compare.
+            continue
         value = _metric_value(metric, rows)
         if value is None:
             evaluations.append({"metric": metric_id, "value": None, "result": "未测"})
@@ -925,6 +928,9 @@ def compare_runs(
         "thresholds": evaluations,
         "formal": bool(old.get("formal") and new.get("formal")),
     }
+
+
+COMPARE_MEASURES = frozenset({"new_pass_count", "regressed_count", "not_passing_count"})
 
 
 def _metric_value(metric: dict[str, Any], rows: list[dict[str, Any]]) -> float | None:

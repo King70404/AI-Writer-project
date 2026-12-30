@@ -516,7 +516,9 @@ def test_formal_run_needs_a_clean_checkout_containing_the_registration(
     tool: ModuleType, git_repo: Path, tmp_path: Path
 ) -> None:
     path, data = _thresholds(git_repo)
-    data["registrations"][0]["registered_on_commit"] = _git(git_repo, "rev-parse", "HEAD").strip()
+    head = _git(git_repo, "rev-parse", "HEAD").strip()
+    for registration in data["registrations"]:
+        registration["registered_on_commit"] = head
     _write(path, data)
     with pytest.raises(tool.ManifestError, match="干净"):
         tool.check_formal_preconditions(git_repo, git_repo)

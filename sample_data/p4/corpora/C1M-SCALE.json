@@ -1,0 +1,37 @@
+{
+  "id": "P4-C1M-SCALE",
+  "title": "百万字工程验收样本（#scale，P4-02）",
+  "source": {
+    "doc": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#scale",
+    "generator": "scripts/large_book_generate.py --scale-scenarios",
+    "checker": "scripts/large_book_scale_check.py"
+  },
+  "arguments": {
+    "seed": 20261230,
+    "scale_scenarios": true
+  },
+  "fingerprint_method": "large_book_generate.scale_spec_sha256",
+  "expected_fingerprint": "4c7c8211de034b16cf3313aa0f1fad6e2145c4a31ac2a27c5964c41b411b9053",
+  "command": "python scripts/large_book_generate.py --work-root <仓库外空目录> --scale-scenarios --seed 20261230 && python scripts/large_book_scale_check.py --work-root <同一目录>",
+  "expected_behavior": [
+    "规模：10 卷、400 章、≥1,000,000 非空白正文字符；≥6,000 事实、≥3,000 事件、≥4,000 人物状态；边界组 >500 目标、>1,000 伏笔；保留跨书同名、历史修订、拒绝项与未确认分支",
+    "记忆：每卷 ≥10 个检查点（换卷、别名、近义、超远回收、倒叙、错误信念、受限视角、同名异物、近章干扰、同场景状态变化、未知、空章、上下文容纳与溢出）；核对最终发送文本；必需证据送达率 100%，受限信息误传 0，无解场景提示冲突或未知",
+    "预算：固定资料不因前面的长资料消失；必要内容放不下则拒绝发送并给出拆分方案；未授权费用 0",
+    "修改：改早章、撤传话、改姓名、合并实体、章节调序、跨卷移场、补前因、恢复旧版；已知直接依赖遗漏 0，明确无关项不被锁死；潜在影响另报查全与误报",
+    "可靠性：重启、损坏索引重建、中断后再开、备份校验、恢复到新副本、失败请求、并发确认；正文与历史摘要差异 0，计量与回执不重复",
+    "作者等待：Windows 目标设备上正文保存 p95 ≤1 秒、打开章节 ≤2 秒、准备上下文 ≤3 秒（不含模型网络时间）；Linux 只给参考值，未测不算通过"
+  ],
+  "measurement": {
+    "method": "large_book_scale_check.py 输出 scale-report.json/.md，按 thresholds.json 中 p4-02.* 登记判定；真值由生成器在任何产品查询前按自身记录写出（truth.json、scenario-truth.json）",
+    "status": "阈值 p4-02-r1 在首次正式测量前登记"
+  },
+  "notes": [
+    "指纹 scale_spec_sha256 覆盖 400 章正文、全部规模常量、默认种子与各卷场景词和人物；改任一项须登记新样本 id",
+    "记录 ID 由 --seed 派生，同一种子两次生成可比较",
+    "语义检索、Windows 界面与耗时、旧版升级百万字库不在 Linux 测量范围内，报告标为未测"
+  ],
+  "checks": [
+    "tests/backend/test_p4_scale.py::test_scenario_truth_comes_from_the_generator_records_only",
+    "tests/backend/test_p4_scale.py::test_seeded_ids_and_symbols_are_reproducible"
+  ]
+}
