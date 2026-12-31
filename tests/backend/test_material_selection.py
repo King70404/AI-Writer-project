@@ -764,3 +764,179 @@ def test_preview_reports_invalid_pinned_fact_as_blocked_instead_of_error(jade):
     refused = prepare_run(w, j.c3, expect=409)["error"]
     assert refused["code"] == "AI_RECALL_PINS_INVALID"
     assert w.calls == []
+
+
+# ---------------------------------------------------------------------------- P4-02 fixes
+
+
+@pytest.fixture
+def crowded(workflow):
+    """A chapter whose many open goals and threads would fill the selection budget."""
+    w = workflow
+    volume = volume_of(w)
+    c1 = w.chapter
+    set_content(w, c1, "林舟在渡口等船。")
+    c2 = add_chapter(w, volume, "前情", 2, "渡口起了大火。")
+    c3 = add_chapter(w, volume, "当场", 3, "")
+    lin = character(w, name="林舟")
+    other = character(w, name="沈河")
+    fire = event(w, title="渡口失火", chapter_id=c2, character_ids=[lin])
+    point = event(
+        w,
+        title="林舟冲进火场",
+        chapter_id=c3,
+        character_ids=[lin],
+        viewpoint_character_id=lin,
+        after_event_ids=[fire["id"]],
+    )
+    wound = state(
+        w,
+        character_id=lin,
+        attribute="injury",
+        label="左臂受伤",
+        value="左臂被落下的横梁砸伤",
+        start_event_id=point["id"],
+    )
+    goals = [
+        api(
+            w,
+            "post",
+            project_path(w) + "/arc-plans",
+            {
+                "expected_version": 0,
+                "scope": "book",
+                "title": f"远期目标{index}:" + "筹划许久的长线安排" * 3,
+                "links": [{"chapter_id": c1, "status": "planned", "note": "尚未推进" * 4}],
+            },
+            201,
+        )
+        for index in range(24)
+    ]
+    threads = [
+        api(
+            w,
+            "post",
+            project_path(w) + "/plot-threads",
+            {
+                "expected_version": 0,
+                "title": f"伏笔{index}",
+                "content": "一条与沈河有关的长线伏笔" * 3,
+                "status": "planted",
+                "character_ids": [lin, other],
+                "anchors": [
+                    {
+                        "role": "setup",
+                        "chapter_id": c1,
+                        "chapter_revision_id": revision(w, c1),
+                        "quote": "林舟在渡口等船",
+                    }
+                ],
+            },
+            201,
+        )
+        for index in range(24)
+    ]
+    return SimpleNamespace(
+        w=w,
+        c1=c1,
+        c2=c2,
+        c3=c3,
+        lin=lin,
+        other=other,
+        fire=fire["id"],
+        point=point["id"],
+        wound=wound,
+        goals=goals,
+        threads=threads,
+    )
+
+
+def test_p4_same_scene_state_and_direct_causes_outrank_open_goals_and_threads(crowded, monkeypatch):
+    """P4-02 regression: hundreds of open goals/threads must not crowd out this scene."""
+    c, w = crowded, crowded.w
+    monkeypatch.setattr(selection_module, "SELECTION_CHARACTER_LIMIT", 1_500)
+    # A cause the author adds afterwards ("补前因") points at the scene's time point.
+    added = event(
+        w,
+        title="补记前因:码头失火",
+        chapter_id=c.c2,
+        character_ids=[c.lin],
+        before_event_ids=[c.point],
+    )
+    run = prepare_run(w, c.c3, story_event_id=c.point)
+    text = run["context"]["text"]
+    selection = run["context"]["manifest"]["selection"]
+    included = {item["key"]: item for item in items(selection, decision="included")}
+    omitted = {item["key"]: item for item in items(selection, decision="omitted")}
+    assert "左臂被落下的横梁砸伤" in text
+    assert f"state:{c.wound['id']}" in included
+    assert "补记前因:码头失火" in text and f"event:{added['id']}" in included
+    assert "渡口失火" in text and f"event:{c.fire}" in included
+    assert "直接相关" in included[f"state:{c.wound['id']}"]["reason"]
+    # Goals and threads are cut by relevance with a stated reason, never silently.
+    cut = [key for key in omitted if key.startswith(("goal:", "thread:"))]
+    assert cut
+    capped = [omitted[key]["reason"] for key in cut if "只取" in omitted[key]["reason"]]
+    assert capped and all("相关" in reason for reason in capped)
+    assert sum(key.startswith("goal:") for key in included) <= selection_module.MAX_OPEN_GOALS
+    assert sum(key.startswith("thread:") for key in included) <= selection_module.MAX_OPEN_THREADS
+    assert w.calls == []
+
+
+def test_p4_open_goals_rank_by_relevance_to_chapter_and_characters(crowded, monkeypatch):
+    c, w = crowded, crowded.w
+    monkeypatch.setattr(selection_module, "MAX_OPEN_GOALS", 2)
+    near = api(
+        w,
+        "post",
+        project_path(w) + "/arc-plans",
+        {
+            "expected_version": 0,
+            "scope": "book",
+            "title": "林舟救出船家",
+            "links": [{"chapter_id": c.c2, "status": "planned", "note": "火场里"}],
+        },
+        201,
+    )
+    run = prepare_run(w, c.c3, story_event_id=c.point)
+    selection = run["context"]["manifest"]["selection"]
+    included = {item["key"] for item in items(selection, decision="included")}
+    assert f"goal:{near['id']}" in included  # names the viewpoint, planned just before
+    goals = [key for key in included if key.startswith("goal:")]
+    assert len(goals) == 2
+    reasons = {
+        item["reason"]
+        for item in items(selection, decision="omitted")
+        if item["key"].startswith("goal:")
+    }
+    assert any("只取与本章最相关的 2 项" in reason for reason in reasons)
+
+
+def test_p4_over_budget_fact_pins_refuse_with_a_split_plan(jade):
+    j, w = jade, jade.w
+    big = [
+        fact(w, j.c2, f"长设定{index}", "必须原样保留的长设定" * 90, "渡口下雨")
+        for index in range(14)
+    ]
+    policy(w, j.c3, pinned_fact_ids=[item["id"] for item in big])
+    refused = prepare_run(w, j.c3, expect=409)["error"]
+    assert refused["code"] == "AI_RECALL_PINS_INVALID"  # the old code stays
+    plan = refused["details"]["split_plan"]
+    assert plan["character_limit"] == 10_000 and plan["item_limit"] == 24
+    assert plan["pinned_characters"] > plan["character_limit"]
+    assert plan["over_characters"] == plan["pinned_characters"] - plan["character_limit"]
+    over = {row["id"] for row in plan["over_budget"]}
+    assert over and over <= {item["id"] for item in big}
+    batches = plan["batches"]
+    assert len(batches) >= 2
+    assert sorted(fid for batch in batches for fid in batch["fact_ids"]) == sorted(
+        item["id"] for item in big
+    )
+    assert all(batch["characters"] <= plan["character_limit"] for batch in batches)
+    assert plan["unpin_suggestion"] and set(plan["unpin_suggestion"]) <= over
+    suggestion = refused["details"]["suggestion"]
+    assert "拆" in suggestion and refused["suggested_action"] == suggestion
+    shown = preview(w, j.c3)
+    assert shown["blocked"] is True and "拆" in shown["problem"]
+    assert shown["split_plan"]["batches"] == batches
+    assert w.calls == []

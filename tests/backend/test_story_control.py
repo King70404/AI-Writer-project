@@ -655,6 +655,43 @@ def test_over_budget_pins_and_invalid_pin_reasons_are_explicit(workflow):
     assert w.calls == []
 
 
+def test_p4_over_budget_pins_preview_and_review_carry_a_split_plan(workflow):
+    """P4-02 regression: an over-budget pin refusal says how to split, at zero cost."""
+    w = workflow
+    volume = volume_of(w)
+    later = add_chapter(w, volume, "后文", 2, "后文正文。")
+    big = [
+        confirm(w, fact(w, title=f"事实{index}", text="必须保留的前文事实" * 100))
+        for index in range(12)
+    ]
+    shown = api(
+        w,
+        "post",
+        f"/chapters/{later}/recall-preview",
+        {"pinned_fact_ids": [item["id"] for item in big]},
+    )
+    plan = shown["split_plan"]
+    assert shown["blocked"] is True and plan is not None
+    assert plan["pinned_items"] == 12 and plan["over_characters"] > 0
+    assert {row["id"] for row in plan["over_budget"]} == {
+        item["id"] for item in shown["omitted"] if item["reason"] == "pin_over_budget"
+    }
+    assert [fid for batch in plan["batches"] for fid in batch["fact_ids"]] == [
+        item["id"] for item in big
+    ]
+    assert all(batch["characters"] <= 10_000 for batch in plan["batches"])
+    assert "拆" in plan["suggestion"] and "未产生费用" in plan["suggestion"]
+    assert api(w, "post", f"/chapters/{later}/recall-preview", {})["split_plan"] is None
+    # An invalid pin alone gets a plan without batches.
+    pending = fact(w, title="未确认")
+    invalid = api(
+        w, "post", f"/chapters/{later}/recall-preview", {"pinned_fact_ids": [pending["id"]]}
+    )["split_plan"]
+    assert invalid["batches"] == [] and invalid["invalid"][0]["reason"] == "pin_not_confirmed"
+    assert "取消固定" in invalid["suggestion"]
+    assert w.calls == []
+
+
 def test_story_guide_is_labelled_plan_context_and_absent_without_links(workflow):
     w = workflow
     run = create_run(w)
