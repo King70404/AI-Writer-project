@@ -1,0 +1,48 @@
+{
+  "id": "P4-C",
+  "title": "旧页面确认被拒",
+  "tasks": [
+    "P0-01"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "C",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "page_a_preview": "他答应赴约。",
+    "page_b_change": "他拒绝赴约。",
+    "preview_version": 3,
+    "current_version": 4
+  },
+  "operations": [
+    "甲页预览版本 3",
+    "乙页改为“他拒绝赴约。”或多生成一段，升至版本 4",
+    "甲页按选段或全部采用"
+  ],
+  "expected_behavior": [
+    "旧请求被拒（冲突），正文未变",
+    "界面展示差异，重新确认才能写入",
+    "换书、章或分支不得复用确认"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_chapter_drafts.py::test_stale_page_must_not_adopt_edits_or_new_segments",
+    "tests/backend/test_chapter_drafts.py::test_hand_edit_since_baseline_refuses_adoption_and_keeps_draft"
+  ],
+  "browser_checks": [
+    "tests/e2e/integrated/core-ai-flows.spec.ts::E2E-INT-031"
+  ],
+  "notes": []
+}

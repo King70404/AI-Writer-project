@@ -185,6 +185,15 @@ def map_error(error: DomainError) -> AppError:
             details=details,
             suggested_action=str(details.get("suggestion") or "") or None,
         )
+    if isinstance(error, RecallPinsInvalid) and error.details:
+        # P4-02: the same code and message, plus the split plan and a suggestion.
+        return AppError(
+            code="AI_RECALL_PINS_INVALID",
+            message=error.message,
+            status_code=409,
+            details=error.details,
+            suggested_action=str(error.details.get("suggestion") or "") or None,
+        )
     status, code, message = statuses.get(
         type(error), (503, "AI_CONTEXT_UNAVAILABLE", "AI writing context is unavailable.")
     )

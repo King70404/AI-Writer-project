@@ -1,0 +1,44 @@
+{
+  "id": "P4-A",
+  "title": "采用编辑版后继续",
+  "tasks": [
+    "P0-02"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "A",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "original": "他上了船。",
+    "edited": "他留在岸上。"
+  },
+  "operations": [
+    "同一任务把候选“他上了船。”编辑为“他留在岸上。”",
+    "采用编辑版",
+    "继续生成下一段"
+  ],
+  "expected_behavior": [
+    "正文包含采用版且只出现一次",
+    "下次预览与实际请求包含采用版且只出现一次，不含原稿",
+    "原稿仅作为历史保留"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_chapter_drafts.py::test_adopted_edits_are_frozen_in_next_request_in_real_order",
+    "tests/backend/test_candidate_edits_budget.py::test_next_step_uses_adopted_edit_only"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

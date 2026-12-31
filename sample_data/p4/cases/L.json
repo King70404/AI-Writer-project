@@ -1,0 +1,48 @@
+{
+  "id": "P4-L",
+  "title": "同一句重复 20 次的待采用稿",
+  "tasks": [
+    "P2-01",
+    "P2-04",
+    "P2-06"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "L",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "sentence": "他把门推开，又把门关上。",
+    "repeats": 20
+  },
+  "operations": [
+    "先评审",
+    "再改稿",
+    "再次评审",
+    "最后决定是否采用"
+  ],
+  "expected_behavior": [
+    "评审能看到精确候选",
+    "重复位置能被标出，作者可保留刻意的反复",
+    "旧意见不能覆盖新稿",
+    "评审过程没有正式写入"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_review_targets.py::test_l_reviews_the_exact_pending_candidate_and_keeps_old_opinions_after_edits",
+    "tests/backend/test_three_reviewers.py::test_l_twenty_repeats_located_stats_are_clues_and_may_be_kept"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

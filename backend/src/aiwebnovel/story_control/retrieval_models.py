@@ -26,6 +26,7 @@ from aiwebnovel.story_control.models import (
     Stored,
     _unique,
 )
+from aiwebnovel.story_memory.models import RecallSplitPlan
 
 MAX_ENTITIES = 2000
 MAX_ALIASES = 20
@@ -169,3 +170,5 @@ class SelectionPreview(ControlModel):
     problem: str | None
     used_characters: int
     character_limit: int
+    # P4-02: when pinned facts exceed the fact recall budget, how to split the request.
+    split_plan: RecallSplitPlan | None = None

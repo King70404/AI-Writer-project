@@ -1,0 +1,44 @@
+{
+  "id": "P4-D",
+  "title": "回执丢失后重发与第二批采用",
+  "tasks": [
+    "P0-01"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "D",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "second_batch_marker": "第二回合"
+  },
+  "operations": [
+    "全部采用",
+    "模拟回执丢失并以同一幂等键重发",
+    "再生成新段，第二次全部采用"
+  ],
+  "expected_behavior": [
+    "重发只写一次，返回原回执",
+    "第二批正常追加一次",
+    "只有校验新回执与正文后才显示成功"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_chapter_drafts.py::test_adopt_one_segment_then_whole_draft_idempotently"
+  ],
+  "browser_checks": [
+    "tests/e2e/integrated/core-ai-flows.spec.ts::E2E-INT-031"
+  ],
+  "notes": []
+}

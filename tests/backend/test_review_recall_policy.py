@@ -108,6 +108,10 @@ def test_invalid_pin_refuses_review_preparation_without_model_or_review(workflow
     refused = prepare_review(w, later, expect=409)
     assert refused["error"]["code"] == "AI_RECALL_PINS_INVALID"
     assert reviews(w, later) == []
+    # P4-02: an invalid pin alone gets a plan with no batches and an unpin suggestion.
+    plan = refused["error"]["details"]["split_plan"]
+    assert plan["batches"] == [] and [row["id"] for row in plan["invalid"]] == [kept["id"]]
+    assert "取消固定" in refused["error"]["suggested_action"]
     assert calls == [] and w.calls == []
 
 
@@ -128,6 +132,20 @@ def test_over_budget_pins_refuse_review_preparation(workflow):
     refused = prepare_review(w, later, expect=409)
     assert refused["error"]["code"] == "AI_RECALL_PINS_INVALID"
     assert reviews(w, later) == []
+    # P4-02: the review refusal carries the same split plan as the generation refusal.
+    error = refused["error"]
+    plan = error["details"]["split_plan"]
+    assert plan["pinned_items"] == 12 and plan["character_limit"] == 10_000
+    assert plan["over_characters"] == plan["pinned_characters"] - plan["character_limit"] > 0
+    assert [fid for batch in plan["batches"] for fid in batch["fact_ids"]] == [
+        item["id"] for item in big
+    ]
+    assert len(plan["batches"]) >= 2
+    assert all(batch["characters"] <= plan["character_limit"] for batch in plan["batches"])
+    assert error["details"]["needed_characters"] == plan["pinned_characters"]
+    assert "拆" in error["details"]["suggestion"]
+    assert error["suggested_action"] == error["details"]["suggestion"]
+    assert calls == [] and w.calls == []
     # Unpinning restores preparation; budget omissions are then explained, not silent.
     api(w, "put", f"/chapters/{later}/recall-policy", {"expected_version": 1})
     review = prepare_review(w, later)

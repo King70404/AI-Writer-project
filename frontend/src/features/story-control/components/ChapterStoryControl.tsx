@@ -13,6 +13,7 @@ import {
   type RecallPolicyState,
   type RecallMode,
   type RecallPreview,
+  type RecallSplitPlan,
   type StoryControlClient,
   type ThreadView,
 } from "../api/storyControl";
@@ -145,6 +146,7 @@ export type RecallExplanationData = Pick<
   | "blocked"
   | "mode"
   | "semantic_note"
+  | "split_plan"
 >;
 
 const MODE_TEXT: Record<RecallMode, string> = {
@@ -154,6 +156,26 @@ const MODE_TEXT: Record<RecallMode, string> = {
   fallback:
     "排序方式：已启用语义召回，但索引不可用，已回退为文字关联及前文顺序。",
 };
+
+/** P4-02：固定事实放不下时的拆分方案（未发送、未计费）。 */
+export function SplitPlan({ plan }: { readonly plan: RecallSplitPlan }) {
+  return (
+    <div aria-label="拆分方案">
+      <p>{plan.suggestion}</p>
+      {plan.batches.length ? (
+        <ol aria-label="建议分次准备">
+          {plan.batches.map((batch, index) => (
+            <li key={batch.fact_ids.join(",")}>
+              第 {index + 1} 次：
+              {batch.titles.map((title) => title ?? "已删除的事实").join("、")}
+              （约 {n(batch.characters)} / {n(plan.character_limit)} 字符）
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+}
 
 export function RecallExplanation({
   recall,
@@ -196,6 +218,7 @@ export function RecallExplanation({
                 </li>
               ))}
           </ul>
+          {recall.split_plan ? <SplitPlan plan={recall.split_plan} /> : null}
         </div>
       ) : null}
       <ol className="recall-control__selected">

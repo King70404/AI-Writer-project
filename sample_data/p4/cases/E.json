@@ -1,0 +1,48 @@
+{
+  "id": "P4-E",
+  "title": "弟弟的错误信念按视角送达",
+  "tasks": [
+    "P1-01",
+    "P1-02",
+    "P1-04",
+    "P2-04"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "E",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "belief": "阿弟坚信父亲因病离世。",
+    "truth": "客观事实另有真相（父亲并非病故）"
+  },
+  "operations": [
+    "时间线记录弟弟相信父亲病故",
+    "后章明确关联弟弟",
+    "分别做逐段、整章、评审"
+  ],
+  "expected_behavior": [
+    "逐段、整章、评审都拿到有依据的有效认知",
+    "主笔按视角使用",
+    "评审能分清误信、谎言与意外泄露"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_material_selection.py::test_e_belief_reaches_runs_drafts_and_reviews_by_viewpoint",
+    "tests/backend/test_material_selection.py::test_e_secret_never_leaks_through_settings_or_summaries",
+    "tests/backend/test_three_reviewers.py::test_e_lie_misbelief_gap_and_fact_conflict_are_marked_apart_by_independent_roles"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

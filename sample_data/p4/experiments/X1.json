@@ -1,0 +1,43 @@
+{
+  "id": "P4-X1",
+  "title": "同一个人，在不同时间可以有不同答案",
+  "tasks": [
+    "P1-01",
+    "P1-02",
+    "P1-07"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#二四个贯穿多阶段的故事实验",
+    "provenance": "按验收文档第二节转录的实验设计；合成设定"
+  },
+  "synthetic_input": {
+    "chapters": {
+      "10": "哥哥说父亲病故，弟弟相信；读者看到相反证据",
+      "90": "弟弟出于感激帮助隐瞒真相的人",
+      "100": "弟弟读到信，先怀疑，场景末相信",
+      "105": "倒叙第 90 章"
+    },
+    "variants": [
+      "读信移到第 110 章",
+      "新增一位提前传话的证人",
+      "手动保留悬念的限定例外"
+    ]
+  },
+  "expected_behavior": [
+    "弟弟、哥哥、读者三个角度各问一次“此刻知道什么”",
+    "第 90 章与倒叙中的弟弟不能使用第 100 章的信",
+    "第 100 章区分读信前、读到后与相信后",
+    "读者已知时不再按初次揭密处理",
+    "读信后移时依赖信件的决定提示复核，合理误信不误报",
+    "新增证人时未显式引用旧信的相关场景列入可能影响"
+  ],
+  "measurement": {
+    "method": "工程部分：受控假模型下核对请求、知情边界与影响清单；裁决合理性与人物路径质量另由人评",
+    "unit": "布尔（工程）/ 作者判定（效果）",
+    "status": "工程部分只有部分自动化入口；人评未测"
+  },
+  "checks": [
+    "tests/backend/test_closure_review.py::test_moving_the_message_scene_out_marks_dependents_and_review_never_rewrites",
+    "tests/backend/test_closure_review.py::test_new_witness_and_moved_reveal_list_possible_effects_without_false_alarms"
+  ]
+}

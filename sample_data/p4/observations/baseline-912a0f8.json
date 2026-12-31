@@ -1,0 +1,68 @@
+{
+  "baseline_sha": "912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6",
+  "recorded": "2026-12-15",
+  "source": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+  "note": "P0 实施时在基线上隔离复现的 12 项旧表现，按 P0 记录原文转录；只读，不被后续运行覆盖。旧表现不是新功能通过的依据。",
+  "observations": {
+    "P4-A": {
+      "input": "编辑为“他留在岸上。”再续写",
+      "old_behavior": "发送原稿",
+      "verified_in_p0": true
+    },
+    "P4-B": {
+      "input": "采用“他已经签收了红色信封。”再续写",
+      "old_behavior": "未发送已采用文字",
+      "verified_in_p0": true
+    },
+    "P4-C": {
+      "input": "预览版本 3，另一页改为“他拒绝赴约。”升至版本 4",
+      "old_behavior": "未预览的文字进入正文",
+      "verified_in_p0": true
+    },
+    "P4-D": {
+      "input": "连续两批采用全部，第二批含“第二回合”",
+      "old_behavior": "返回成功但仍待定",
+      "verified_in_p0": true
+    },
+    "P4-E": {
+      "input": "阿弟坚信父亲因病离世",
+      "old_behavior": "保存了认知，续写、整章、评审未收到",
+      "verified_in_p0": false
+    },
+    "P4-F": {
+      "input": "整章只引用“独立线索红绳”，撤回事实",
+      "old_behavior": "影响清单遗漏，仍能采用",
+      "verified_in_p0": true
+    },
+    "P4-G": {
+      "input": "24 条事实，蝉纹玉玦背面刻有江家家徽",
+      "old_behavior": "空章时遗漏，正文出现线索或固定后命中",
+      "verified_in_p0": false
+    },
+    "P4-H": {
+      "input": "八条规则，试写第八条",
+      "old_behavior": "两笔输入长度可见，正式稿遗漏第八条",
+      "verified_in_p0": true
+    },
+    "P4-I": {
+      "input": "同章两场戏，改变目标场景",
+      "old_behavior": "预览相同",
+      "verified_in_p0": false
+    },
+    "P4-J": {
+      "input": "“我明天还来。”仅把明天换为后天",
+      "old_behavior": "失败，仍要求最少 200 字",
+      "verified_in_p0": true
+    },
+    "P4-K": {
+      "input": "卷末“窗台上那张纸终于被风吹开。”",
+      "old_behavior": "同卷可见，新卷首章缺失",
+      "verified_in_p0": false
+    },
+    "P4-L": {
+      "input": "“他把门推开，又把门关上。”重复 20 次",
+      "old_behavior": "采用前无法评审候选",
+      "verified_in_p0": false
+    }
+  }
+}

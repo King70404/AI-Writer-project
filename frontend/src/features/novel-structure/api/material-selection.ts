@@ -280,8 +280,13 @@ async function guarded<T>(action: () => Promise<{ data: T }>): Promise<T> {
         AI_RECALL_PINS_INVALID:
           "固定的事实已失效或超出召回预算，请调整后再保存。",
       };
+      const plan =
+        error.code === "AI_RECALL_PINS_INVALID" && error.suggestedAction
+          ? `（${error.suggestedAction}）`
+          : "";
       throw new Error(
-        messages[error.code] ?? "选材设置未保存，已准备的任务不受影响。",
+        (messages[error.code] ?? "选材设置未保存，已准备的任务不受影响。") +
+          plan,
       );
     }
     throw error;

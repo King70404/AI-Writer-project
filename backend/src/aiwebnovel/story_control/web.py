@@ -381,6 +381,14 @@ def _invoke[T](response: Response, action: Callable[[], T], *, project: bool = F
             ) from None
         raise map_error(error) from None
     except DomainError as error:
+        if isinstance(error, RecallPinsInvalid) and error.details:
+            raise AppError(
+                code="AI_RECALL_PINS_INVALID",
+                message=error.message,
+                status_code=409,
+                details=error.details,
+                suggested_action=str(error.details.get("suggestion") or "") or None,
+            ) from None
         if type(error) in _ERRORS:
             status, code = _ERRORS[type(error)]
             raise AppError(code=code, message=error.message, status_code=status) from None

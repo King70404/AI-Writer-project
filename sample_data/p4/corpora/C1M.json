@@ -1,0 +1,24 @@
+{
+  "id": "P4-C1M",
+  "title": "百万字合成库（P1-08 正文）",
+  "source": {
+    "doc": "docs/product/P1_CHARACTER_MEMORY.md",
+    "generator": "scripts/large_book_generate.py"
+  },
+  "arguments": {},
+  "fingerprint_method": "large_book_generate.chapter_text_sha256",
+  "expected_fingerprint": "28509b79dc94948f2d9be91add62cf493e025ac6de218756eaf7f6d23eaa6b7c",
+  "command": "python scripts/large_book_generate.py --work-root <自有空目录> && python scripts/large_book_check.py --work-root <同一目录>",
+  "expected_behavior": [
+    "按原评测契约的预登记阈值判定（不在此放宽或重登记）"
+  ],
+  "measurement": {
+    "method": "沿用原脚本的报告 JSON/Markdown",
+    "status": "本次未运行完整评测；P4-02 负责扩展与实测"
+  },
+  "notes": [
+    "指纹只覆盖 400 章正文文本；记录 ID 由 uuid4 生成，每次不同（非确定），真值由脚本按自身构建结果计算",
+    "#scale 指标由 P4-02 登记"
+  ],
+  "checks": []
+}

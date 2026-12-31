@@ -1,0 +1,46 @@
+{
+  "id": "P4-G",
+  "title": "空章也能找到早章玉玦线索",
+  "tasks": [
+    "P1-04"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "G",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "clue": "蝉纹玉玦背面刻有江家家徽",
+    "distractors": "24 条较近的天气事实",
+    "next_chapter_body": ""
+  },
+  "operations": [
+    "早章写入玉玦线索",
+    "加入 24 条较近天气事实",
+    "新章正文为空，标题和规划要查玉玦"
+  ],
+  "expected_behavior": [
+    "不需要先把答案写进正文",
+    "主笔获得允许披露的关键线索与来源",
+    "别名、同名异物、手动固定、排除、无语义服务分别单测"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_material_selection.py::test_g_empty_chapter_finds_the_early_clue_through_title_plan_and_alias",
+    "tests/backend/test_material_selection.py::test_g_same_named_object_pin_exclude_and_semantic_fallback",
+    "tests/backend/test_material_selection.py::test_aliases_same_named_things_and_ambiguity_without_any_semantic_service"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

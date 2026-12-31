@@ -1,0 +1,25 @@
+{
+  "id": "P4-C100K",
+  "title": "十万字评测样本（RF-16 full）",
+  "source": {
+    "doc": "docs/LONGFORM_EVALUATION.md",
+    "generator": "scripts/longform_eval.py"
+  },
+  "arguments": {
+    "scale": "full"
+  },
+  "fingerprint_method": "longform_eval.sample_fingerprint",
+  "expected_fingerprint": "f1790e10dc6c7ca6b00333215f30e4c8ae9e25093ed709d22334ced9053e942c",
+  "command": "python scripts/longform_eval.py --work-root <自有空目录> --scale full",
+  "expected_behavior": [
+    "按原评测契约的预登记阈值判定（不在此放宽或重登记）"
+  ],
+  "measurement": {
+    "method": "沿用原脚本的报告 JSON/Markdown",
+    "status": "本次未运行完整评测；P4-02 负责扩展与实测"
+  },
+  "notes": [
+    "保留既有 LE-01..LE-13 阈值（docs/LONGFORM_EVALUATION.md §3），不在此重登记"
+  ],
+  "checks": []
+}

@@ -523,7 +523,9 @@ async function request<T>(
       if (WORKFLOW_ERRORS[error.code])
         throw new AIWritingError(
           WORKFLOW_ERRORS[error.code] +
-            (error.code.startsWith("AI_SELECTION_") && error.suggestedAction
+            ((error.code.startsWith("AI_SELECTION_") ||
+              error.code === "AI_RECALL_PINS_INVALID") &&
+            error.suggestedAction
               ? `（${error.suggestedAction}）`
               : ""),
           error.code,

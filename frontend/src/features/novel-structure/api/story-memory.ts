@@ -69,7 +69,7 @@ export interface ReviewRecall {
   readonly omitted: readonly {
     readonly id: string;
     readonly title: string | null;
-    readonly reason: "excluded" | "budget";
+    readonly reason: "excluded" | "budget" | "same_name_other";
   }[];
   readonly omitted_total: number;
   readonly excluded_total: number;
@@ -215,7 +215,11 @@ export function parseReviewRecall(
       return {
         id: id(omission.id),
         title: omission.title === null ? null : str(omission.title),
-        reason: oneOf(omission.reason, ["excluded", "budget"] as const),
+        reason: oneOf(omission.reason, [
+          "excluded",
+          "budget",
+          "same_name_other",
+        ] as const),
       };
     }),
     omitted_total: number(item.omitted_total),
@@ -392,8 +396,13 @@ export function memoryError(error: unknown): AIWritingError {
         "请先点击“备份并启用 AI 协作”，再使用故事记忆。",
       MEMORY_UNAVAILABLE: "故事记忆暂不可用，请重启并启用新版 AI 协作。",
     };
+    // P4-02: an over-budget pin refusal carries a split plan; show it with the message.
+    const plan =
+      error.code === "AI_RECALL_PINS_INVALID" && error.suggestedAction
+        ? `（${error.suggestedAction}）`
+        : "";
     return new AIWritingError(
-      messages[error.code] ?? workflowFailureMessage(error.code),
+      (messages[error.code] ?? workflowFailureMessage(error.code)) + plan,
       error.code,
     );
   }

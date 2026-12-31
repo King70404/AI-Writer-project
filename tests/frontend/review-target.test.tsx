@@ -314,14 +314,19 @@ it("reads candidates only on request, freezes the chosen one and reviews that ta
   );
   await waitFor(() => expect(targets.options).toHaveBeenCalledWith(chapterId));
   const picker = screen.getByRole("combobox", { name: "审稿对象" });
-  const labels = within(picker)
-    .getAllByRole("option")
-    .map((item) => item.textContent ?? "");
+  const optionLabels = () =>
+    within(picker)
+      .getAllByRole("option")
+      .map((item) => item.textContent ?? "");
+  // Candidate options render after the request resolves; wait for them on slow runners.
+  await waitFor(() =>
+    expect(
+      optionLabels().some((item) => item.includes("逐段候选：逐段候选(1 段)")),
+    ).toBe(true),
+  );
+  const labels = optionLabels();
   // The saved text keeps the original path; candidates with problems cannot be chosen.
   expect(labels[0]).toContain("已保存正文");
-  expect(labels.some((item) => item.includes("逐段候选：逐段候选(1 段)"))).toBe(
-    true,
-  );
   const blocked = within(picker).getByRole("option", { name: /不可审/u });
   expect(blocked).toBeDisabled();
   fireEvent.change(picker, {

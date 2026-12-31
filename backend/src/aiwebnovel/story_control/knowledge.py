@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import uuid4
 
+from aiwebnovel.domain.read_scope import memo
 from aiwebnovel.story_control.knowledge_models import (
     Alignment,
     EvidenceView,
@@ -87,7 +88,10 @@ class KnowledgeService:
     # ------------------------------------------------------------------ helpers
 
     def _items(self, project_id: str) -> tuple[KnowledgeItem, ...]:
-        return self._repository.list(project_id)
+        return memo(
+            ("story_control.knowledge", id(self), project_id),
+            lambda: self._repository.list(project_id),
+        )
 
     def _confirmed_facts(self, project_id: str) -> set[str]:
         facts, _ = self._control._memory.project_facts(project_id)

@@ -38,6 +38,59 @@ class RecallPinsInvalid(DomainError):
         "Adjust the recall policy before preparing."
     )
 
+    def __init__(self, details: Mapping[str, object] | None = None) -> None:
+        super().__init__()
+        # P4-02: the refusal carries a structured split plan (``split_plan``) and a
+        # ``suggestion``; older callers that raise it bare keep the original contract.
+        self.details: dict[str, object] = dict(details or {})
+
+
+class RecallPinCost(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str | None
+    characters: int = Field(ge=0)
+
+
+class RecallPinProblem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str | None
+    reason: Literal["pin_missing", "pin_not_confirmed", "pin_stale", "pin_not_earlier"]
+
+
+class RecallPinBatch(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    fact_ids: list[str]
+    titles: list[str | None]
+    characters: int = Field(ge=0)
+
+
+class RecallSplitPlan(BaseModel):
+    """P4-02: how to send pinned facts that do not fit one request's fact recall budget.
+
+    Nothing is sent and nothing is charged; the author chooses to split the scene into
+    the listed batches (each one fits the limits), unpin the listed facts, or fix the
+    invalid pins.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    character_limit: int
+    item_limit: int
+    pinned_items: int = Field(ge=0)
+    pinned_characters: int = Field(ge=0)
+    over_characters: int = Field(ge=0)
+    over_items: int = Field(ge=0)
+    over_budget: list[RecallPinCost]
+    invalid: list[RecallPinProblem]
+    batches: list[RecallPinBatch]
+    unpin_suggestion: list[str]
+    suggestion: str
+
 
 @dataclass(frozen=True, slots=True)
 class RecallSelectionPolicy:
@@ -60,10 +113,15 @@ class RecallFocus:
     the chapter title, summary, plan and scene goal to the manuscript tail for the n-gram
     overlap, so an empty chapter still has something to match. Pins and exclusions still
     win; nothing here needs a semantic index.
+
+    P4-02: ``other_things`` are facts linked only to a retrieval term that shares a name with
+    the term the request points at (同名异物). They are left out of the ordinary ranking, so
+    the other thing never comes back as background filler; an author pin still wins.
     """
 
     fact_matches: Mapping[str, tuple[int, tuple[str, ...]]]
     query_text: str = ""
+    other_things: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +155,8 @@ class RecallOutcome:
     similarity: Mapping[str, float] | None = None
     # P1-04: matched words for facts chosen because the request names them.
     matched: Mapping[str, tuple[str, ...]] | None = None
+    # P4-02: set when pins block the request (invalid or over the fact recall budget).
+    split_plan: RecallSplitPlan | None = None
 
 
 class Document(BaseModel):
@@ -200,7 +260,7 @@ class ReviewRecallOmission(Document):
 
     id: Identifier
     title: str | None = Field(default=None, max_length=1000)
-    reason: Literal["excluded", "budget"]
+    reason: Literal["excluded", "budget", "same_name_other"]
 
 
 class ReviewRecall(Document):

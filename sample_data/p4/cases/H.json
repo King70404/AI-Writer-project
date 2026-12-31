@@ -1,0 +1,49 @@
+{
+  "id": "P4-H",
+  "title": "八条规则只试第八条",
+  "tasks": [
+    "P0-05",
+    "P0-06",
+    "P3-04"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "H",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "rules": 8,
+    "trial_rule": 8
+  },
+  "operations": [
+    "8 条长规则中只试第 8 条",
+    "先后查看两次试写、用量与导出",
+    "选该方法正式写"
+  ],
+  "expected_behavior": [
+    "评分前不能由输入长度、调用顺序或标识推断方法组",
+    "正式请求只含选定的完整第 8 条",
+    "必需方法超限时不发请求",
+    "揭晓后成本还原"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ],
+    "notes": "随机分组每次可能不同，单次猜测不能当作预测准确率"
+  },
+  "checks": [
+    "tests/backend/test_writing_method_selection.py::test_eighth_method_alone_in_real_trial_both_workflows_and_legacy",
+    "tests/backend/test_writing_method_selection.py::test_impossible_required_set_blocks_before_generation_or_charging",
+    "tests/backend/test_method_trial_contract.py::test_blind_display_reveals_assignment_only_after_author_scores"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

@@ -1,0 +1,37 @@
+{
+  "_说明": "草拟用模板，不是登记。复制到 plans.json 的 plans 前须由作者确认评价问题、可接受代价与费用上限，并填 registered_at / registered_on_commit；删去本字段。授权另行登记，见 docs/product/P4_VALIDATION.md#p4-03。",
+  "plan_format": "p4-effect-plan/1",
+  "plan_id": "E-SIM-001",
+  "comparison": "character_simulation",
+  "registered_at": "2027-01-01T10:00:00+08:00",
+  "registered_on_commit": "0000000",
+  "evaluation": {
+    "primary_question": "（作者填写）人物的选择能否由各自动机与已知信息解释，有没有为结局硬拗？",
+    "secondary_questions": ["遗漏硬伤与新增问题", "作者返工时间"],
+    "acceptable_cost": {
+      "max_cost_ratio": 2.5,
+      "max_new_errors_increase": 0,
+      "max_extra_minutes_per_1k": 3
+    }
+  },
+  "fixed": {
+    "model": {
+      "profile_id": "default-local",
+      "name": "（测试副本中的模型配置名）",
+      "kind": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "（模型名）",
+      "max_output_tokens": 2048
+    },
+    "project_id": "（独立测试副本中的作品 id）",
+    "samples": ["P4-H01", "P4-H02", "P4-H03", "P4-H04", "P4-H05", "P4-H06", "P4-H07", "P4-H08", "P4-H09", "P4-H10", "P4-H11", "P4-H12"],
+    "target_characters": 2000,
+    "materials": []
+  },
+  "arms": {
+    "A": {"label": "基础起草", "character_simulation": false},
+    "B": {"label": "先人物推演再起草", "character_simulation": true}
+  },
+  "calibers": ["same_task", "same_cost_cap"],
+  "budget": {"cap": "20.00", "currency": "CNY"}
+}

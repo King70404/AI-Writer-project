@@ -37,7 +37,8 @@ export type OmitReason =
   | "pin_stale"
   | "pin_not_earlier"
   | "pin_missing"
-  | "pin_over_budget";
+  | "pin_over_budget"
+  | "same_name_other";
 
 export const LINK_LABELS: Record<LinkStatus, string> = {
   planned: "计划",
@@ -86,6 +87,7 @@ export const OMIT_LABELS: Record<OmitReason, string> = {
   pin_not_earlier: "固定项不在本章之前",
   pin_missing: "固定项已不存在",
   pin_over_budget: "固定项超出召回预算，请减少固定项",
+  same_name_other: "同名异物：本次请求按上下文指向另一同名词条",
 };
 
 export interface GoalLink {
@@ -310,6 +312,34 @@ export interface RecallPreview {
   /** C-4：省略表示确定性文字关联；semantic 为语义混合排序；fallback 为索引缺失/过期已回退。 */
   readonly mode?: RecallMode;
   readonly semantic_note?: string;
+  /** P4-02：固定事实阻止准备时的拆分方案（未发送、未计费）；旧服务端没有此字段。 */
+  readonly split_plan?: RecallSplitPlan;
+}
+/** P4-02：固定事实超出事实召回预算（或已失效）时的拆分方案。 */
+export interface RecallSplitPlan {
+  readonly character_limit: number;
+  readonly item_limit: number;
+  readonly pinned_items: number;
+  readonly pinned_characters: number;
+  readonly over_characters: number;
+  readonly over_items: number;
+  readonly over_budget: readonly {
+    readonly id: string;
+    readonly title: string | null;
+    readonly characters: number;
+  }[];
+  readonly invalid: readonly {
+    readonly id: string;
+    readonly title: string | null;
+    readonly reason: OmitReason;
+  }[];
+  readonly batches: readonly {
+    readonly fact_ids: readonly string[];
+    readonly titles: readonly (string | null)[];
+    readonly characters: number;
+  }[];
+  readonly unpin_suggestion: readonly string[];
+  readonly suggestion: string;
 }
 export type RecallMode = "deterministic" | "semantic" | "fallback";
 /** C-4 召回模式的选读字段：确定性模式及空说明不写入结果。 */
@@ -698,6 +728,44 @@ export function parsePolicy(
     updated_at: nullable(item.updated_at, str),
   };
 }
+export function parseSplitPlan(value: unknown): RecallSplitPlan | undefined {
+  if (value === undefined || value === null) return undefined;
+  const plan = obj(value);
+  return {
+    character_limit: int(plan.character_limit),
+    item_limit: int(plan.item_limit),
+    pinned_items: int(plan.pinned_items),
+    pinned_characters: int(plan.pinned_characters),
+    over_characters: int(plan.over_characters),
+    over_items: int(plan.over_items),
+    over_budget: list(plan.over_budget, (raw) => {
+      const row = obj(raw);
+      return {
+        id: id(row.id),
+        title: nullable(row.title, str),
+        characters: int(row.characters),
+      };
+    }),
+    invalid: list(plan.invalid, (raw) => {
+      const row = obj(raw);
+      return {
+        id: str(row.id),
+        title: nullable(row.title, str),
+        reason: omitReason(row.reason),
+      };
+    }),
+    batches: list(plan.batches, (raw) => {
+      const batch = obj(raw);
+      return {
+        fact_ids: list(batch.fact_ids, id),
+        titles: list(batch.titles, (title) => nullable(title, str)),
+        characters: int(batch.characters),
+      };
+    }),
+    unpin_suggestion: list(plan.unpin_suggestion, id),
+    suggestion: str(plan.suggestion),
+  };
+}
 export function parsePreview(value: unknown, chapter: string): RecallPreview {
   const item = obj(value);
   if (item.chapter_id !== chapter) invalid();
@@ -731,6 +799,9 @@ export function parsePreview(value: unknown, chapter: string): RecallPreview {
     item_limit: int(item.item_limit),
     blocked: bool(item.blocked),
     ...parseRecallMode(item),
+    ...(item.split_plan === undefined || item.split_plan === null
+      ? {}
+      : { split_plan: parseSplitPlan(item.split_plan) }),
   };
 }
 

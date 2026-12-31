@@ -1,0 +1,44 @@
+{
+  "id": "P4-J",
+  "title": "短句精修",
+  "tasks": [
+    "P0-04",
+    "P2-06"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "J",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "selection": "我明天还来。",
+    "replacement": "我后天还来。"
+  },
+  "operations": [
+    "仅把“明天”换为“后天”",
+    "另测多段长选区、重复引文、表情和锁定区"
+  ],
+  "expected_behavior": [
+    "合规短句可以采用，范围外原文不变",
+    "旧定位冲突时要求重选",
+    "超过预算明确拆分，不用填字凑长度"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_review_targets.py::test_j_short_selection_rewrite_carries_context_original_and_protection",
+    "tests/backend/test_revision_rounds.py::test_patch_rules_protect_spans_and_keep_text_outside_identical"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

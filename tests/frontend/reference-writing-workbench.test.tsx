@@ -110,7 +110,7 @@ it("prepares a frozen reference before model calls and binds cloud consent to th
       name: "我同意向该云端模型发送此范文与分析要求",
     }),
   );
-  expect(send).toBeEnabled();
+  await waitFor(() => expect(send).toBeEnabled());
   await selectReference(second.id);
   expect(
     screen.getByRole("checkbox", {
@@ -512,7 +512,7 @@ it("blocks analysis while estimating or strict-refused and requires explicit war
   expect(send).toBeDisabled();
   expect(api.analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("checkbox", { name: /仍要发送这一次/u }));
-  expect(send).toBeEnabled();
+  await waitFor(() => expect(send).toBeEnabled());
   fireEvent.click(send);
   await waitFor(() => expect(api.analyze).toHaveBeenCalledOnce());
   expect(api.confirmRules).not.toHaveBeenCalled();

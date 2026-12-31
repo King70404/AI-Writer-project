@@ -1,0 +1,46 @@
+{
+  "id": "P4-F",
+  "title": "红绳改蓝绳后的影响清单",
+  "tasks": [
+    "P0-03",
+    "P1-07"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases",
+    "baseline_observation": "docs/product/P0_WRITING_RELIABILITY.md#对照样本",
+    "acceptance_row": "F",
+    "provenance": "按验收文档与 P0 记录转录的合成输入；不含作者正式内容"
+  },
+  "synthetic_input": {
+    "before": "独立线索红绳",
+    "after": "蓝绳"
+  },
+  "operations": [
+    "早章线索从红绳改为蓝绳（或撤回事实）",
+    "后章只有整章稿引用该事实",
+    "对照逐段、评审、外部交接"
+  ],
+  "expected_behavior": [
+    "影响清单包含相关后章与对象并可定位旧来源",
+    "旧结果不能直接冒充最新",
+    "新请求带蓝绳",
+    "未涉此事的章节不被笼统锁死"
+  ],
+  "measurement": {
+    "method": "受控假传输记录的实际请求文本 + 正文修订 + 回执逐项比对",
+    "unit": "布尔（每条期望行为）",
+    "model": "受控假模型，不调用真实模型",
+    "evidence": [
+      "冻结请求",
+      "受控传输内容",
+      "正文修订",
+      "回执"
+    ]
+  },
+  "checks": [
+    "tests/backend/test_closure_review.py::test_f_red_cord_to_blue_cord_lists_stale_results_and_spares_unrelated_chapters",
+    "tests/backend/test_chapter_drafts.py::test_draft_only_fact_dependency_blocks_send_and_adoption"
+  ],
+  "browser_checks": [],
+  "notes": []
+}

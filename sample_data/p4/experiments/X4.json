@@ -1,0 +1,38 @@
+{
+  "id": "P4-X4",
+  "title": "方法迁移与作者差异",
+  "tasks": [
+    "P3-02",
+    "P3-03",
+    "P3-04",
+    "P3-05",
+    "P3-06"
+  ],
+  "source": {
+    "acceptance": "docs/product/LONGFORM_CREATION_ACCEPTANCE.md#二四个贯穿多阶段的故事实验",
+    "provenance": "按验收文档第二节转录的实验设计；合成设定"
+  },
+  "synthetic_input": {
+    "method": "读者先知道、角色不知道",
+    "counterexample": "读者与角色同时知情",
+    "edit_records": [
+      "角色甲常用动作代替心理解释",
+      "角色乙需要长独白",
+      "上船改成留岸的情节修正"
+    ]
+  },
+  "expected_behavior": [
+    "抽走揭晓章节后结论显示缺少兑现证据",
+    "迁到新题材时保留功能、不沿用独有句子或情节",
+    "只提出有证据的局部偏好，不改乙的口吻，不形成“作者讨厌上船”",
+    "撤销后新生成不再使用该规则，旧书和评分不变"
+  ],
+  "measurement": {
+    "method": "工程部分：受控假模型下核对请求、知情边界与影响清单；裁决合理性与人物路径质量另由人评",
+    "unit": "布尔（工程）/ 作者判定（效果）",
+    "status": "工程部分只有部分自动化入口；人评未测"
+  },
+  "checks": [
+    "tests/backend/test_method_validation_trials.py::test_counterexample_versions_and_same_injection_as_drafting"
+  ]
+}

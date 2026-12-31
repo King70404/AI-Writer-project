@@ -45,6 +45,7 @@ from aiwebnovel.ai_writing.errors import (
     AISelectionChanged,
 )
 from aiwebnovel.domain.errors import DomainError
+from aiwebnovel.domain.read_scope import read_scope
 from aiwebnovel.novel_structure.application.queries import GetChapterContentQuery
 from aiwebnovel.story_control.character_situation_models import SituationQuery
 from aiwebnovel.story_control.knowledge_models import (
@@ -82,12 +83,18 @@ from aiwebnovel.story_control.retrieval_models import (
 )
 from aiwebnovel.story_control.service import OPEN_THREAD_STATUSES, BookLayout, StoryControlService
 from aiwebnovel.story_control.story_time import StoryOrder
-from aiwebnovel.story_memory.models import RecallFocus, RecallPinsInvalid
+from aiwebnovel.story_memory.models import RecallFocus, RecallPinsInvalid, RecallSplitPlan
 
 # Shared budget for selected material besides the previous ending and confirmed facts.
 SELECTION_CHARACTER_LIMIT = 8_000
 PREVIOUS_TAIL_LIMIT = 8_000
 MAX_CAUSES = 12
+# P4-02: a long book can carry hundreds of open goals and a thousand open threads. Only the
+# ones most related to this chapter and its characters compete for the budget; the rest are
+# listed as omitted with this reason, and material that belongs to this very scene (states
+# that begin here, direct causes of the time point) is placed before all of them.
+MAX_OPEN_GOALS = 12
+MAX_OPEN_THREADS = 12
 QUERY_TAIL = 8_000
 
 ATTITUDE_LABELS = {
@@ -167,6 +174,11 @@ class _Candidate:
     priority: int = 0
     required: bool = False
     pinned: bool = False
+    # P4-02: belongs to this very scene (a state that begins here, a direct cause): placed
+    # before unfinished actions and plot threads so they cannot crowd it out of the budget.
+    immediate: bool = False
+    # P4-02: relevance used to rank open goals and threads before their caps apply.
+    relevance: tuple[int, int] = (0, 0)
     visibility: str = "narrative"
     references: tuple[tuple[str, str], ...] = ()
     matched_terms: tuple[str, ...] = ()
@@ -390,10 +402,20 @@ class MaterialSelectionService:
             result,
             entities,
         )
+        # P4-02: facts linked only to a displaced same-name term are the other thing.
+        displaced = {entity.id for entity, _term in result.displaced}
+        other_things = frozenset(
+            fact_id
+            for entity in entities
+            if entity.id in displaced and not entity.archived
+            for fact_id in entity.fact_ids
+            if fact_id not in matches
+        )
         return (
             RecallFocus(
                 {key: (value.score, value.terms) for key, value in matches.items()},
                 request,
+                other_things,
             ),
             result,
         )
@@ -401,6 +423,11 @@ class MaterialSelectionService:
     # ------------------------------------------------------------------ selection
 
     def select(self, request: SelectionRequest) -> SelectionResult:
+        # P4-02: the selection is read-only; whole-book snapshots are read once for it.
+        with read_scope():
+            return self._select(request)
+
+    def _select(self, request: SelectionRequest) -> SelectionResult:
         chapter_id = request.chapter_id
         control = self._control
         project_id = control._chapter_project(chapter_id)
@@ -612,6 +639,13 @@ class MaterialSelectionService:
 
         # ---- unfinished actions
         before_here = {item.chapter_id for item in layout.chapters[:index]}
+        involved_names = [
+            names[item] for item in involved if item in names and len(names[item]) >= 2
+        ]
+
+        def names_in(text: str) -> int:
+            return sum(name in text for name in involved_names)
+
         for goal in control._of(items, Goal):
             if goal.status != "active":
                 continue
@@ -619,6 +653,14 @@ class MaterialSelectionService:
                 if link.chapter_id in before_here and link.status in ("planned", "deferred"):
                     chapter = layout.chapter(link.chapter_id)
                     status = "计划" if link.status == "planned" else "延后"
+                    about = goal.title + link.note
+                    relevance = (
+                        3 * (link.chapter_id in nearby)
+                        + 2 * bool(words_in(about))
+                        + 2 * bool(names_in(about))
+                        + (goal.volume_id == here.volume_id),
+                        layout.index(link.chapter_id),
+                    )
                     work.candidates.append(
                         _Candidate(
                             key=f"goal:{goal.id}",
@@ -632,6 +674,7 @@ class MaterialSelectionService:
                             ),
                             reason="前文计划但尚未体现的目标推进(作者计划，不是已发生事实)",
                             priority=2 + bool(words_in(goal.title + link.note)),
+                            relevance=relevance,
                             visibility="plan",
                             references=((goal.id, goal.revision_id),),
                             matched_terms=words_in(goal.title + link.note),
@@ -679,6 +722,23 @@ class MaterialSelectionService:
             if thread.status not in ("planted", "advancing") or thread_id in guided:
                 continue
             anchored = any(anchor.chapter_id in nearby for anchor in thread.anchors)
+            about = thread.title + thread.content
+            relevance = (
+                4 * bool(view.due)
+                + 3 * anchored
+                + 2 * bool(words_in(about))
+                + 2 * any(item in involved for item in thread.character_ids)
+                + (viewpoint is not None and viewpoint in thread.character_ids)
+                + bool(names_in(about)),
+                max(
+                    (
+                        layout.index(anchor.chapter_id)
+                        for anchor in thread.anchors
+                        if layout.chapter(anchor.chapter_id) is not None
+                    ),
+                    default=-1,
+                ),
+            )
             if view.due:
                 work.candidates.append(
                     _Candidate(
@@ -690,6 +750,7 @@ class MaterialSelectionService:
                         + f"(提醒:{view.due_reason})",
                         reason=view.due_reason or SOURCE_REASONS["due_threads"],
                         priority=3,
+                        relevance=relevance,
                         visibility="plan",
                         references=((thread.id, thread.revision_id),),
                         matched_terms=words_in(thread.title + thread.content),
@@ -711,6 +772,7 @@ class MaterialSelectionService:
                         if anchored
                         else "与本次请求的人物或名物相关、仍未兑现的伏笔",
                         priority=2 + anchored,
+                        relevance=relevance,
                         visibility="plan",
                         references=((thread.id, thread.revision_id),),
                         matched_terms=words_in(thread.title + thread.content),
@@ -764,10 +826,11 @@ class MaterialSelectionService:
                     text=f"[故事前因] {event.title}{where}"
                     + (f";人物:{who}" if who else "")
                     + (f";{event.description.strip()}" if event.description.strip() else ""),
-                    reason="直接在本场时点之前的事件"
+                    reason="直接在本场时点之前的事件(本场直接相关，优先保留)"
                     if event.id in (direct)
                     else "故事时间在本场之前、涉及本场人物或名物的事件",
                     priority=score,
+                    immediate=event.id in direct,
                     references=((event.id, event.revision_id),),
                     matched_terms=words_in(event.title + event.description),
                 )
@@ -1046,6 +1109,13 @@ class MaterialSelectionService:
                     source = (
                         "open_actions" if state.attribute == "promise" else "character_situation"
                     )
+                    # P4-02: a change that begins at this very time point or in this chapter
+                    # (the same scene) outranks older standing states of the same person;
+                    # otherwise a long book's many older states crowd it out of the budget.
+                    began = events.get(state.start_event_id or "")
+                    fresh = began is not None and (
+                        began.id == point.id or began.chapter_id == point.chapter_id
+                    )
                     work.candidates.append(
                         _Candidate(
                             key=f"state:{state.id}",
@@ -1057,8 +1127,11 @@ class MaterialSelectionService:
                             else text,
                             reason="本场时点仍有效的承诺"
                             if source == "open_actions"
+                            else "本场刚发生的处境变化(本场直接相关，优先保留)"
+                            if fresh
                             else "本场时点生效的处境",
-                            priority=4 if pov else 2,
+                            priority=(4 if pov else 2) + fresh,
+                            immediate=fresh,
                             references=((state.id, state.revision_id),),
                             matched_terms=words_in(state.label + state.value),
                         )
@@ -1106,6 +1179,9 @@ class MaterialSelectionService:
         # ---- a character simulation keeps only what that character can reach
         if solo:
             work.candidates = self._reachable(work, viewpoint or "", names, all_events)
+
+        # ---- P4-02: open goals and threads compete by relevance, within their caps
+        self._cap_open_items(work, frozenset(pinned_keys) | excluded_keys)
 
         # ---- pins and exclusions
         by_key: dict[str, _Candidate] = {}
@@ -1156,6 +1232,7 @@ class MaterialSelectionService:
             key=lambda item: (
                 not item.pinned,
                 not item.required,
+                not item.immediate,
                 LEAD_ORDER.index(item.source) if item.source in LEAD_ORDER else 99,
                 -item.priority,
             )
@@ -1267,6 +1344,7 @@ class MaterialSelectionService:
                 )
             labels = {
                 "excluded": "作者排除",
+                "same_name_other": "同名异物:本次请求按上下文指向另一同名词条",
                 "budget": "事实召回预算不足(24 项 / 10000 字)",
             }
             for fact_id, title, reason in recall.omitted[:100]:
@@ -1351,6 +1429,45 @@ class MaterialSelectionService:
                 (candidate.key, candidate.text) for candidate, _cost in included if candidate.text
             ),
         )
+
+    @staticmethod
+    def _cap_open_items(work: "_Plan", kept: frozenset[str]) -> None:
+        """P4-02: keep the open goals and threads most related to this chapter.
+
+        Pinned and excluded keys are left to the pin/exclusion step. The rest are ranked by
+        relevance (this chapter's neighbourhood, the request's words, characters on stage,
+        then the latest chapter they point at) and those past the cap are listed as omitted
+        with the reason, never dropped silently.
+        """
+        caps = {
+            "goal": (MAX_OPEN_GOALS, "未完行动(目标推进)"),
+            "thread": (MAX_OPEN_THREADS, "伏笔"),
+        }
+        ranked: dict[str, list[_Candidate]] = {kind: [] for kind in caps}
+        for candidate in work.candidates:
+            if candidate.kind in caps and candidate.key not in kept:
+                ranked[candidate.kind].append(candidate)
+        dropped: set[int] = set()
+        for kind, (limit, label) in caps.items():
+            group = sorted(
+                ranked[kind],
+                key=lambda item: (item.relevance, item.priority, item.key),
+                reverse=True,
+            )
+            for candidate in group[limit:]:
+                dropped.add(id(candidate))
+                work.omit(
+                    candidate.key,
+                    candidate.kind,
+                    candidate.title,
+                    candidate.source,
+                    f"{label}只取与本章最相关的 {limit} 项"
+                    "(按与本章、出场人物和本次请求的相关度排序)",
+                    references=candidate.references,
+                    visibility=candidate.visibility,
+                )
+        if dropped:
+            work.candidates = [item for item in work.candidates if id(item) not in dropped]
 
     @staticmethod
     def _reachable(
@@ -1576,12 +1693,17 @@ class MaterialSelectionService:
         except (AISelectionBudgetConflict, AISelectionBlocked) as error:
             problem = str(error.details.get("suggestion") or error.details.get("reason") or "")
             return self._blocked_preview(chapter_id, data, scene, problem or error.message)
-        except RecallPinsInvalid:
+        except RecallPinsInvalid as error:
             # A pinned fact that is withdrawn, stale or over the fact budget blocks the
-            # preparation; the preview reports it as a blocked state instead of an error.
-            return self._blocked_preview(
-                chapter_id, data, scene, "固定的事实已失效或超出事实召回预算，请调整召回设置"
-            )
+            # preparation; the preview reports it as a blocked state instead of an error,
+            # with the split plan (P4-02) when the refusal carries one.
+            problem = "固定的事实已失效或超出事实召回预算，请调整召回设置"
+            raw = error.details.get("split_plan")
+            plan = None if raw is None else RecallSplitPlan.model_validate(raw)
+            if plan is not None:
+                problem += ";" + plan.suggestion
+            blocked = self._blocked_preview(chapter_id, data, scene, problem)
+            return blocked.model_copy(update={"split_plan": plan})
         manifest = result.manifest
         return SelectionPreview(
             chapter_id=chapter_id,

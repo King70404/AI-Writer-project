@@ -1,0 +1,818 @@
+{
+  "manifest_version": "p4-samples/1",
+  "registered_at": "2026-12-30T21:25:00+08:00",
+  "baseline": {
+    "sha": "912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6",
+    "label": "审查基线（旧版）",
+    "source": "docs/product/P0_WRITING_RELIABILITY.md"
+  },
+  "rules": {
+    "append_only": "已提交的样本条目、原始观察与阈值登记不得修改或删除；修改样本须新增 id（如 P4-H01-v2）",
+    "hash": "content_sha256 为内容文件规范化 JSON（键排序、UTF-8、无空白）的 SHA-256，不受换行与键序影响",
+    "usage": {
+      "engineering_only": "仅测工程",
+      "creative_effect": "可用于创作效果",
+      "method_extraction_used": "已参与方法提炼，不得用于效果评测",
+      "locked_holdout": "锁定，未参与方法提炼（可用于效果评测）"
+    }
+  },
+  "observations": [
+    {
+      "path": "observations/baseline-912a0f8.json",
+      "content_sha256": "bff41c14a8821a2b3a6b4c5d3b722ff4100efb01b25238263912cfacc1fd83a5",
+      "kind": "original_observation"
+    }
+  ],
+  "extraction_sources": [
+    "tests/backend/test_method_validation_trials.py",
+    "tests/backend/test_transferable_methods.py",
+    "tests/backend/test_reference_library.py",
+    "tests/backend/test_reference_mechanics.py",
+    "tests/backend/test_author_edit_learning.py",
+    "tests/backend/test_personal_experience.py",
+    "tests/backend/test_method_trial_contract.py"
+  ],
+  "samples": [
+    {
+      "id": "P4-A",
+      "kind": "regression_case",
+      "title": "采用编辑版后继续",
+      "path": "cases/A.json",
+      "content_sha256": "f95d748a455e747a6b8647406fef90cb398dbd61823c15daf0fa595bd2238134",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "续写采用",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-02"
+      ]
+    },
+    {
+      "id": "P4-B",
+      "kind": "regression_case",
+      "title": "整章部分采用、编辑、丢弃后继续",
+      "path": "cases/B.json",
+      "content_sha256": "7a6231efc4d3ceb4e99b61149845301c415707b13b0141a033ad882e1af18743",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "整章采用",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-02"
+      ]
+    },
+    {
+      "id": "P4-C",
+      "kind": "regression_case",
+      "title": "旧页面确认被拒",
+      "path": "cases/C.json",
+      "content_sha256": "15913587af8b82f05443e7cbe9a8ea6041c520cfabdf954aa9466af7f09c7f0c",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "并发确认",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-01"
+      ]
+    },
+    {
+      "id": "P4-D",
+      "kind": "regression_case",
+      "title": "回执丢失后重发与第二批采用",
+      "path": "cases/D.json",
+      "content_sha256": "2660e0f96bf817e4216d96118a1b4bb0c4de737f4ea8eed7c172b679a55cff5c",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "幂等重放",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-01"
+      ]
+    },
+    {
+      "id": "P4-E",
+      "kind": "regression_case",
+      "title": "弟弟的错误信念按视角送达",
+      "path": "cases/E.json",
+      "content_sha256": "68cc2ca5852207bbee44d79a121249cf021088dab6e739ef87482539b2b09996",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "受限视角",
+        "scene_type": "错误信念",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P1-01",
+        "P1-02",
+        "P1-04",
+        "P2-04"
+      ]
+    },
+    {
+      "id": "P4-F",
+      "kind": "regression_case",
+      "title": "红绳改蓝绳后的影响清单",
+      "path": "cases/F.json",
+      "content_sha256": "0a0152d364ec0c2d8e8832bffa70946a059b21b4d7bc035501ce443c2d0b2e09",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "变更影响",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-03",
+        "P1-07"
+      ]
+    },
+    {
+      "id": "P4-G",
+      "kind": "regression_case",
+      "title": "空章也能找到早章玉玦线索",
+      "path": "cases/G.json",
+      "content_sha256": "a8502a890fae4293391f0ff5296a9221a33ef28af148cbd61fdd3f671747d4f8",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "远距召回",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P1-04"
+      ]
+    },
+    {
+      "id": "P4-H",
+      "kind": "regression_case",
+      "title": "八条规则只试第八条",
+      "path": "cases/H.json",
+      "content_sha256": "7284edd94789e9ed95727afa051ff0efc431b85d36740ea7c6effd2c1d751e84",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "方法盲评",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-05",
+        "P0-06",
+        "P3-04"
+      ]
+    },
+    {
+      "id": "P4-I",
+      "kind": "regression_case",
+      "title": "切换本步目标场景",
+      "path": "cases/I.json",
+      "content_sha256": "50dafa87e23b42ecdd8101f547b1dd3d46e7ccb1d3774d8efc0df5e20374b775",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "场景目标",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P1-03"
+      ]
+    },
+    {
+      "id": "P4-J",
+      "kind": "regression_case",
+      "title": "短句精修",
+      "path": "cases/J.json",
+      "content_sha256": "e376faa03de4c76cb80d99edb1e7ac8e60ab32b02b4a89b2ab1d6922760fe104",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "选区精修",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P0-04",
+        "P2-06"
+      ]
+    },
+    {
+      "id": "P4-K",
+      "kind": "regression_case",
+      "title": "换卷与倒叙的衔接",
+      "path": "cases/K.json",
+      "content_sha256": "3ef09b4d968dd999df09683f06a2d9ff08d3d9ea28b20a1d74861227da806e54",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "受限视角",
+        "scene_type": "换卷倒叙",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P1-04"
+      ]
+    },
+    {
+      "id": "P4-L",
+      "kind": "regression_case",
+      "title": "同一句重复 20 次的待采用稿",
+      "path": "cases/L.json",
+      "content_sha256": "60492d3c53ba5fcbf17c2807d259c636c2ee5a12076e0556c321cbe0bd7c289c",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成",
+        "pov": "不适用",
+        "scene_type": "重复评审",
+        "scale": "单章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "按验收文档与 P0 记录人工转录，无随机数"
+      },
+      "tasks": [
+        "P2-01",
+        "P2-04",
+        "P2-06"
+      ]
+    },
+    {
+      "id": "P4-X1",
+      "kind": "story_experiment",
+      "title": "同一个人，在不同时间可以有不同答案",
+      "path": "experiments/X1.json",
+      "content_sha256": "08998699aa0479522724245b0765296c31b33252cb625723f2a07f6c14b39056",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港/家族）",
+        "pov": "多视角",
+        "scene_type": "跨章实验",
+        "scale": "多章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "人工转录，无随机数"
+      },
+      "tasks": [
+        "P1-01",
+        "P1-02",
+        "P1-07"
+      ]
+    },
+    {
+      "id": "P4-X2",
+      "kind": "story_experiment",
+      "title": "同一个结果，应能由不同人物走出不同路径",
+      "path": "experiments/X2.json",
+      "content_sha256": "8fbe7efcebb5ef095de4a30215ab779a784361385791f22bda1b814411dfb8fe",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港/家族）",
+        "pov": "多视角",
+        "scene_type": "跨章实验",
+        "scale": "多章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "人工转录，无随机数"
+      },
+      "tasks": [
+        "P2-02"
+      ]
+    },
+    {
+      "id": "P4-X3",
+      "kind": "story_experiment",
+      "title": "少数意见、失误和费用",
+      "path": "experiments/X3.json",
+      "content_sha256": "7eaae3cb57fcbfb7403eae72a6be4d38dfbad60bcea107b379de0c5605145a99",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港/家族）",
+        "pov": "多视角",
+        "scene_type": "跨章实验",
+        "scale": "多章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "人工转录，无随机数"
+      },
+      "tasks": [
+        "P2-04",
+        "P2-05",
+        "P2-06"
+      ]
+    },
+    {
+      "id": "P4-X4",
+      "kind": "story_experiment",
+      "title": "方法迁移与作者差异",
+      "path": "experiments/X4.json",
+      "content_sha256": "04f4cfe91f94184c673eff4d3c9303d4a9bb3d4e0eeadd80d40d9275b20ef162",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港/家族）",
+        "pov": "多视角",
+        "scene_type": "跨章实验",
+        "scale": "多章"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "人工转录，无随机数"
+      },
+      "tasks": [
+        "P3-02",
+        "P3-03",
+        "P3-04",
+        "P3-05",
+        "P3-06"
+      ]
+    },
+    {
+      "id": "P4-H01",
+      "kind": "holdout_scene",
+      "title": "便利店夜班的读心者",
+      "path": "holdout/H01.json",
+      "content_sha256": "d2b0fcaf7728e41024900710ba115a86aaefea58a54db61c607b7bd6f9775b63",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "信息差",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H02",
+      "kind": "holdout_scene",
+      "title": "驿丞的第三份口供",
+      "path": "holdout/H02.json",
+      "content_sha256": "cc27202bb0383067a6d968f0469e78bc75c806cafa71c0db4016ed860bfb02ec",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "古代悬疑",
+        "pov": "第一人称（证人）",
+        "scene_type": "信息差",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H03",
+      "kind": "holdout_scene",
+      "title": "天台上的分账",
+      "path": "holdout/H03.json",
+      "content_sha256": "1dec44f2b634e6b8316c5ef80d284bec80bdd9979cf587becc30cff981b48178",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "多人谈判",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H04",
+      "kind": "holdout_scene",
+      "title": "补给舰的配额表决",
+      "path": "holdout/H04.json",
+      "content_sha256": "9e80e5fa01686fa034232c6710293dee23301bedbc1e1bad53fa222049e34f22",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "架空科幻",
+        "pov": "第三人称全知",
+        "scene_type": "多人谈判",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H05",
+      "kind": "holdout_scene",
+      "title": "旧手机里的第七条语音",
+      "path": "holdout/H05.json",
+      "content_sha256": "48fb9d358eb02abe3f86e6c941e45dc92b7dfb490b9b511d37858db8caa6fbef",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "伏笔兑现",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H06",
+      "kind": "holdout_scene",
+      "title": "当铺票根的日期",
+      "path": "holdout/H06.json",
+      "content_sha256": "1d93115d8e69402560604786c13ec30f8c884fa3e5deea78419b6f80889c50ea",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "民国",
+        "pov": "第一人称（侦探助手）",
+        "scene_type": "伏笔兑现",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H07",
+      "kind": "holdout_scene",
+      "title": "大战后的早餐摊",
+      "path": "holdout/H07.json",
+      "content_sha256": "fea56fbf4b10fa7c837a3ec7c1c0d50cbc7c89b8b48ce02f09376492557c6385",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "安静过渡",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H08",
+      "kind": "holdout_scene",
+      "title": "冬至前的晒酱",
+      "path": "holdout/H08.json",
+      "content_sha256": "b30058bf5769a476bb84353e77a294aa405dbcdcd209e5a44b4ec30df065732f",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "乡土现实",
+        "pov": "第一人称（女儿）",
+        "scene_type": "安静过渡",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H09",
+      "kind": "holdout_scene",
+      "title": "医院走廊的十分钟",
+      "path": "holdout/H09.json",
+      "content_sha256": "ff3b79e5e4fda208e4c15fcf7703bc319402e299c269187247c678a39eda307e",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "情绪克制",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H10",
+      "kind": "holdout_scene",
+      "title": "退朝后的那盏茶",
+      "path": "holdout/H10.json",
+      "content_sha256": "c5ef8f9b0bfca77b3e277ea74380f13a92011d1723a90c28b95f547dd1d22dc5",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "古风权谋",
+        "pov": "第三人称有限（太傅）",
+        "scene_type": "情绪克制",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H11",
+      "kind": "holdout_scene",
+      "title": "地铁末班车的四站",
+      "path": "holdout/H11.json",
+      "content_sha256": "0db8d25cbe15ad5e10e273eb19acab5eae99b78e55b7d38fcc85d892ebd06e45",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "都市异能",
+        "pov": "第三人称有限（主角）",
+        "scene_type": "连续行动",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-H12",
+      "kind": "holdout_scene",
+      "title": "雪夜出城",
+      "path": "holdout/H12.json",
+      "content_sha256": "c3b068daacd3f0c76297a5347ee0197b8104633dfa5ef180e44f5eba0c36b246",
+      "usage": "locked_holdout",
+      "strata": {
+        "genre": "武侠",
+        "pov": "第二人称（教学式回忆）",
+        "scene_type": "连续行动",
+        "scale": "单场景"
+      },
+      "generator": {
+        "kind": "hand_written",
+        "script": null,
+        "seed": null,
+        "note": "人工编写，未用模型生成"
+      },
+      "tasks": [
+        "P4-03"
+      ]
+    },
+    {
+      "id": "P4-C100K",
+      "kind": "corpus",
+      "title": "十万字评测样本（RF-16 full）",
+      "path": "corpora/C100K.json",
+      "content_sha256": "9ab050dbb02a8cc87dc747ecd6e0d3f898cb15d645998e44747df1f2786a4150",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港）",
+        "pov": "不适用",
+        "scene_type": "全书",
+        "scale": "100k"
+      },
+      "generator": {
+        "kind": "script",
+        "script": "scripts/longform_eval.py",
+        "seed": null,
+        "note": "确定性生成器，无随机数"
+      },
+      "tasks": [
+        "P4-02"
+      ]
+    },
+    {
+      "id": "P4-C100K-SMALL",
+      "kind": "corpus",
+      "title": "十万字评测缩小样本（RF-16 small）",
+      "path": "corpora/C100K-SMALL.json",
+      "content_sha256": "f317a9883a8addc5122b1e5c785b7205fd1d70c3dc9e83eae70e942ecd363ad2",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港）",
+        "pov": "不适用",
+        "scene_type": "全书",
+        "scale": "small"
+      },
+      "generator": {
+        "kind": "script",
+        "script": "scripts/longform_eval.py",
+        "seed": null,
+        "note": "确定性生成器，无随机数"
+      },
+      "tasks": [
+        "RF-16"
+      ]
+    },
+    {
+      "id": "P4-C1M",
+      "kind": "corpus",
+      "title": "百万字合成库（P1-08 正文）",
+      "path": "corpora/C1M.json",
+      "content_sha256": "aef45b25ffca2d8177680d2b78207de9627e27f0903938106ba059c82298aa6f",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港）",
+        "pov": "不适用",
+        "scene_type": "全书",
+        "scale": "1m"
+      },
+      "generator": {
+        "kind": "script",
+        "script": "scripts/large_book_generate.py",
+        "seed": null,
+        "note": "正文确定；记录 ID 用 uuid4（非确定），不影响正文指纹"
+      },
+      "tasks": [
+        "P4-02"
+      ]
+    },
+    {
+      "id": "P4-P3-METHOD",
+      "kind": "fixture_set",
+      "title": "P3 方法提炼与验证合成材料",
+      "path": "fixtures/P3-METHOD.json",
+      "content_sha256": "6cd49062f75d2c495e860820032be6374df8a47c499b09438650d62683c475c7",
+      "usage": "method_extraction_used",
+      "strata": {
+        "genre": "武侠/悬疑等合成",
+        "pov": "混合",
+        "scene_type": "方法提炼",
+        "scale": "片段"
+      },
+      "generator": {
+        "kind": "transcribed",
+        "script": null,
+        "seed": null,
+        "note": "引用既有测试材料，未复制正文"
+      },
+      "tasks": [
+        "P3-01",
+        "P3-02",
+        "P3-03",
+        "P3-04",
+        "P3-05",
+        "P3-06"
+      ]
+    },
+    {
+      "id": "P4-C1M-SCALE",
+      "kind": "corpus",
+      "title": "百万字工程验收样本（#scale，P4-02）",
+      "path": "corpora/C1M-SCALE.json",
+      "content_sha256": "433e708af5a458b5537263ee2b6d694b1d903052c42e6e7b3cf4f0e3f0fc5c0a",
+      "usage": "engineering_only",
+      "strata": {
+        "genre": "合成（雾港）",
+        "pov": "不适用",
+        "scene_type": "全书",
+        "scale": "1m"
+      },
+      "generator": {
+        "kind": "script",
+        "script": "scripts/large_book_generate.py",
+        "seed": 20261230,
+        "note": "--scale-scenarios；正文确定，记录 ID 由种子派生"
+      },
+      "tasks": [
+        "P4-02"
+      ]
+    }
+  ]
+}

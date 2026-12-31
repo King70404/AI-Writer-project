@@ -494,6 +494,8 @@ const MESSAGES: Record<string, string> = {
   AI_BUDGET_REFUSED:
     "按你设定的严格预算，本次没有发送，也没有记录用量。可调整预算后重新预估。",
   MODEL_PROFILE_NOT_FOUND: "该模型配置已不存在，请重新选择模型。",
+  AI_RECALL_PINS_INVALID:
+    "本章召回设置里有固定事实已失效或超出召回预算，尚未发送、未计费。请按拆分方案分次准备，或取消部分固定。",
   AI_SELECTION_BUDGET_CONFLICT:
     "本场必需或固定的选材放不进上下文预算，尚未发送。请把本场拆为两个场景分别准备，或取消部分固定、排除不需要的资料。",
   AI_SELECTION_SECRET_LEAK:
@@ -509,11 +511,17 @@ export function chapterDraftError(error: unknown): ChapterDraftError {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.code === "CSRF_TOKEN_INVALID")
       securitySession.clear();
+    const plan =
+      (error.code === "AI_RECALL_PINS_INVALID" ||
+        error.code.startsWith("AI_SELECTION_")) &&
+      error.suggestedAction
+        ? `（${error.suggestedAction}）`
+        : "";
     return new ChapterDraftError(
-      MESSAGES[error.code] ??
+      (MESSAGES[error.code] ??
         (error.status >= 500
           ? "模型服务暂不可用，本段已记为失败并停止；正文未改变，可在额度内手动重试。"
-          : "候选稿请求失败；正文未改变。"),
+          : "候选稿请求失败；正文未改变。")) + plan,
       error.code,
     );
   }
