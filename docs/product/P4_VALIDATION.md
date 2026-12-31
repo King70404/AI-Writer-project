@@ -218,6 +218,60 @@
 - 合并实体：产品没有一键合并，以作者两次保存（并入词条、撤下同名词条）完成。
 - 恢复旧版会产生新修订号，按产品契约旧修订号的引用继续标为待复核。
 
+### 8. 修复后复测（PR #96，分支 `codex/p4-fix-selection`）
+
+第 3 节的三项失败在 PR #96 修复，上面的首测记录保持原样不改写。修复提交：失败测试先行 `e14ae70`；后端 `909cd02`（本场刚开始的状态与直接前因先于目标、伏笔保留；目标与伏笔按与本章的相关度各只取 12 项，落选项写明原因；固定事实超出事实召回预算时仍返回 409 `AI_RECALL_PINS_INVALID`，另在 `details.split_plan` 给出超出字数、分批方案与取消固定建议，召回预览同样给出）；前端 `d9ab9c5`（召回预览与 `ai-workflow.ts`、`chapter-draft.ts`、`material-selection.ts`、`story-memory.ts` 的拒绝提示附上拆分建议）；`424bc56`（测试按新原因文字更新）；补测 `d05eeb5`。阈值、样本、种子与检查脚本口径均未改动。
+
+**环境与口径**：2026-12-31 22:23–22:43 CST，干净检出 `424bc56`（报告 `worktree_dirty: false`），`p4-02-scale-check/1`（脚本 `f4942b9526f86476`，生成器 `2701325be055ae6a`；与首测的差别是 `92019bb` 的类型标注），种子 `20261230`，真值 `53892109897805207c…`、场景真值 `bbffdae11e1d877e…`，均与首测相同。Linux aarch64、2 核、8 GB、Python 3.12.16、SQLite 3.46.1。数据放在沙盒本地磁盘（工作区所在的网络文件系统上 SQLite 写入报 `disk I/O error`，不能用来测），结果文件复制留存、未提交。三步依次单独运行，期间未跑其他测试。
+
+**耗时与内存（Linux 参考值，不是 Windows 目标设备）**：
+
+| 项 | 首测（`03ccd53`） | 复测（`424bc56`） |
+| --- | --- | --- |
+| 生成百万字库 | 185 秒，峰值 RSS 358 MB | 181.6 秒，峰值 RSS 366,860 KB（约 358 MiB） |
+| 全量检查 | 948 秒，峰值 RSS 760 MB | 952.8 秒，峰值 RSS 760,416 KB（报告内 778,665,984 字节，约 743 MiB） |
+| 准备上下文（作者等待，30 次） | p50 2.7 s / p95 4.2 s | p50 2.75 s / p95 4.15 s（最大 4.21 s） |
+| 全部检查点准备上下文 | p50 约 3.8 s | 记忆阶段 132 次 p50 3.87 s / p95 4.12 s；索引阶段 40 次 p50 3.91 s / p95 4.17 s |
+| 打开章节 / 保存正文 p95 | 4.8 ms / 7.6 ms | 5.25 ms / 8.37 ms |
+| 每次选材字符 | 平均 16,992、最大 20,606 | 平均 14,545、最大 20,606（目标、伏笔限 12 项后下降） |
+| 十万字评测 `longform_eval --scale full` | 67.7 秒，约 202 MB，13/13 PASS | 71.9 秒，峰值 RSS 206,472 KB，指纹 `f1790e10dc6c7ca6`，LE-01..13 全部 PASS |
+
+修复没有让准备上下文变慢，但 Linux 上 p95 仍约 4.2 秒，高于 Windows 建议的 3 秒；Windows 结果仍需本地测。
+
+**197 项检查 197 PASS、0 FAIL**（首测 184 / 13）。登记指标 `p4-02-r1` 逐项：
+
+| 登记指标 | 复测实测 | 阈值 | 首测 | 复测 |
+| --- | --- | --- | --- | --- |
+| scale.volumes / chapters | 10 / 400 | ≥ 10 / ≥ 400 | PASS | PASS |
+| scale.non_whitespace_characters | 1,031,630 | ≥ 1,000,000 | PASS | PASS |
+| scale.fact | 6,462（已确认 5,262） | ≥ 6,000 | PASS | PASS |
+| scale.event / state | 3,050 / 4,010 | ≥ 3,000 / ≥ 4,000 | PASS | PASS |
+| scale.goal_boundary / thread_boundary | 518 / 1,065 | ≥ 501 / ≥ 1,001 | PASS | PASS |
+| scale.checkpoints_per_volume | 13 | ≥ 10 | PASS | PASS |
+| memory.required_evidence_delivery | 1.0（77/77；索引阶段 21/21） | ≥ 1.0 | FAIL（0.8831） | **PASS** |
+| memory.restricted_leaks | 0（10 处受限信息） | ≤ 0 | PASS | PASS |
+| memory.unknown_not_flagged | 0 | ≤ 0 | PASS | PASS |
+| memory.checkpoint_failures | 0（134/134；索引阶段 40/40） | ≤ 0 | FAIL（10） | **PASS** |
+| budget.unauthorised_cost | 0 | ≤ 0 | PASS | PASS |
+| budget.fixed_material_lost | 0（`v4-context_fit` 通过） | ≤ 0 | PASS | PASS |
+| changes.direct_missed | 0 | ≤ 0 | PASS | PASS |
+| changes.unrelated_outdated | 0 | ≤ 0 | PASS | PASS |
+| changes.failures | 0（八类全部通过，含补前因） | ≤ 0 | FAIL（1） | **PASS** |
+| reliability.text_history_diff | 0 | ≤ 0 | PASS | PASS |
+| reliability.receipts_duplicated | 0（模型调用 178 = 显式发送 178） | ≤ 0 | PASS | PASS |
+| reliability.failures | 0（7/7） | ≤ 0 | PASS | PASS |
+| windows.chapter_save_p95_ms | — | ≤ 1,000 | 未测 | 未测（需 Windows 本地验证） |
+| windows.chapter_open_p95_ms | — | ≤ 2,000 | 未测 | 未测（需 Windows 本地验证） |
+| windows.context_prepare_p95_ms | — | ≤ 3,000 | 未测 | 未测（需 Windows 本地验证） |
+
+合计 24 项：21 PASS、0 FAIL、3 未测（首测 18 / 3 / 3）。固定事实超预算检查点 `v4-context_overflow_fact_pins` 现在通过（拒绝并给出拆分方案，未授权费用 0），选材超限 `v4-context_overflow_selection` 仍通过。
+
+**只报告的项**：非必需相关证据查全 0.667（20/30，索引阶段 6/9，缺的仍是不在别名里的近义表述）；改早章“可能受影响”查全 0.857（18/21）；跨卷移场确定失效 0、可能受影响 55（首测 51，按提及列出、无独立真值）；受控索引 9 步建成、0 不符，40 个检查点选材与未建索引时逐项相同。
+
+**补测（只在 Linux，定向）**：`test_review_recall_policy.py` 两项补了评审准备被拒时的 `details.split_plan`（固定事实超预算：分批覆盖全部固定事实、每批不超过 10,000 字、`suggested_action` 与建议一致；只有失效固定时无分批、建议取消固定），零模型调用；新增 `tests/frontend/recall-pins-split-plan.test.ts` 3 项，覆盖 `ai-workflow.ts`、`chapter-draft.ts`、`material-selection.ts` 拒绝提示附拆分建议，无建议时保持原提示，其他拒绝码不带建议（回退前端修复后这 3 项均失败）。受影响后端 8 个文件 112 passed（`test_review_recall_policy`、`test_material_selection`、`test_story_control`、`test_story_memory`、`test_p4_scale`、`test_p4_baseline`、`test_semantic_index`、`test_closure_review`）；前端 `recall-pins-split-plan`、`review-recall-policy`、`story-control`、`material-selection` 通过；`tsc -b`、相关文件 eslint/prettier 通过；ruff check/format（scripts 用 `--config backend/pyproject.toml`）与 `mypy --platform win32`（backend src 392 文件及三个规模脚本）通过；`tests/architecture` 78 failed / 258 passed / 1 skipped，失败清单与基线 `dc24f01` 逐条相同。未跑全量后端、Playwright、Windows 门禁。
+
+**仍未测**：第 5 节各项不变——Windows 本地界面与三项 p95、冷启动、UI 卡顿与 Windows 峰值内存，语义检索，旧版升级的百万字库，潜在影响误报率，规划与写作方法同时入请求的预算场景，以及文笔、效率、作者获益。
+
 <a id="p4-03"></a>
 
 ## P4-03 创作效果对照（只做工具与记录格式，未做实测）
