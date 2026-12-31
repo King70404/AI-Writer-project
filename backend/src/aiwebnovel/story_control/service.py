@@ -1376,6 +1376,7 @@ class StoryControlService:
             blocked=outcome.blocked,
             mode=outcome.mode,
             semantic_note=outcome.semantic_note,
+            split_plan=outcome.split_plan,
         )
 
     def search_facts(

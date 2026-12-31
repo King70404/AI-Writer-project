@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from aiwebnovel.domain.errors import DomainError
 from aiwebnovel.story_memory.models import RecallPinsInvalid as RecallPinsInvalid
+from aiwebnovel.story_memory.models import RecallSplitPlan
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,60}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -747,6 +748,8 @@ class RecallPreview(ControlModel):
     # or out of date; ``semantic_note`` says why). Pins and exclusions apply in every mode.
     mode: Literal["deterministic", "semantic", "fallback"] = "deterministic"
     semantic_note: str | None = None
+    # P4-02: when the pins block preparation, how to split the request or which to unpin.
+    split_plan: RecallSplitPlan | None = None
 
 
 class RecallPreviewInput(RecallPolicyDocument):

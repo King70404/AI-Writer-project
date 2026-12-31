@@ -38,6 +38,59 @@ class RecallPinsInvalid(DomainError):
         "Adjust the recall policy before preparing."
     )
 
+    def __init__(self, details: Mapping[str, object] | None = None) -> None:
+        super().__init__()
+        # P4-02: the refusal carries a structured split plan (``split_plan``) and a
+        # ``suggestion``; older callers that raise it bare keep the original contract.
+        self.details: dict[str, object] = dict(details or {})
+
+
+class RecallPinCost(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str | None
+    characters: int = Field(ge=0)
+
+
+class RecallPinProblem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str | None
+    reason: Literal["pin_missing", "pin_not_confirmed", "pin_stale", "pin_not_earlier"]
+
+
+class RecallPinBatch(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    fact_ids: list[str]
+    titles: list[str | None]
+    characters: int = Field(ge=0)
+
+
+class RecallSplitPlan(BaseModel):
+    """P4-02: how to send pinned facts that do not fit one request's fact recall budget.
+
+    Nothing is sent and nothing is charged; the author chooses to split the scene into
+    the listed batches (each one fits the limits), unpin the listed facts, or fix the
+    invalid pins.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    character_limit: int
+    item_limit: int
+    pinned_items: int = Field(ge=0)
+    pinned_characters: int = Field(ge=0)
+    over_characters: int = Field(ge=0)
+    over_items: int = Field(ge=0)
+    over_budget: list[RecallPinCost]
+    invalid: list[RecallPinProblem]
+    batches: list[RecallPinBatch]
+    unpin_suggestion: list[str]
+    suggestion: str
+
 
 @dataclass(frozen=True, slots=True)
 class RecallSelectionPolicy:
@@ -102,6 +155,8 @@ class RecallOutcome:
     similarity: Mapping[str, float] | None = None
     # P1-04: matched words for facts chosen because the request names them.
     matched: Mapping[str, tuple[str, ...]] | None = None
+    # P4-02: set when pins block the request (invalid or over the fact recall budget).
+    split_plan: RecallSplitPlan | None = None
 
 
 class Document(BaseModel):

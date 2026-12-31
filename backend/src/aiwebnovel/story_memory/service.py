@@ -50,8 +50,12 @@ from aiwebnovel.story_memory.models import (
     RecallFocus,
     RecallMode,
     RecallOutcome,
+    RecallPinBatch,
+    RecallPinCost,
+    RecallPinProblem,
     RecallPinsInvalid,
     RecallSelectionPolicy,
+    RecallSplitPlan,
     Review,
     ReviewMaterial,
     ReviewRecall,
@@ -118,6 +122,112 @@ RECALL_ORDER_LABELS: dict[RecallMode, str] = {
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+PIN_PROBLEM_LABELS = {
+    "pin_missing": "已不存在",
+    "pin_not_confirmed": "未确认或已驳回",
+    "pin_stale": "来源正文已修改，需重新确认",
+    "pin_not_earlier": "不在本章之前",
+}
+
+
+def _titles(titles: list[str | None], limit: int = 3) -> str:
+    shown = "》《".join((item or "已失效事实")[:20] for item in titles[:limit])
+    more = f"等 {len(titles)} 项" if len(titles) > limit else ""
+    return f"《{shown}》{more}"
+
+
+def _split_plan(
+    pins: list[tuple[str, str, int]],
+    problems: list[tuple[str, str | None, str]],
+    admitted: set[str],
+) -> RecallSplitPlan:
+    """P4-02: a split plan for pinned facts that block one request (nothing is sent).
+
+    Valid pins are packed in the author's pin order into batches that each fit the fact
+    recall limits (items and characters); the pins that did not fit this request are the
+    smallest set to unpin. Invalid pins are listed with why they cannot be sent.
+    """
+    total = sum(cost for _, _, cost in pins)
+    batches: list[RecallPinBatch] = []
+    current: list[tuple[str, str, int]] = []
+    for pin in pins:
+        used = sum(cost for _, _, cost in current)
+        if current and (
+            len(current) >= RECALL_ITEM_LIMIT or used + pin[2] > RECALL_CHARACTER_LIMIT
+        ):
+            batches.append(_batch(current))
+            current = []
+        current.append(pin)
+    if current:
+        batches.append(_batch(current))
+    over = [RecallPinCost(id=i, title=t, characters=c) for i, t, c in pins if i not in admitted]
+    invalid = [
+        RecallPinProblem.model_validate({"id": i, "title": t, "reason": r}) for i, t, r in problems
+    ]
+    parts = ["未发送请求，未产生费用。"]
+    if over:
+        parts.append(
+            f"固定事实共 {len(pins)} 项约 {total} 字，超过事实召回上限 "
+            f"{RECALL_CHARACTER_LIMIT} 字 / {RECALL_ITEM_LIMIT} 项"
+            f"(超出 {max(total - RECALL_CHARACTER_LIMIT, 0)} 字)。"
+            f"建议把本场拆为 {len(batches)} 次请求分别准备:"
+            + ";".join(
+                f"第 {number} 次固定{_titles(batch.titles)}(约 {batch.characters} 字)"
+                for number, batch in enumerate(batches, 1)
+            )
+            + f"。或取消固定{_titles([item.title for item in over])}后再准备。"
+        )
+    if invalid:
+        parts.append(
+            "以下固定事实无法发送，请取消固定或重新确认:"
+            + ";".join(
+                f"{_titles([item.title])}{PIN_PROBLEM_LABELS[item.reason]}" for item in invalid[:5]
+            )
+            + ("等" if len(invalid) > 5 else "")
+            + "。"
+        )
+    return RecallSplitPlan(
+        character_limit=RECALL_CHARACTER_LIMIT,
+        item_limit=RECALL_ITEM_LIMIT,
+        pinned_items=len(pins),
+        pinned_characters=total,
+        over_characters=max(total - RECALL_CHARACTER_LIMIT, 0),
+        over_items=max(len(pins) - RECALL_ITEM_LIMIT, 0),
+        over_budget=over,
+        invalid=invalid,
+        batches=batches if over else [],
+        unpin_suggestion=[item.id for item in over],
+        suggestion="".join(parts),
+    )
+
+
+def _batch(pins: list[tuple[str, str, int]]) -> RecallPinBatch:
+    return RecallPinBatch(
+        fact_ids=[item[0] for item in pins],
+        titles=[item[1] for item in pins],
+        characters=sum(item[2] for item in pins),
+    )
+
+
+def pins_refusal(outcome: RecallOutcome) -> RecallPinsInvalid:
+    """The refusal for a blocked recall, with its split plan (old fields unchanged)."""
+    plan = outcome.split_plan
+    if plan is None:
+        return RecallPinsInvalid()
+    return RecallPinsInvalid(
+        {
+            "items": (
+                [item.title or item.id for item in plan.over_budget]
+                + [item.title or item.id for item in plan.invalid]
+            )[:20],
+            "needed_characters": plan.pinned_characters,
+            "limit_characters": plan.character_limit,
+            "suggestion": plan.suggestion,
+            "split_plan": plan.model_dump(),
+        }
+    )
 
 
 class StoryMemoryService:
@@ -351,6 +461,26 @@ class StoryMemoryService:
         used = 0
         blocked = False
         omitted_total = 0
+        pin_costs: list[tuple[str, str, int]] = []
+        pin_problems: list[tuple[str, str | None, str]] = []
+
+        def cost_of(item: Fact) -> int:
+            return len(json.dumps(snapshot_of(item).model_dump(), ensure_ascii=False)) + 2
+
+        def snapshot_of(item: Fact) -> FrozenFact:
+            return FrozenFact(
+                **item.model_dump(
+                    include={
+                        "id",
+                        "revision_id",
+                        "chapter_id",
+                        "source_revision",
+                        "title",
+                        "text",
+                        "quote",
+                    }
+                )
+            )
 
         def admit(item: Fact, reason: str) -> bool:
             nonlocal used
@@ -394,6 +524,10 @@ class StoryMemoryService:
             if problem is not None:
                 blocked = True
                 omitted.append((fact_id, None if pin is None else pin.title, problem))
+            if pin is not None and problem in (None, "pin_over_budget"):
+                pin_costs.append((pin.id, pin.title, costs.get(pin.id) or cost_of(pin)))
+            elif problem is not None:
+                pin_problems.append((fact_id, None if pin is None else pin.title, problem))
         # Listed before budget omissions so the explanation (first 100) always shows them.
         for item in eligible:
             if item.id in other_things and item.id not in excluded and item.id not in pinned:
@@ -406,6 +540,7 @@ class StoryMemoryService:
             if item.id in excluded:
                 omitted.append((item.id, item.title, "excluded"))
         return RecallOutcome(
+            split_plan=_split_plan(pin_costs, pin_problems, set(costs)) if blocked else None,
             facts=tuple(facts),
             selected=tuple(selected),
             reasons=reasons,
@@ -622,7 +757,7 @@ class StoryMemoryService:
         chapter, items = self._list(chapter_id)
         outcome = self.recall(chapter, items, policy, focus)
         if outcome.blocked:
-            raise RecallPinsInvalid
+            raise pins_refusal(outcome)
         facts = outcome.selected
         omitted = outcome.omitted_total
         text = (
@@ -696,7 +831,7 @@ class StoryMemoryService:
         policy = self._read_policy(chapter_id)
         outcome = self.recall(chapter, items, policy, self._focus(chapter_id, target))
         if outcome.blocked:
-            raise RecallPinsInvalid
+            raise pins_refusal(outcome)
         # P1-04: the reviewer's material (beliefs with marked truths, causes, previous
         # ending, unfinished actions) is frozen with the review and re-checked before send.
         material = None
