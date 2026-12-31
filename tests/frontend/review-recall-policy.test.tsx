@@ -215,3 +215,27 @@ it("explains a refused preparation without calling the model", async () => {
   expect(alert).toHaveTextContent("未调用模型");
   expect(client.send).not.toHaveBeenCalled();
 });
+
+it("P4-02: shows the split plan carried by an over-budget pin refusal", async () => {
+  const suggestion =
+    "未发送请求，未产生费用。固定事实共 14 项约 14000 字，超过事实召回上限 10000 字 / 24 项(超出 4000 字)。建议把本场拆为 2 次请求分别准备";
+  const refusal = new ApiError({
+    code: "AI_RECALL_PINS_INVALID",
+    status: 409,
+    message: "private",
+    details: { suggestion, split_plan: { batches: [] } },
+    retryable: false,
+    suggestedAction: suggestion,
+    requestId: null,
+  });
+  const client = memoryClient({
+    prepare: vi.fn().mockRejectedValue(memoryError(refusal)),
+  });
+  await setup(client);
+  fireEvent.click(screen.getByRole("button", { name: "准备本章评审" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("评审未准备");
+  expect(alert).toHaveTextContent("拆为 2 次请求");
+  expect(alert).toHaveTextContent("未产生费用");
+  expect(client.send).not.toHaveBeenCalled();
+});

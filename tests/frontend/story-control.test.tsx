@@ -1163,6 +1163,63 @@ describe("writing desk story control", () => {
     expect(screen.getByText(/已在其他窗口修改/u)).toBeInTheDocument();
   });
 
+  it("P4-02: parses and shows the split plan for over-budget pins", async () => {
+    const plan = {
+      character_limit: 10000,
+      item_limit: 24,
+      pinned_items: 3,
+      pinned_characters: 14000,
+      over_characters: 4000,
+      over_items: 0,
+      over_budget: [{ id: "fact-3", title: "长设定三", characters: 5000 }],
+      invalid: [],
+      batches: [
+        {
+          fact_ids: ["fact-1", "fact-2"],
+          titles: ["长设定一", "长设定二"],
+          characters: 9000,
+        },
+        { fact_ids: ["fact-3"], titles: ["长设定三"], characters: 5000 },
+      ],
+      unpin_suggestion: ["fact-3"],
+      suggestion: "未发送请求，未产生费用。建议把本场拆为 2 次请求分别准备",
+    };
+    const parsed = parsePreview(
+      { ...preview, blocked: true, split_plan: plan },
+      chapterB,
+    );
+    expect(parsed.split_plan?.batches).toHaveLength(2);
+    expect(parsePreview(preview, chapterB).split_plan).toBeUndefined();
+    expect(() =>
+      parsePreview(
+        { ...preview, split_plan: { ...plan, batches: "x" } },
+        chapterB,
+      ),
+    ).toThrow(StoryControlError);
+    const client = fakeClient({
+      recallPreview: vi.fn().mockResolvedValue({
+        ...parsed,
+        selected: [],
+        omitted: [
+          { id: "fact-3", title: "长设定三", reason: "pin_over_budget" },
+        ],
+      }),
+    });
+    render(
+      <RecallControl
+        projectId={projectId}
+        chapterId={chapterB}
+        sourceRevision="chv_b"
+        client={client}
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("拆为 2 次请求");
+    const batches = within(alert).getByRole("list", { name: "建议分次准备" });
+    expect(batches).toHaveTextContent("第 1 次：长设定一、长设定二");
+    expect(batches).toHaveTextContent("第 2 次：长设定三");
+  });
+
   it("shows policy and preview read failures", async () => {
     const client = fakeClient({
       recallPolicy: vi
