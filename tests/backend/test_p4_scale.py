@@ -141,7 +141,8 @@ def test_fresh_state_change_outranks_older_states_under_budget(crowded, monkeypa
     items = {item["key"]: item for item in shown["items"]}
     changed = items[f"state:{fresh['id']}"]
     assert changed["decision"] == "included"
-    assert changed["reason"] == "本场刚发生的处境变化"
+    assert changed["reason"].startswith("本场刚发生的处境变化")
+    assert "本场直接相关" in changed["reason"]  # P4-02 fix: placed before goals/threads
     dropped = [items[f"state:{item['id']}"]["decision"] for item in older]
     assert "omitted" in dropped  # the budget really was too small for all of them
     run = prepare_run(w, chapter, story_event_id=point["id"])
