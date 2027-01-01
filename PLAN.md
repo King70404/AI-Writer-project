@@ -1,6 +1,6 @@
 # 当前交付
 
-更新于 2026-12-15。当前工作为 **P0 写作可靠性本地验收通过**，代码 `ef6c90bc3fbcdb6cd88cac052aa5f864d886ca04`，下一阶段为 P1 人物驱动与长篇记忆，见[实施记录](docs/product/P0_WRITING_RELIABILITY.md)。审查基线为 GitHub main `912a0f8d7e3c35f5a4d871e211021d1d3c5f9dd6`（[Windows Quality](https://github.com/King70404/AI-Writer-project/actions/runs/44916683688) 通过）。已有 D2/D3、方法验证和 C/D 集成能力见下文。
+更新于 2027-01-01。P0–P4 的工程与工具部分已全部合并到 main `06b61b7`（P4 门禁 [#95](https://github.com/King70404/AI-Writer-project/pull/95)，Windows Quality 全绿）。剩余事项——锁定场景审阅、创作效果阈值登记、真实模型对照、真实写作观察、Windows 本机指标——见[交接清单](docs/product/HANDOFF_AFTER_P4.md)。各阶段记录：[P0](docs/product/P0_WRITING_RELIABILITY.md) · [P1](docs/product/P1_CHARACTER_MEMORY.md) · [P2](docs/product/P2_TEAM_REVIEW.md) · [P3](docs/product/P3_WRITING_METHODS.md) · [P4](docs/product/P4_VALIDATION.md)。
 
 [作者流程与阶段目标](docs/product/LONGFORM_CREATION_PLAN.md) · [30 项任务](docs/product/LONGFORM_CREATION_TASKS.md) · [复现与验收](docs/product/LONGFORM_CREATION_ACCEPTANCE.md)
 
@@ -48,6 +48,8 @@ E/F08 [PR #49](https://github.com/King70404/AI-Writer-project/pull/49)：规则�
 测试修复候选 `78761f6dfe07a2e203dfcbb130bd703bfc7b1b3b` 的 [GitHub run 44318315626](https://github.com/King70404/AI-Writer-project/actions/runs/44318315626) Windows Default/Full 均通过：后端 3,334、前端 1,098、E2E 34 场景和清理。artifact status=passed、blocker=null。已通过 PR #50 合并为 `1cc426d`，后续仅同步状态文档。详细结果、覆盖率、日志散列和失败/修复过程见 [CI 重试记录](docs/CI_RETRY_20261118.md)。不将文档更新 SHA 冒称为另一次 Full 通过。
 
 ## 下一步
+
+P0–P4 已按任务书全部交付工程部分。接下来不再新开工程阶段，转为作者参与的验证与授权事项，逐项见[交接清单](docs/product/HANDOFF_AFTER_P4.md)。以下为 P0 时期的原记录，保留备查：
 
 规划分支为 `codex/longform-creation-plan`，实施分支 `codex/p0-writing-reliability` 包含全部规划、实现与验收记录。首次 Windows Default 的测试导入错误已修复，见[验证记录](docs/product/P0_WRITING_RELIABILITY.md)。已按 [P0](docs/product/LONGFORM_CREATION_TASKS.md#p0) 处理旧页面误采纳、分批回执、改稿后续写、来源变化、精修、方法选择与盲评。后续依次交付 P1 人物驱动与长篇记忆、P2 创作团队、P3 系统学习和 P4 百万字工程与作品验收。P4 的对照基线在 P0 开始时保留。审查暴露的缺口见 [A–L](docs/product/LONGFORM_CREATION_ACCEPTANCE.md#cases)，原有工程测试不能证明文学效果。
 
