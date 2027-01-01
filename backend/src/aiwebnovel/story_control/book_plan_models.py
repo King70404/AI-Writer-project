@@ -102,6 +102,7 @@ class AgendaDocument(ControlModel):
     misjudgments: list[Misjudgment] = Field(default_factory=list, max_length=MAX_MISJUDGMENTS)
     # Plan nodes (usually the protagonist's choices) this agenda reacts to.
     depends_on: list[NodeKey] = Field(default_factory=list, max_length=MAX_AGENDA_DEPENDENCIES)
+    consequences: list[NodeKey] = Field(default_factory=list, max_length=MAX_AGENDA_DEPENDENCIES)
     reaction: Reaction = Field(default_factory=Reaction)
     # Settled off-screen fact (True) or a tentative idea (False); never set by a model.
     decided: bool = False
@@ -116,6 +117,8 @@ class AgendaDocument(ControlModel):
     @model_validator(mode="after")
     def consistent(self) -> Self:
         allies = [item.character_id for item in self.alliances]
+        if not _unique(self.consequences):
+            raise ValueError("Duplicate consequence")
         if not _unique(allies) or self.character_id in allies or not _unique(self.depends_on):
             raise ValueError("Alliances and dependencies must not repeat or name oneself.")
         if self.archived != bool(self.withdraw_reason.strip()):
@@ -234,7 +237,7 @@ class BookPlanBoard(ControlModel):
 
 class ImpactItem(ControlModel):
     key: str
-    kind: Literal["stage", "agenda", "scene"]
+    kind: Literal["stage", "agenda", "scene", "result"]
     title: str
     via: str
     depth: int

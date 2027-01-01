@@ -246,6 +246,14 @@ describe("MethodTransferTrials", () => {
     fireEvent.change(screen.getByLabelText("本场景情境（关键词，逗号分隔）"), {
       target: { value: "读者知情，角色误信" },
     });
+    expect(screen.getByLabelText("试验岗位")).toHaveValue("drafting");
+    fireEvent.change(screen.getByLabelText("试验岗位"), {
+      target: { value: "planning" },
+    });
+    expect(screen.getByText(/比较行动选择/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("试验岗位"), {
+      target: { value: "drafting" },
+    });
     fireEvent.click(create);
     await waitFor(() => expect(calls[0]?.name).toBe("prepare"));
     expect(calls[0]?.input).toEqual({

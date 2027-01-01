@@ -899,12 +899,17 @@ function AgendaForm({
 }
 
 function ReactionForm({
+  options,
   view,
   onSave,
 }: {
+  readonly options: readonly { key: string; label: string }[];
   readonly view: AgendaView;
   readonly onSave: (document: AgendaDocument, reconfirm: boolean) => void;
 }) {
+  const [consequences, setConsequences] = useState(
+    view.agenda.consequences ?? [],
+  );
   const current = view.agenda.reaction;
   const [kind, setKind] = useState<ReactionKind>(current.kind);
   const [text, setText] = useState(current.text);
@@ -917,6 +922,7 @@ function ReactionForm({
         onSave(
           {
             ...document(view.agenda),
+            consequences,
             status: kind === "leave" ? "departed" : "active",
             reaction: { kind, text: text.trim(), reason: reason.trim() },
           },
@@ -936,6 +942,13 @@ function ReactionForm({
           ))}
         </select>
       </Field>
+      <NodePicker
+        label="行动结果影响哪些节点"
+        options={options}
+        value={consequences}
+        onChange={setConsequences}
+      />
+      <p>登记后可沿目标、伏笔和事件追踪下一步反应，不会改写正文。</p>
       <Field label="具体做法">
         <input value={text} onChange={(event) => setText(event.target.value)} />
       </Field>
@@ -1105,7 +1118,11 @@ export function BookPlanPanel({
     queueMicrotask(() => void load());
   }, [load]);
 
-  const run = async (action: () => Promise<unknown>, done: string) => {
+  const run = async (
+    action: () => Promise<unknown>,
+    done: string,
+    trace?: string,
+  ) => {
     setBusy(true);
     setNotice("");
     try {
@@ -1114,9 +1131,17 @@ export function BookPlanPanel({
       setError("");
       setAgendaForm(null);
       setReacting(null);
+      setImpact(null);
       setDisposing(null);
       await load();
       onChanged?.();
+      if (trace) {
+        try {
+          setImpact(await client.impact(projectId, trace));
+        } catch {
+          setError("反应已保存，未能刷新影响列表，请重新追踪行动后果。");
+        }
+      }
     } catch (reason) {
       setError(bookPlanError(reason).message);
     } finally {
@@ -1212,12 +1237,25 @@ export function BookPlanPanel({
       {impact ? (
         <div role="note" className="book-plan__impact">
           <h6>改动“{impact.title}”会影响</h6>
+          <p>以下是按已登记关联推演的影响，尚未成为既定事实。</p>
           {impact.affected.length ? (
             <ul>
               {impact.affected.map((item) => (
                 <li key={item.key}>
-                  {"　".repeat(item.depth - 1)}
+                  第{item.depth}步 ·{" "}
+                  {item.via && item.via !== impact.key
+                    ? (impact.affected.find((v) => v.key === item.via)?.title ??
+                        item.via) + " → "
+                    : ""}
                   {item.title}
+                  {item.kind === "agenda" && (
+                    <button
+                      type="button"
+                      onClick={() => setReacting(item.key.slice(7))}
+                    >
+                      复核该人物反应
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1281,6 +1319,19 @@ export function BookPlanPanel({
                   已改动，请重新确定反应（可拒绝、谈判或离开）。
                 </p>
               ) : null}
+              <button
+                type="button"
+                onClick={() =>
+                  void client
+                    .impact(projectId, "agenda:" + view.agenda.id)
+                    .then(setImpact)
+                    .catch((reason: unknown) =>
+                      setError(bookPlanError(reason).message),
+                    )
+                }
+              >
+                追踪行动后果
+              </button>
               <button type="button" onClick={() => setReacting(view.agenda.id)}>
                 记录反应
               </button>
@@ -1289,6 +1340,7 @@ export function BookPlanPanel({
               </button>
               {reacting === view.agenda.id ? (
                 <ReactionForm
+                  options={options}
                   view={view}
                   onSave={(document, reconfirm) =>
                     void run(
@@ -1300,6 +1352,9 @@ export function BookPlanPanel({
                           reconfirm,
                         ),
                       "反应已记录。",
+                      document.consequences?.length
+                        ? "agenda:" + view.agenda.id
+                        : undefined,
                     )
                   }
                 />

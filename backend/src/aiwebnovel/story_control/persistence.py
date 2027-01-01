@@ -126,6 +126,21 @@ class SqlAlchemyStoryControlRepository:
         )
         return tuple(_KINDS[kind].model_validate(payload) for kind, payload in rows)
 
+    def state_history(self, project_id: str, character_id: str) -> list[State]:
+        identifier = self._require_project(project_id)
+        record = StoryControlRevisionRecord
+        with self._sessions() as session:
+            rows = session.scalars(
+                select(record.payload)
+                .where(
+                    record.project_id == identifier,
+                    record.kind == "state",
+                    func.json_extract(record.payload, "$.character_id") == character_id,
+                )
+                .order_by(record.created_at.desc(), record.version.desc())
+            )
+            return [State.model_validate(row) for row in rows]
+
     def list(
         self, project_id: str, kinds: Collection[str] | None = None
     ) -> tuple[ControlItem, ...]:

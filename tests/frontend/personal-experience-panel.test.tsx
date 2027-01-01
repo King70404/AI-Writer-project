@@ -116,7 +116,22 @@ function fakeClient(items: PersonalExperience[]) {
       note: "只含抽象描述、范围、例外与版本信息，不含正文原句、改稿证据或范文。",
     })),
     applicable: ok("applicable", () => preview),
+    feedback: ok("feedback", () => ({
+      profile_version: 4,
+      total: 1,
+      items: [
+        {
+          id: "u1",
+          chapter_id: "chp_1",
+          experience_id: "exp-1",
+          version_number: 1,
+          label: "用动作替代解释",
+          feedback: { outcome: "harmful", reason: "voice" },
+        },
+      ],
+    })),
     uses: ok("uses", () => ({
+      profile_version: 3,
       items: [
         {
           id: "u1",
@@ -178,7 +193,7 @@ describe("PersonalExperiencePanel", () => {
     );
     expect(calls).toHaveLength(0);
     open();
-    await screen.findByText(/使用 2 次/u);
+    await screen.findByText(/准备 2 次/u);
     expect(calls.map((call) => call.name).sort()).toEqual([
       "applicable",
       "list",
@@ -259,7 +274,7 @@ describe("PersonalExperiencePanel", () => {
       />,
     );
     open();
-    await screen.findByText(/使用 2 次/u);
+    await screen.findByText(/准备 2 次/u);
     fireEvent.click(screen.getByRole("button", { name: "停用" }));
     await screen.findByText("已停用，新请求不再使用。");
     expect(calls.find((call) => call.name === "setEnabled")?.args).toEqual([
@@ -272,6 +287,20 @@ describe("PersonalExperiencePanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "查看使用记录" }));
     await screen.findByText(/准备后未发送也会计入/u);
+    fireEvent.change(screen.getByLabelText("应用结果"), {
+      target: { value: "harmful" },
+    });
+    fireEvent.change(screen.getByLabelText("影响方面"), {
+      target: { value: "voice" },
+    });
+    fireEvent.click(screen.getByText("保存反馈"));
+    await screen.findByText(/建议复核文风/u);
+    expect(calls.find((c) => c.name === "feedback")?.args).toEqual([
+      "p1",
+      "u1",
+      3,
+      { outcome: "harmful", reason: "voice" },
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "导出个人经验" }));
     await screen.findByText(/不含正文原句.*共 1 条/u);
     fireEvent.click(screen.getByRole("button", { name: "检查同质化" }));

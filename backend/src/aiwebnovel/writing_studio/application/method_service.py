@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from secrets import randbelow
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 from uuid import uuid4
 
 from aiwebnovel.ai_writing.application.models import GenerationMessage
@@ -123,7 +123,11 @@ def _arm_messages(trial: Trial, arm: Arm) -> tuple[GenerationMessage, ...]:
     validate_baseline(trial.baseline)
     block = trial.variant.block_with if arm == "with" else trial.variant.block_without
     return trial_messages(
-        trial.baseline.scene, trial.baseline.plan, trial.baseline.manuscript, block
+        trial.baseline.scene,
+        trial.baseline.plan,
+        trial.baseline.manuscript,
+        block,
+        trial.variant.layer,
     )
 
 
@@ -541,6 +545,7 @@ class MethodService:
         genre: str,
         source_genre: str,
         features: builtins.list[str],
+        layer: str = "drafting",
     ) -> dict[str, object]:
         """Freeze one baseline and vary only the method (present/absent or two versions)."""
         if purpose not in ("transfer", "counterexample"):
@@ -568,7 +573,7 @@ class MethodService:
             assert trial.variant is not None
             if normalize_key(trial.variant.source_genre) != normalize_key(source_genre):
                 raise TrialSourceGenreMismatch(trial.variant.source_genre)
-        situation = clean_situation("drafting", features)
+        situation = clean_situation(layer, features)
         with_fields: dict[str, object] = with_version["fields"]  # type: ignore[assignment]
         without_fields: dict[str, object] | None = (
             None if without_version is None else without_version["fields"]  # type: ignore[assignment]
@@ -576,7 +581,10 @@ class MethodService:
         fits, reason = match(with_fields, situation)
         without_reason = "" if without_fields is None else match(without_fields, situation)[1]
         layers: builtins.list[str] = with_fields["layers"]  # type: ignore[assignment]
-        if "drafting" not in layers:
+        if layer not in layers or (
+            without_fields is not None
+            and layer not in cast(builtins.list[str], without_fields["layers"])
+        ):
             raise TrialNotApplicable(reason)
         if purpose == "transfer":
             if not fits or (without_fields is not None and not match(without_fields, situation)[0]):
@@ -629,7 +637,10 @@ class MethodService:
                 0,
             )
         )
+        if layer == "review" and not manuscript.content.strip():
+            raise WritingInputInvalid
         variant = TransferVariant(
+            layer=layer,
             method_id=method_id,
             mode=mode,  # type: ignore[arg-type]
             with_version_id=with_version_id,
@@ -803,13 +814,16 @@ class MethodService:
                 with_number=variant.with_number,
                 without_number=variant.without_number,
             )
-            facts_by_version.setdefault(variant.with_version_id, []).append(fact)
+            facts_by_version.setdefault(variant.layer + ":" + variant.with_version_id, []).append(
+                fact
+            )
             rows.append(
                 {
                     "id": trial.id,
                     "created_at": variant.created_at,
                     "chapter_id": fact.chapter_id,
                     "scene_key": fact.scene_key,
+                    "layer": variant.layer,
                     "purpose": fact.purpose,
                     "mode": fact.mode,
                     "with_number": fact.with_number,
@@ -831,9 +845,15 @@ class MethodService:
                 "version_id": item["id"],
                 "number": item["number"],
                 "name": item["fields"]["name"],  # type: ignore[index]
-                **level(facts_by_version.get(str(item["id"]), [])),
+                "layer": trial_layer,
+                **level(facts_by_version.get(trial_layer + ":" + str(item["id"]), [])),
             }
             for item in method_versions
+            for trial_layer in LAYER_LABELS
+            if trial_layer in cast(dict[str, builtins.list[str]], item["fields"])["layers"]
+            and (
+                trial_layer == "drafting" or trial_layer + ":" + str(item["id"]) in facts_by_version
+            )
         ]
         currency = None if not trials else self._currency(project_id, trials[0][0])
         try:
@@ -850,7 +870,9 @@ class MethodService:
             "method_id": method_id,
             "status": method["status"],
             "current_number": method["current_number"],
-            "layer": LAYER_LABELS["drafting"],
+            "layer": "、".join(
+                dict.fromkeys(LAYER_LABELS[str(row["layer"])] for row in per_version)
+            ),
             "versions": per_version,
             "trials": rows,
             "total_cost": total,

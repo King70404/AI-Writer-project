@@ -71,6 +71,12 @@ class Profile(StrictRequest):
     genres: list[str] = Field(max_length=8)
 
 
+class Effect(StrictRequest):
+    expected_version: int = Field(ge=0)
+    outcome: Literal["unused", "helpful", "neutral", "harmful", "clear"]
+    reason: Literal["voice", "pacing", "character", "plot", "repetition", "other"] = "other"
+
+
 class Resolve(StrictRequest):
     expected_version: int = Field(ge=0)
     chapter_id: str = Field(min_length=1, max_length=40)
@@ -232,6 +238,22 @@ def create_experience_router(*, api_prefix: str) -> APIRouter:
         return _invoke(
             response,
             lambda: service.delete(project_id, experience_id, payload.expected_version),
+        )
+
+    @router.put("/personal-experience-uses/{use_id}/feedback")
+    def feedback(
+        project_id: str,
+        use_id: str,
+        payload: Effect,
+        response: Response,
+        service: Service,
+        _json: Json,
+    ) -> Body:
+        return _invoke(
+            response,
+            lambda: service.feedback(
+                project_id, use_id, payload.outcome, payload.reason, payload.expected_version
+            ),
         )
 
     @router.get("/personal-experience-uses")

@@ -324,7 +324,7 @@ class ExperienceRepository:
                 )
                 session.add(record)
             else:
-                record.payload = payload
+                record.payload = {**record.payload, **payload}
                 record.version += 1
                 record.updated_at = now
             session.flush()

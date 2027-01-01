@@ -68,6 +68,7 @@ export interface TransferInfo {
   readonly a_uses_rule?: boolean;
   readonly method_id: string;
   readonly mode: TrialMode;
+  readonly layer?: "drafting" | "planning" | "review";
   readonly purpose: TrialPurpose;
   readonly goal: string;
   readonly genre: string;
@@ -95,6 +96,7 @@ export interface TransferTrial {
   readonly cost: TrialCost | null;
 }
 export interface VersionReport {
+  readonly layer?: "drafting" | "planning" | "review";
   readonly version_id: string;
   readonly number: number;
   readonly name: string;
@@ -134,6 +136,7 @@ export interface PrepareInput {
   readonly mode: TrialMode;
   readonly with_version_id: string;
   readonly without_version_id: string | null;
+  readonly layer?: "drafting" | "planning" | "review";
   readonly purpose: TrialPurpose;
   readonly goal: string;
   readonly genre: string;

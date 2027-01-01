@@ -347,6 +347,7 @@ def _transfer_view(trial: Trial, a: Candidate, b: Candidate, waiting: bool) -> d
         **trial_view,
         "method_id": variant.method_id,
         "mode": variant.mode,
+        "layer": variant.layer,
         "purpose": variant.purpose,
         "goal": variant.goal,
         "genre": variant.genre,

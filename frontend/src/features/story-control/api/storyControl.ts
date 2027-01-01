@@ -955,6 +955,16 @@ export const storyControlClient = {
       { ...document, expected_version: expectedVersion },
       parseEvent,
     ),
+  stateHistory: (projectId: string, person: string) =>
+    request(() =>
+      getJson(
+        project("state-intervals", projectId) +
+          "/history/" +
+          encodeURIComponent(person),
+        (value) => list(value, parseState),
+        undefined,
+      ),
+    ),
   saveState: (
     projectId: string,
     stateId: string | null,

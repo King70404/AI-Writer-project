@@ -677,6 +677,7 @@ describe("structure page integration", () => {
       timeline: vi.fn().mockResolvedValue(timeline),
       saveThread: vi.fn(),
       saveEvent: vi.fn().mockResolvedValue(letter),
+      stateHistory: vi.fn(),
       saveState: vi.fn(),
       guide: vi.fn(),
       searchFacts: vi.fn(),

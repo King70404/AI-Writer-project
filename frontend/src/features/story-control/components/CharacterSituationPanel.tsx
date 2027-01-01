@@ -681,6 +681,7 @@ export function CharacterSituationPanel({
 }) {
   const [plan, setPlan] = useState<ArcPlan | null>(null);
   const [events, setEvents] = useState<readonly StoryEvent[]>([]);
+  const [past, setPast] = useState<readonly CharacterState[] | null>(null);
   const [states, setStates] = useState<readonly CharacterState[]>([]);
   const [traits, setTraits] = useState<TraitsView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -733,6 +734,7 @@ export function CharacterSituationPanel({
       await action();
       setNotice(done);
       setAdding(false);
+      setPast(null);
       setEditing(null);
       setWithdrawing(null);
       setReason("");
@@ -811,6 +813,28 @@ export function CharacterSituationPanel({
       />
 
       <h5>时点状态</h5>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void control
+            .stateHistory(projectId, characterId)
+            .then((rows) => setPast(rows))
+            .catch(() => setError("读取历史版本失败"))
+        }
+      >
+        读取或刷新处境历史
+      </button>
+      {past?.length === 0 && <p>该人物尚无处境历史。</p>}
+      {past && past.length > 0 && (
+        <StateComparison
+          name={name}
+          eventTitle={eventTitle}
+          key={characterId}
+          rows={past.filter((r) => r.character_id === characterId)}
+        />
+      )}
+
       {states.length ? (
         <ul className="story-control__list">
           {states.map((state) => (
@@ -971,5 +995,118 @@ export function CharacterSituationSection({
         />
       ) : null}
     </details>
+  );
+}
+
+function StateComparison({
+  rows,
+  name,
+  eventTitle,
+}: {
+  rows: readonly CharacterState[];
+  name: (id: string) => string;
+  eventTitle: (id: string) => string;
+}) {
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
+  const key = (r: CharacterState) => r.id + "@" + r.version;
+  const current = rows.find((r) => key(r) === right) ?? rows[0];
+  if (!current) return null;
+  const old =
+    rows.find((r) => key(r) === left) ??
+    rows.find((r) => r.id === current.id && r.version < current.version) ??
+    rows[1] ??
+    current;
+  const fields = {
+    updated_at: "记录时间",
+    label: "名称",
+    attribute: "类别",
+    value: "状态",
+    start_event_id: "起点",
+    end_event_id: "终点",
+    target_character_id: "关联人物",
+    measure: "程度",
+    holding: "持有情况",
+    branch_id: "分支",
+    fact_ids: "事实",
+    note: "备注",
+    evidence: "原文证据",
+    archived: "已撤销",
+    withdraw_reason: "撤销原因",
+  };
+  function select(
+    title: string,
+    value: CharacterState,
+    change: (v: string) => void,
+  ) {
+    return (
+      <label>
+        {title}
+        <select value={key(value)} onChange={(e) => change(e.target.value)}>
+          {rows.map((r, i) => (
+            <option key={key(r)} value={key(r)}>
+              第{rows.length - i}次 · {r.label} · v{r.version} ·{" "}
+              {r.value.slice(0, 40)}
+              {r.archived ? "（已撤销）" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  function show(r: CharacterState, k: keyof typeof fields) {
+    if (k === "attribute") return ATTRIBUTE_LABELS[r.attribute];
+    if (k === "target_character_id" && r.target_character_id)
+      return name(r.target_character_id);
+    if ((k === "start_event_id" || k === "end_event_id") && r[k])
+      return eventTitle(r[k]);
+    if (k === "evidence")
+      return (
+        r.evidence
+          ?.map(
+            (e) =>
+              e.quote + " · " + e.chapter_id + " / " + e.chapter_revision_id,
+          )
+          .join("\n") || "无"
+      );
+    const value = r[k];
+    return typeof value === "boolean"
+      ? value
+        ? "是"
+        : "否"
+      : Array.isArray(value)
+        ? value.join("、") || "无"
+        : typeof value === "number" || typeof value === "string"
+          ? String(value)
+          : "—";
+  }
+  return (
+    <section aria-label="处境版本对照">
+      <h6>处境版本对照 · 共{rows.length}条记录</h6>
+      {select("较早记录", old, setLeft)}
+      {select("对照记录", current, setRight)}
+      <table>
+        <thead>
+          <tr>
+            <th>字段</th>
+            <th>较早记录</th>
+            <th>对照记录</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => {
+            const a = show(old, k),
+              v = show(current, k);
+            return (
+              <tr key={k}>
+                <th>{fields[k]}</th>
+                <td>{a}</td>
+                <td>{a === v ? v : <mark>{v}</mark>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

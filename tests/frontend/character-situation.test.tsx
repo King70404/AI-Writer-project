@@ -265,6 +265,10 @@ function fakeControl(
   return {
     arcPlan: vi.fn().mockResolvedValue(plan),
     timeline: vi.fn().mockResolvedValue(timeline),
+    stateHistory: vi.fn().mockResolvedValue([
+      { ...wound, version: 2, value: "伤口结痂" },
+      { ...wound, version: 1 },
+    ]),
     saveState: vi.fn().mockResolvedValue(wound),
     ...overrides,
   } as unknown as StoryControlClient;
@@ -503,6 +507,11 @@ describe("character situation panel", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/提防/u)).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByText("读取或刷新处境历史"));
+    expect(await screen.findByLabelText("处境版本对照")).toBeInTheDocument();
+    expect(
+      screen.getByText("伤口结痂", { selector: "mark" }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "修改「左臂：中箭」" }));
     const update = screen.getByRole("form", { name: "修改时点状态" });
     expect(within(update).getByLabelText("内容")).toHaveValue("中箭");

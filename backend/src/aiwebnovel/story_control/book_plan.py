@@ -140,7 +140,7 @@ class BookPlanService:
                 project_id,
                 (data.character_id, *(item.character_id for item in data.alliances)),
             )
-            self._control.require_nodes(items, data.depends_on)
+            self._control.require_nodes(items, [*data.depends_on, *data.consequences])
         except StoryControlInvalid:
             raise AgendaInvalid from None
         if previous is None and data.archived:
@@ -472,7 +472,10 @@ class BookPlanService:
         """Plan stages, agendas and required scenes that depend on ``key``, transitively."""
         items = self._control._items(project_id)
         titles = node_titles(items)
-        if key not in self._control.node_versions(items):
+        agendas = [item for item in self._agendas(project_id) if not item.archived]
+        if key not in self._control.node_versions(items) and not any(
+            key == f"agenda:{a.id}" for a in agendas
+        ):
             raise StoryControlInvalid
         dependents: dict[str, list[tuple[str, str, str]]] = {}
         stage_keys: list[str] = []
@@ -487,9 +490,21 @@ class BookPlanService:
         names = {
             item.character_id: item.name for item in self._control.character_options(project_id)
         }
-        agendas = [item for item in self._agendas(project_id) if not item.archived]
         for agenda in agendas:
             title = f"{names.get(agenda.character_id, '未知人物')}的场外行动《{agenda.title}》"
+            origin = f"agenda:{agenda.id}"
+            titles[origin] = title
+            for result_key in agenda.consequences:
+                if result_key not in titles:
+                    continue
+                kind = "stage" if result_key.startswith("stage:") else "result"
+                dependents.setdefault(origin, []).append((kind, result_key, titles[result_key]))
+                if result_key.startswith("goal:"):
+                    for child in stage_keys:
+                        if child.startswith("stage:" + result_key.split(":", 1)[1] + "/"):
+                            dependents.setdefault(result_key, []).append(
+                                ("stage", child, titles[child])
+                            )
             for node in agenda.depends_on:
                 dependents.setdefault(node, []).append(("agenda", f"agenda:{agenda.id}", title))
         # A goal's change reaches whatever depends on any of its stages as well.
@@ -509,8 +524,8 @@ class BookPlanService:
                 affected.append(
                     ImpactItem(key=dependent, kind=kind, title=title, via=node, depth=depth + 1)  # type: ignore[arg-type]
                 )
+                queue.append((dependent, depth + 1))
                 if kind == "stage":
-                    queue.append((dependent, depth + 1))
                     for number, scene in enumerate(stage_scenes[dependent], start=1):
                         affected.append(
                             ImpactItem(
@@ -530,5 +545,5 @@ class BookPlanService:
             affected=affected,
             unaffected_stages=len([item for item in stage_keys if item not in stages_hit])
             - len([item for item in start if item.startswith("stage:")]),
-            unaffected_agendas=len(agendas) - len(agendas_hit),
+            unaffected_agendas=len(agendas) - len(agendas_hit) - int(key.startswith("agenda:")),
         )
