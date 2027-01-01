@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { bookPlanClient } from "../../frontend/src/features/story-control/api/bookPlan";
 import { securitySession } from "../../frontend/src/api/security-session";
 import {
   mergeOptions,
@@ -363,6 +364,52 @@ describe("story simulation panel", () => {
   function open() {
     fireEvent.click(screen.getByText("推演关键选择（可选）"));
   }
+
+  it("freezes only the chosen active offstage plan", async () => {
+    const client = fakeClient();
+    const agenda = {
+      character_id: a,
+      id: "plan1",
+      version: 3,
+      decided: true,
+      status: "active",
+      title: "封桥",
+      misjudgments: [],
+    };
+    vi.spyOn(bookPlanClient, "board").mockResolvedValue({
+      agendas: [
+        { agenda, needs_review: false },
+        {
+          agenda: { ...agenda, id: "plan2", title: "撤退" },
+          needs_review: true,
+        },
+      ],
+    } as unknown as Awaited<ReturnType<typeof bookPlanClient.board>>);
+    render(
+      <StorySimulationPanel
+        projectId={projectId}
+        chapterId={chapterId}
+        scene={scene}
+        client={client}
+        models={models}
+        characterClient={characters()}
+      />,
+    );
+    open();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "甲" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "乙" }));
+    fireEvent.click(screen.getByText("选择配角场外计划"));
+    const select = await screen.findByRole("combobox", {
+      name: /甲的场外计划/,
+    });
+    expect(screen.getByRole("option", { name: /撤退/ })).toBeDisabled();
+    fireEvent.change(select, { target: { value: "plan1" } });
+    fireEvent.click(screen.getByText("准备推演（冻结请求，不调用模型）"));
+    await waitFor(() => expect(client.prepare).toHaveBeenCalled());
+    expect(client.prepare.mock.calls[0][1]).toMatchObject({
+      agenda_versions: { plan1: 3 },
+    });
+  });
 
   it("reads nothing until opened, prepares with the chosen scene and shows each reach", async () => {
     const client = fakeClient();

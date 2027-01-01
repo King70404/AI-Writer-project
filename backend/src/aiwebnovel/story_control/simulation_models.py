@@ -234,6 +234,7 @@ class SimulationAdoption(Strict):
 
 
 class Simulation(Strict):
+    agenda_versions: dict[Identifier, int] = Field(default_factory=dict, max_length=MAX_CHARACTERS)
     id: str
     project_id: str
     chapter_id: str
@@ -299,6 +300,7 @@ class SimulationList(Strict):
 
 
 class PrepareSimulation(Strict):
+    agenda_versions: dict[Identifier, int] = Field(default_factory=dict, max_length=MAX_CHARACTERS)
     chapter_id: Identifier
     profile_id: str = Field(min_length=1, max_length=100)
     mode: SimulationMode

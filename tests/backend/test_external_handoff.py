@@ -7,7 +7,7 @@ from tests.backend.test_ai_workflow import workflow
 __all__ = ["workflow"]
 
 
-def test_handoff_roundtrip(workflow):
+def _pending_external(workflow):
     w = workflow
     root = w.base + "/handoffs"
     request = {"instruction": "续写", "include_manuscript": True}
@@ -31,6 +31,33 @@ def test_handoff_roundtrip(workflow):
     assert result.status_code == 200, result.text
     assert w.client.post(path, headers=w.headers, json=payload).json() == result.json()
     assert w.client.get(w.base + "/content").json()["content"] == "雨😀雨。"
+    return path, result, payload
+
+
+def test_external_edit(workflow):
+    from tests.backend.test_author_edit_learning import api
+
+    w = workflow
+    path, result, payload = _pending_external(w)
+    url = path + "/" + result.json()["candidate_id"] + "/adopt"
+    headers = {**w.headers, "If-Match": '"2"'}
+    data = {"idempotency_key": str(uuid4()), "edited_text": "  "}
+    assert w.client.post(url, headers=headers, json=data).status_code == 422
+    data["edited_text"] = "旅人停在桥头。"
+    for _ in range(2):
+        response = w.client.post(url, headers=headers, json=data)
+        assert response.status_code == 200, response.text
+        assert response.json()["text"] == payload["text"]
+    assert w.client.get(w.base + "/content").json()["content"] == "雨😀雨。\n\n旅人停在桥头。"
+    data["edited_text"] = "另一稿"
+    assert w.client.post(url, headers=headers, json=data).status_code == 409
+    rows = api(w, "get", "/author-edits")["items"]
+    assert len(rows) == 1 and rows[0]["mode"] == "external"
+
+
+def test_handoff_roundtrip(workflow):
+    w = workflow
+    path, result, payload = _pending_external(w)
     key = str(uuid4())
     response = w.client.post(
         path + "/" + result.json()["candidate_id"] + "/adopt",

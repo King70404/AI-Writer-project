@@ -1,5 +1,7 @@
 # 当前交付
 
+本地作者流程补充以 #97 合并后的 main `2c66839` 为基线。见[原始目标、30 项功能对照与本地检查](docs/product/AUTHOR_WORKFLOW_COMPLETION.md)。本轮补充人物处境编辑、场外计划参与推演、总编原文对照和改稿学习。作者接手规模、可靠性与创作效果验证。下文为此前合并记录。
+
 更新于 2027-01-01。P0–P4 的工程与工具部分已全部合并到 main `06b61b7`（P4 门禁 [#95](https://github.com/King70404/AI-Writer-project/pull/95)，Windows Quality 全绿）。剩余事项——锁定场景审阅、创作效果阈值登记、真实模型对照、真实写作观察、Windows 本机指标——见[交接清单](docs/product/HANDOFF_AFTER_P4.md)。各阶段记录：[P0](docs/product/P0_WRITING_RELIABILITY.md) · [P1](docs/product/P1_CHARACTER_MEMORY.md) · [P2](docs/product/P2_TEAM_REVIEW.md) · [P3](docs/product/P3_WRITING_METHODS.md) · [P4](docs/product/P4_VALIDATION.md)。
 
 [作者流程与阶段目标](docs/product/LONGFORM_CREATION_PLAN.md) · [30 项任务](docs/product/LONGFORM_CREATION_TASKS.md) · [复现与验收](docs/product/LONGFORM_CREATION_ACCEPTANCE.md)

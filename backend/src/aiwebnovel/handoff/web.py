@@ -40,6 +40,7 @@ class Input(BaseModel):
 class Adoption(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     idempotency_key: str
+    edited_text: str | None = Field(default=None, min_length=1, max_length=3000)
 
 
 def fail(code: str, status: int = 409) -> AppError:
@@ -380,6 +381,7 @@ def router(api_prefix: str) -> APIRouter:
         handoff_id: str,
         candidate_id: str,
         body: Adoption,
+        request: Request,
         s: SessionDep,
         _: Json,
         expected: Annotated[ConcurrencyVersion, Depends(get_required_version)],
@@ -398,8 +400,19 @@ def router(api_prefix: str) -> APIRouter:
         c = s.get(ExternalCandidateRecord, candidate_id)
         if c is None or c.handoff_id != h.id:
             raise fail("HANDOFF_NOT_FOUND", 404)
+        value = c.text if body.edited_text is None else body.edited_text
+        key = body.idempotency_key
+        if value != c.text:
+            if not value.strip():
+                raise fail("HANDOFF_INVALID", 422)
+            try:
+                ManuscriptContent(value)
+            except DomainError:
+                raise fail("HANDOFF_INVALID", 422) from None
+            # Bind retries to the effective text without changing legacy receipts.
+            key = str(uuid.uuid5(uuid.UUID(key), hashlib.sha256(value.encode()).hexdigest()))
         if c.adoption_key:
-            if c.adoption_key != body.idempotency_key:
+            if c.adoption_key != key:
                 raise fail("HANDOFF_CHANGED")
             return candidate(c, h.base_version)
         chapter = load_chapter(s, chapter_id)
@@ -411,10 +424,30 @@ def router(api_prefix: str) -> APIRouter:
         if current["context_sha256"] != h.context_sha256:
             raise fail("HANDOFF_SOURCE_CHANGED")
         original = str(chapter.current_revision.content)
-        adopt_workflow_content(
-            s, chapter, original + ("\n\n" if original else "") + c.text, int(expected)
-        )
-        c.adoption_key = body.idempotency_key
+        prefix = original + ("\n\n" if original else "")
+        result = adopt_workflow_content(s, chapter, prefix + value, int(expected))
+        if value != c.text:
+            recorder = request.app.state.writing_studio_service.author_edit_recorder
+            if recorder:
+                recorder(
+                    s,
+                    {
+                        "project_id": str(chapter.chapter.project_id),
+                        "chapter_id": chapter_id,
+                        "draft_id": c.id,
+                        "revision_id": str(result.head.revision_id),
+                        "mode": "external",
+                        "segments": [
+                            {
+                                "index": 0,
+                                "candidate": c.text,
+                                "adopted": value,
+                                "offset": len(prefix),
+                            }
+                        ],
+                    },
+                )
+        c.adoption_key = key
         s.commit()
         return candidate(c, h.base_version)
 

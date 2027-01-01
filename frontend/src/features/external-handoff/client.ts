@@ -46,6 +46,7 @@ export interface HandoffClient {
     candidateId: string,
     etag: string,
     key: string,
+    editedText?: string,
   ) => Promise<void>;
 }
 const path = (chapter: string) =>
@@ -147,10 +148,10 @@ export const handoffClient: HandoffClient = {
       throw new Error("导入失败：请检查文件格式、任务归属、长度及正文版本。");
     return parseCandidate((await response.json()) as unknown);
   },
-  adopt: async (chapter, id, candidateId, etag, key) => {
+  adopt: async (chapter, id, candidateId, etag, key, editedText) => {
     await write(
       `${path(chapter)}/${encodeURIComponent(id)}/candidates/${encodeURIComponent(candidateId)}/adopt`,
-      { idempotency_key: key },
+      { idempotency_key: key, edited_text: editedText },
       parseCandidate,
       { "If-Match": etag },
     );

@@ -78,6 +78,8 @@ const opinions = [
 
 function rawRuling(patch: Record<string, unknown> = {}) {
   return {
+    target_text:
+      "夜雨。掌柜说那艘船昨夜就走了。\n清晨。掌柜说那艘船昨夜就走了。",
     id: REF,
     chapter_id: chapterId,
     kind: "chief_editor",
@@ -480,6 +482,12 @@ it("shows each ruling against its reviewer opinions only after a click", async (
   const items = within(
     within(region).getByRole("list", { name: "逐条裁决" }),
   ).getAllByRole("listitem");
+  const evidence = within(items[0]).getAllByText("对照送审原稿（2 处匹配）")[0];
+  fireEvent.click(evidence);
+  const source = within(evidence.closest("details")!);
+  expect(source.getByText("送审稿第 1 行 · 第 1 处")).toBeTruthy();
+  fireEvent.click(source.getByRole("button", { name: "下一处" }));
+  expect(source.getByText("送审稿第 2 行 · 第 2 处")).toBeTruthy();
   const first = items[0].textContent ?? "";
   expect(first).toContain("裁决：驳回 · 类别：审美建议");
   expect(first).toContain("合并 3 条重复意见（人物与因果、语言叙事、连续性）");

@@ -307,6 +307,7 @@ def test_full_team_rules_every_opinion_by_evidence_not_votes(workflow, monkeypat
     assert '不给"通过"结论' in messages[0].content
     assert role_of(task, "chief_editor")["state"] == "completed"
     data = ruling(w, ref)
+    assert data["target_text"] == TEXT
     assert data["status"] == "completed" and data["operation"] == "chief_editor_review"
     assert [item["role_label"] for item in data["reviewers"]] == [
         "人物与因果",

@@ -233,6 +233,7 @@ function TraitsForm({
 }
 
 function StateForm({
+  initial,
   plan,
   characterId,
   events,
@@ -242,29 +243,34 @@ function StateForm({
   readonly plan: ArcPlan;
   readonly characterId: string;
   readonly events: readonly StoryEvent[];
+  readonly initial: CharacterState | null;
   readonly onSave: (document: StateDocument) => void;
   readonly onCancel: () => void;
 }) {
   const others = plan.characters.filter(
     (item) => item.character_id !== characterId,
   );
-  const [draft, setDraft] = useState<StateDocument>({
-    character_id: characterId,
-    attribute: "relation",
-    label: "",
-    value: "",
-    start_event_id: null,
-    end_event_id: null,
-    fact_ids: [],
-    archived: false,
-    target_character_id: others[0]?.character_id ?? null,
-    measure: null,
-    holding: null,
-    branch_id: null,
-    evidence: [],
-    note: "",
-    withdraw_reason: "",
-  });
+  const [draft, setDraft] = useState<StateDocument>(() =>
+    initial
+      ? stateDocument(initial)
+      : {
+          character_id: characterId,
+          attribute: "relation",
+          label: "",
+          value: "",
+          start_event_id: null,
+          end_event_id: null,
+          fact_ids: [],
+          archived: false,
+          target_character_id: others[0]?.character_id ?? null,
+          measure: null,
+          holding: null,
+          branch_id: null,
+          evidence: [],
+          note: "",
+          withdraw_reason: "",
+        },
+  );
   const [evidenceChapter, setEvidenceChapter] = useState("");
   const [quote, setQuote] = useState("");
   const setKind = (attribute: StateAttribute) =>
@@ -284,7 +290,7 @@ function StateForm({
   return (
     <form
       className="story-control__form"
-      aria-label="新建时点状态"
+      aria-label={initial ? "修改时点状态" : "新建时点状态"}
       onSubmit={(submit) => {
         submit.preventDefault();
         const revision = plan.chapters.find(
@@ -295,16 +301,39 @@ function StateForm({
           evidence:
             evidenceChapter && revision && quote.trim()
               ? [
+                  ...(draft.evidence ?? []),
                   {
                     chapter_id: evidenceChapter,
                     chapter_revision_id: revision,
                     quote: quote.trim(),
                   },
                 ]
-              : [],
+              : draft.evidence,
         });
       }}
     >
+      {initial && (
+        <p>
+          修改「{initial.label}」 · 原版本 {initial.version}
+          。保存后保留原版本，原文证据可逐条移除。
+        </p>
+      )}
+      {draft.evidence?.map((e, index) => (
+        <blockquote key={e.chapter_id + e.quote}>
+          {e.quote}
+          <button
+            type="button"
+            onClick={() =>
+              setDraft({
+                ...draft,
+                evidence: draft.evidence?.filter((_, i) => i !== index) ?? [],
+              })
+            }
+          >
+            移除证据 {index + 1}
+          </button>
+        </blockquote>
+      ))}
       <Field label="种类">
         <select
           value={draft.attribute}
@@ -658,6 +687,7 @@ export function CharacterSituationPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<CharacterState | null>(null);
   const [withdrawing, setWithdrawing] = useState<CharacterState | null>(null);
   const [reason, setReason] = useState("");
   const [at, setAt] = useState("");
@@ -703,6 +733,7 @@ export function CharacterSituationPanel({
       await action();
       setNotice(done);
       setAdding(false);
+      setEditing(null);
       setWithdrawing(null);
       setReason("");
       setSituation(null);
@@ -789,7 +820,21 @@ export function CharacterSituationPanel({
               {state.evidence?.length
                 ? ` · 证据 ${state.evidence.length} 条`
                 : " · 未附原文证据"}
-              <button type="button" onClick={() => setWithdrawing(state)}>
+              <button
+                type="button"
+                disabled={busy || adding || !!withdrawing}
+                onClick={() => {
+                  setEditing(state);
+                  setAdding(true);
+                }}
+              >
+                修改「{state.label}：{state.value}」
+              </button>
+              <button
+                type="button"
+                disabled={busy || adding}
+                onClick={() => setWithdrawing(state)}
+              >
                 撤销「{state.label}：{state.value}」
               </button>
             </li>
@@ -798,18 +843,33 @@ export function CharacterSituationPanel({
       ) : (
         <p>还没有时点状态。</p>
       )}
-      <button type="button" onClick={() => setAdding(true)}>
+      <button
+        type="button"
+        disabled={busy || adding || !!withdrawing}
+        onClick={() => {
+          setEditing(null);
+          setAdding(true);
+        }}
+      >
         新建时点状态
       </button>
       {adding ? (
         <StateForm
+          initial={editing}
+          key={editing?.id ?? "new"}
           plan={plan}
           characterId={characterId}
           events={events}
           onCancel={() => setAdding(false)}
           onSave={(document) =>
             void run(
-              () => control.saveState(projectId, null, document, 0),
+              () =>
+                control.saveState(
+                  projectId,
+                  editing?.id ?? null,
+                  document,
+                  editing?.version ?? 0,
+                ),
               "时点状态已保存。",
             )
           }

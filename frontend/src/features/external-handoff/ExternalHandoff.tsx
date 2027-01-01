@@ -61,6 +61,10 @@ export function ExternalHandoff({
   const [selectedId, setSelectedId] = useState("");
   const [text, setText] = useState("");
   const [rawFile, setRawFile] = useState<string | null>(null);
+  const [draftEdit, setDraftEdit] = useState<{
+    id: string;
+    text: string;
+  } | null>(null);
   const [candidate, setCandidate] = useState<HandoffCandidate | null>(null);
   const keys = useRef<Record<string, string>>({});
   const selected = list.find((h) => h.handoff_id === selectedId);
@@ -263,9 +267,11 @@ export function ExternalHandoff({
           candidate.candidate_id,
           writing.state.snapshot.etag,
           keys.current[candidate.candidate_id],
+          ...(draftEdit?.id === candidate.candidate_id ? [draftEdit.text] : []),
         ),
       );
       if (!done) throw new Error("请先保存正文并解决冲突。");
+      setDraftEdit(null);
       setCandidate({ ...candidate, status: "adopted" });
       try {
         await load();
@@ -471,7 +477,9 @@ export function ExternalHandoff({
               <h5>作者导入的外部候选</h5>
               <p>当前正文末尾</p>
               <pre>{writing.state.content.slice(-500)}</pre>
-              <p>拟追加的候选</p>
+              <p>
+                {candidate.status === "adopted" ? "导入原稿" : "拟追加的候选"}
+              </p>
               <pre>{candidate.text}</pre>
               {candidate.status === "adopted" ? (
                 <p>已采用</p>
@@ -480,13 +488,64 @@ export function ExternalHandoff({
                   待重新核对：交接来源已变化，请重新准备交接后再导入候选。
                 </p>
               ) : (
-                <button
-                  type="button"
-                  disabled={busy || writing.state.status !== "saved"}
-                  onClick={() => void adopt()}
-                >
-                  确认追加候选到正文
-                </button>
+                <>
+                  {draftEdit?.id === candidate.candidate_id ? (
+                    <>
+                      <label>
+                        修改后追加的正文
+                        <textarea
+                          disabled={busy}
+                          maxLength={3000}
+                          rows={7}
+                          value={draftEdit.text}
+                          onChange={(event) =>
+                            setDraftEdit({
+                              id: candidate.candidate_id,
+                              text: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <p>
+                        采用后会在改稿学习中保留差异，写作偏好仍需另行确认。
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setDraftEdit(null)}
+                      >
+                        恢复导入原稿
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        setDraftEdit({
+                          id: candidate.candidate_id,
+                          text: candidate.text,
+                        })
+                      }
+                    >
+                      先修改再采用
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      writing.state.status !== "saved" ||
+                      (draftEdit?.id === candidate.candidate_id &&
+                        !draftEdit.text.trim())
+                    }
+                    onClick={() => void adopt()}
+                  >
+                    {draftEdit?.id === candidate.candidate_id
+                      ? "确认追加修改稿到正文"
+                      : "确认追加候选到正文"}
+                  </button>
+                </>
               )}
             </section>
           ) : null}

@@ -698,3 +698,36 @@ def test_migration_adds_the_table_and_ledger_operation_and_downgrades(tmp_path):
     assert objects("SELECT name FROM sqlite_master WHERE name='story_simulations'") == []
     ledger = objects("SELECT sql FROM sqlite_master WHERE name='model_usage_attempts'")[0][0]
     assert "'story_simulation'" not in ledger and triggers() == before
+
+
+def test_selected_offstage_plan_is_private_and_versioned(agreement, monkeypatch):
+    from tests.backend.test_book_plan import agenda
+
+    s, w = agreement, agreement.w
+    values = dict(
+        character_id=s.a,
+        title="筹钱修桥",
+        goal="筹集三百两银子",
+        plan="先与钱庄谈判",
+        decided=True,
+        misjudgments=[{"about": "钱庄", "belief": "钱庄愿意宽限"}],
+    )
+    saved = agenda(w, **values)
+    options = dict(chapter_id=s.c2, scene_id="sign", character_ids=[s.a, s.b])
+    calls = transport(monkeypatch)
+    baseline = prepare(w, **options)
+    assert "三百两银子" not in baseline["request_preview"]
+    selected = prepare(w, **options, agenda_versions={saved["id"]: saved["version"]})
+    assert "三百两银子" in frozen_text(selected, s.a)
+    assert "钱庄愿意宽限" in frozen_text(selected, s.a)
+    assert "三百两银子" not in frozen_text(selected, s.b)
+    assert "拒绝、谈判" in selected["request_preview"]
+    agenda(
+        w,
+        expect=200,
+        agenda_id=saved["id"],
+        version=saved["version"],
+        **{**values, "goal": "不再借钱"},
+    )
+    send(w, selected, expect=409)
+    assert calls == []

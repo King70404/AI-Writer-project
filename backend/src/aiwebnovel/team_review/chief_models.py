@@ -134,6 +134,7 @@ class ReviewerInput(Strict):
 
 
 class ChiefRulingView(Strict):
+    target_text: str
     id: str
     chapter_id: str
     kind: Literal["chief_editor"]

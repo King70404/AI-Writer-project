@@ -46,6 +46,19 @@ function EditRow({
   const [character, setCharacter] = useState(edit.character.name ?? "");
   return (
     <li aria-label={`改稿记录 ${edit.id}`}>
+      {edit.mode && (
+        <small>
+          {edit.mode === "external"
+            ? "外部候选"
+            : edit.mode === "rewrite"
+              ? "选区改写"
+              : edit.mode === "continue"
+                ? "逐段续写"
+                : edit.mode === "unit"
+                  ? "行动单元"
+                  : "整章候选"}
+        </small>
+      )}
       <p>
         {edit.scene.label} · 第{edit.location.segment_index + 1}段 · 人物:
         {edit.character.name ?? "未关联"}
@@ -132,7 +145,7 @@ export function AuthorEditLearning({
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (next && edits === null) act(reload);
+    if (next) act(reload);
   };
 
   const classify = (

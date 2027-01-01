@@ -124,6 +124,33 @@ describe("外部交接", () => {
     });
     vi.restoreAllMocks();
   });
+  it("修改外部候选只在作者确认时提交修改稿", async () => {
+    const { api, commit } = setup();
+    fireEvent.change(await screen.findByLabelText("选择已有交接任务"), {
+      target: { value: "h1" },
+    });
+    fireEvent.change(screen.getByLabelText("粘贴外部返回正文"), {
+      target: { value: "外部候选" },
+    });
+    fireEvent.click(screen.getByText("导入为外部候选"));
+    fireEvent.click(await screen.findByText("先修改再采用"));
+    fireEvent.change(screen.getByLabelText("修改后追加的正文"), {
+      target: { value: "他转身回家。" },
+    });
+    expect(commit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("确认追加修改稿到正文"));
+    await waitFor(() =>
+      expect(api.adopt).toHaveBeenCalledWith(
+        "ch1",
+        "h1",
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+        "他转身回家。",
+      ),
+    );
+    expect(commit).toHaveBeenCalledOnce();
+  });
   it("导入候选不改变正文，采用必须由作者确认", async () => {
     const { api, commit } = setup();
     const select = await screen.findByLabelText("选择已有交接任务");

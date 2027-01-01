@@ -18,6 +18,7 @@ export interface EditHunk {
   readonly truncated: boolean;
 }
 export interface AuthorEdit {
+  readonly mode?: string;
   readonly id: string;
   readonly version: number;
   readonly location: {

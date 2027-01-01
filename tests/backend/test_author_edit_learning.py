@@ -446,3 +446,41 @@ def test_migration_upgrade_and_downgrade(tmp_path):
         names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
     assert not any(name.startswith(("author_edit", "trg_author_edit")) for name in names)
     assert _run_alembic(path, "upgrade", "0048_add_author_edit_learning").returncode == 0
+
+
+def test_workflow_learning_after_confirmation_only(workflow):
+    from tests.backend.test_ai_workflow import create_run, generate
+    from tests.backend.test_candidate_edits_budget import adopt as accept
+    from tests.backend.test_candidate_edits_budget import edit, pending
+    from tests.backend.test_scene_goal import _character
+
+    w = workflow
+    plan = _plan(w, 0, _scenes(_character(w, "林舟")))
+    for index, mode in enumerate(("rewrite", "continue")):
+        selection = (
+            dict(selected_text="雨", selection_start=3, selection_end=4) if index == 0 else {}
+        )
+        run = generate(
+            w,
+            create_run(
+                w,
+                operation=mode,
+                max_steps=1,
+                max_output_characters=300,
+                **selection,
+                **_goal(plan, "dock"),
+            ),
+        )
+        key = pending(run)["candidate_id"]
+        change = pending(edit(w, key, "他留在岸上。"))["latest_edit"]
+        assert api(w, "get", "/author-edits")["total"] == index
+        for _ in range(2):
+            accept(w, key, "accepted-" + mode, 2 + index, change["edit_id"])
+        rows = api(w, "get", "/author-edits")["items"]
+        assert len(rows) == index + 1
+        row = next(r for r in rows if r["mode"] == mode)
+        assert row["scene"]["label"] == "码头告别" and row["character"]["name"] == "林舟"
+        assert row["location"]["draft_id"] == run["run_id"]
+        offset = row["location"]["offset"]
+        assert offset == (2 if index == 0 else len(content(w)) - len("他留在岸上。"))
+        assert content(w)[offset:].startswith("他留在岸上。")

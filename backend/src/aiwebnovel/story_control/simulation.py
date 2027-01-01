@@ -155,6 +155,10 @@ def messages(simulation: Simulation) -> tuple[GenerationMessage, ...]:
         payload["outcome"] = simulation.outcome
     if simulation.scene is not None:
         payload["scene"] = simulation.scene.title
+    if simulation.agenda_versions:
+        payload["agenda_instruction"] = (
+            "有场外计划的人物需权衡自身目标，比较拒绝、谈判、离开或合作的代价。误判只代表本人的看法。行动只是方案，不能直接确认为事实。"
+        )
     payload["characters"] = [
         {
             "character_id": item.character_id,
@@ -292,6 +296,42 @@ class SimulationService:
 
     # ------------------------------------------------------------------ preparation
 
+    def _agenda_items(
+        self, project_id: str, versions: dict[str, int], actors: list[str]
+    ) -> dict[str, FrozenItem]:
+        if not versions:
+            return {}
+        plans = self._control.book_plan_service
+        if plans is None:
+            raise SimulationInvalid
+        views = {view.agenda.id: view for view in plans.board(project_id).agendas}
+        result: dict[str, FrozenItem] = {}
+        for key, version in versions.items():
+            view = views.get(key)
+            if view is None or view.agenda.version != version or view.needs_review:
+                raise SimulationConflict
+            agenda = view.agenda
+            who = agenda.character_id
+            if (
+                who not in actors
+                or who in result
+                or not agenda.decided
+                or agenda.status != "active"
+            ):
+                raise SimulationInvalid
+            parts = ["本人的场外行动:" + agenda.title]
+            if agenda.goal:
+                parts.append("自身目标:" + agenda.goal)
+            if agenda.plan:
+                parts.append("原计划:" + agenda.plan)
+            for belief in agenda.misjudgments:
+                parts.append(f"本人对{belief.about}的看法(可能有误):{belief.belief}")
+            text = "\n".join(parts)
+            if len(text) > 2000:
+                raise SimulationInvalid
+            result[who] = FrozenItem(key=f"agenda:{key}", text=text)
+        return result
+
     def prepare(self, project_id: str, data: PrepareSimulation) -> SimulationView:
         if self._control._chapter_project(data.chapter_id) != project_id:
             raise SimulationInvalid
@@ -314,6 +354,7 @@ class SimulationService:
         withheld: dict[str, str] = {}
         at_event_id: str | None = None
         branch_id = data.branch_id
+        agendas = self._agenda_items(project_id, data.agenda_versions, data.character_ids)
         for character_id in data.character_ids:
             result = self._material.select(
                 SelectionRequest(
@@ -325,7 +366,11 @@ class SimulationService:
                     character_id=character_id,
                 )
             )
-            found = leaked(result.withheld, result.lead_sources, frozenset())
+            agenda = agendas.get(character_id)
+            sources = list(result.lead_sources)
+            if agenda:
+                sources.append(ContextSource("agenda", (), agenda.text, "", None, False))
+            found = leaked(result.withheld, sources, frozenset())
             if found:
                 raise AISelectionSecretLeak(
                     {
@@ -345,7 +390,10 @@ class SimulationService:
                 FrozenCharacter(
                     character_id=character_id,
                     name=names[character_id],
-                    items=[FrozenItem(key=key, text=text) for key, text in result.item_texts],
+                    items=[
+                        *(FrozenItem(key=key, text=text) for key, text in result.item_texts),
+                        *([agenda] if agenda else []),
+                    ],
                     manifest=_manifest_payload(result.manifest),
                 )
             )
@@ -389,6 +437,7 @@ class SimulationService:
             at_event_id=at_event_id,
             branch_id=branch_id,
             characters=frozen,
+            agenda_versions=data.agenda_versions,
             created_at=now,
             updated_at=now,
         )
@@ -429,6 +478,11 @@ class SimulationService:
 
     def _ensure_current(self, simulation: Simulation) -> None:
         """The frozen material and scene are still what the author prepared against."""
+        self._agenda_items(
+            simulation.project_id,
+            simulation.agenda_versions,
+            [actor.character_id for actor in simulation.characters],
+        )
         for item in simulation.characters:
             self._material.verify(
                 simulation.chapter_id, SelectionManifest.from_payload(item.manifest)
@@ -584,6 +638,11 @@ class SimulationService:
         if view is None or view.discarded or view.issues:
             raise SimulationOptionInvalid
         # The options rest on frozen material; changed material means simulate again.
+        self._agenda_items(
+            simulation.project_id,
+            simulation.agenda_versions,
+            [actor.character_id for actor in simulation.characters],
+        )
         for item in simulation.characters:
             self._material.verify(
                 simulation.chapter_id, SelectionManifest.from_payload(item.manifest)
