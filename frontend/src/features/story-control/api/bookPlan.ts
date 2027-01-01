@@ -133,6 +133,7 @@ export interface AgendaDocument {
     readonly proposition_id: string | null;
   }[];
   readonly depends_on: readonly string[];
+  readonly consequences?: readonly string[];
   readonly reaction: Reaction;
   readonly decided: boolean;
   readonly status: "active" | "departed";
@@ -189,8 +190,9 @@ export interface ImpactPreview {
   readonly title: string;
   readonly affected: readonly {
     readonly key: string;
-    readonly kind: "stage" | "agenda" | "scene";
+    readonly kind: "stage" | "agenda" | "scene" | "result";
     readonly title: string;
+    readonly via?: string;
     readonly depth: number;
   }[];
   readonly unaffected_stages: number;
@@ -408,6 +410,8 @@ export function parseAgenda(value: unknown): Agenda {
       };
     }),
     depends_on: list(item.depends_on, str),
+    consequences:
+      item.consequences === undefined ? [] : list(item.consequences, str),
     reaction: {
       kind: reactionKind(reaction.kind),
       text: str(reaction.text),
@@ -492,12 +496,14 @@ export function parseImpact(value: unknown, projectId: string): ImpactPreview {
       const entry = obj(raw);
       return {
         key: str(entry.key),
-        kind: oneOf<"stage" | "agenda" | "scene">({
+        kind: oneOf<"stage" | "agenda" | "scene" | "result">({
           stage: "",
           agenda: "",
+          result: "",
           scene: "",
         })(entry.kind),
         title: str(entry.title),
+        via: typeof entry.via === "string" ? entry.via : undefined,
         depth: int(entry.depth),
       };
     }),
@@ -798,6 +804,7 @@ export function agendaDocument(agenda: AgendaDocument): AgendaDocument {
     alliances: agenda.alliances,
     misjudgments: agenda.misjudgments,
     depends_on: agenda.depends_on,
+    consequences: agenda.consequences,
     reaction: agenda.reaction,
     decided: agenda.decided,
     status: agenda.status,

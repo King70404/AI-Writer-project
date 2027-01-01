@@ -99,6 +99,7 @@ def record_view(row: Payload) -> Payload:
         "id": row["id"],
         "version": row["version"],
         "created_at": row["created_at"],
+        "mode": evidence.get("mode", "segment"),
         "location": evidence["location"],
         "scene": {**evidence["scene"], "key": row["scene_key"], "label": _scene_label(row)},
         "character": {"name": character, "source": source},

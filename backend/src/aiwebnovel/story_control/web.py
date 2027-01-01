@@ -649,7 +649,10 @@ def get_board_query(request: Request) -> int:
 def get_impact_query(request: Request) -> str:
     _only(request, frozenset({"key"}))
     key = _single(request, "key", 130)
-    if key is None or re.fullmatch(NODE_KEY_PATTERN, key) is None:
+    if key is None or (
+        re.fullmatch(NODE_KEY_PATTERN, key) is None
+        and re.fullmatch(r"agenda:[A-Za-z0-9_-]{1,60}", key) is None
+    ):
         raise _invalid_query()
     return key
 
@@ -1141,6 +1144,14 @@ def create_story_control_router(*, api_prefix: str) -> APIRouter:
     ) -> Event:
         return _invoke(
             response, lambda: service.save_event(project_id, event_id, payload), project=True
+        )
+
+    @router.get(project + "/state-intervals/history/{character_id}", response_model=list[State])
+    def state_history(
+        project_id: str, character_id: str, response: Response, service: Service
+    ) -> list[State]:
+        return _invoke(
+            response, lambda: service.state_history(project_id, character_id), project=True
         )
 
     @router.post(project + "/state-intervals", response_model=State, status_code=201)

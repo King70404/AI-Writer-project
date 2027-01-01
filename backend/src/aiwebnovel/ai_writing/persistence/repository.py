@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -67,6 +67,7 @@ def _edit(record: AICandidateEditRecord) -> CandidateEdit:
 class SqlAlchemyWorkflowRepository:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         self._session_factory = session_factory
+        self.adoption_listeners: list[Callable[[Session, dict[str, Any]], None]] = []
 
     @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[Session]:
@@ -399,6 +400,7 @@ class SqlAlchemyWorkflowRepository:
                 raise RewriteOutputInvalid
             content = str(chapter.current_revision.content)
             if record.payload["operation"] == "continue":
+                offset = len(content) + (2 if content else 0)
                 content += ("\n\n" if content else "") + text
             else:
                 encoded = content.encode("utf-16-le")
@@ -408,6 +410,7 @@ class SqlAlchemyWorkflowRepository:
                 )
                 if encoded[start:end].decode("utf-16-le") != record.payload["selected_text"]:
                     raise AIContextChanged
+                offset = len(encoded[:start].decode("utf-16-le"))
                 content = (encoded[:start] + text.encode("utf-16-le") + encoded[end:]).decode(
                     "utf-16-le"
                 )
@@ -418,6 +421,34 @@ class SqlAlchemyWorkflowRepository:
                         candidate_id=candidate.id, edit_id=edit_id, created_at=datetime.now(UTC)
                     )
                 )
+                if text != candidate.text:
+                    scene = record.payload.get("scene_target") or {}
+                    for listener in self.adoption_listeners:
+                        listener(
+                            session,
+                            {
+                                "project_id": str(record.project_id),
+                                "chapter_id": chapter_id,
+                                "draft_id": str(record.id),
+                                "revision_id": str(result.head.revision_id),
+                                "mode": record.payload["operation"],
+                                "scene": {
+                                    "scene_id": scene.get("scene_id"),
+                                    "scene_title": scene.get("title"),
+                                    "pov": scene.get("pov_character_name"),
+                                    "scene_version": scene.get("scene_version"),
+                                },
+                                "segments": [
+                                    {
+                                        "index": candidate.sequence - 1,
+                                        "candidate": candidate.text,
+                                        "adopted": text,
+                                        "offset": offset,
+                                        "model": candidate.model,
+                                    }
+                                ],
+                            },
+                        )
             candidate.status = "adopted"
             candidate.idempotency_key = idempotency_key
             candidate.adopted_revision_id = str(result.head.revision_id)

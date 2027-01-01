@@ -672,3 +672,22 @@ def test_migration_extends_method_trials_and_refuses_lossy_downgrade(tmp_path):
 
 
 __all__ += ["document"]
+
+
+def test_specialist_trials(workflow, monkeypatch):
+    w = workflow
+    method = confirmed(w, layers=["planning", "review", "drafting"])
+    base = baseline(w)
+    calls = transport(monkeypatch, *(GeneratedText("独立岗位候选", "fake") for _ in range(4)))
+    for layer, keyword in (("planning", "行动方案"), ("review", "审稿人")):
+        trial = prepare(w, method, base, layer=layer)
+        assert trial["transfer"]["layer"] == layer
+        both(w, trial)
+        assert only_method_differs(calls[-2][1], calls[-1][1])
+        assert all(keyword in call[1][0].content for call in calls[-2:])
+    report = api(w, "get", f"/transferable-methods/{method['id']}/validation-report")
+    assert {row["layer"]: row["trials"] for row in report["versions"]} == {
+        "planning": 1,
+        "review": 1,
+        "drafting": 0,
+    }

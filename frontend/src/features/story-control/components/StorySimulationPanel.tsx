@@ -1,3 +1,4 @@
+import { bookPlanClient, type AgendaView } from "../api/bookPlan";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -218,6 +219,15 @@ export function StorySimulationPanel({
   const [names, setNames] = useState<Readonly<Record<string, string>>>({});
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [mode, setMode] = useState<SimulationMode>("situation");
+  const [agendas, setAgendas] = useState<readonly AgendaView[] | null>(null);
+  const [selectedPlans, setSelectedPlans] = useState<Record<string, string>>(
+    {},
+  );
+  const picked = (agendas ?? []).filter(
+    ({ agenda }) =>
+      chosen.includes(agenda.character_id) &&
+      selectedPlans[agenda.character_id] === agenda.id,
+  );
   const [situation, setSituation] = useState("");
   const [outcome, setOutcome] = useState("");
   const [authorRequest, setAuthorRequest] = useState("");
@@ -282,6 +292,13 @@ export function StorySimulationPanel({
           profile_id: profileId,
           mode,
           character_ids: chosen,
+          ...(picked.length
+            ? {
+                agenda_versions: Object.fromEntries(
+                  picked.map(({ agenda }) => [agenda.id, agenda.version]),
+                ),
+              }
+            : {}),
           situation: situation.trim(),
           outcome: mode === "outcome" ? outcome.trim() : "",
           author_request: authorRequest.trim(),
@@ -469,6 +486,82 @@ export function StorySimulationPanel({
                     {name}
                   </label>
                 ))}
+                {chosen.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void act("读取场外计划", async () => {
+                          const board = await bookPlanClient.board(
+                            projectId,
+                            10,
+                          );
+                          setAgendas(board.agendas);
+                          setSelectedPlans({});
+                        })
+                      }
+                    >
+                      {agendas ? "刷新场外计划" : "选择配角场外计划"}
+                    </button>
+                    {agendas && (
+                      <>
+                        <p>
+                          仅勾选本场时点已经成立的计划。每人可带入一条，目标、原计划与可能的误判只交给本人。暂定、离开或需复核的行动不可用。
+                        </p>
+                        {chosen.map((id) => {
+                          const options = agendas.filter(
+                            (v) => v.agenda.character_id === id,
+                          );
+                          return (
+                            <label key={id}>
+                              {names[id]}的场外计划
+                              <select
+                                value={selectedPlans[id] ?? ""}
+                                onChange={(event) =>
+                                  setSelectedPlans({
+                                    ...selectedPlans,
+                                    [id]: event.target.value,
+                                  })
+                                }
+                              >
+                                <option value="">不带入</option>
+                                {options.map(({ agenda, needs_review }) => (
+                                  <option
+                                    key={agenda.id}
+                                    value={agenda.id}
+                                    disabled={
+                                      !agenda.decided ||
+                                      needs_review ||
+                                      agenda.status !== "active"
+                                    }
+                                  >
+                                    {agenda.title}
+                                    {needs_review
+                                      ? "（需复核）"
+                                      : !agenda.decided
+                                        ? "（暂定）"
+                                        : agenda.status !== "active"
+                                          ? "（已离开）"
+                                          : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })}
+                        {picked.map(({ agenda }) => (
+                          <p key={agenda.id}>
+                            {names[agenda.character_id]} ·{" "}
+                            {agenda.goal || "未填目标"} ·{" "}
+                            {agenda.plan || "未填计划"} · 误判{" "}
+                            {agenda.misjudgments.length} 条
+                          </p>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
               </fieldset>
               <label className="story-control__field">
                 <span>

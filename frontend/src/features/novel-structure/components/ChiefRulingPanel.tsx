@@ -7,6 +7,57 @@ import {
 } from "../api/chief-ruling";
 import { teamReviewError, type ReviewLocation } from "../api/team-review";
 
+function SourcePassage({
+  text,
+  quote,
+}: {
+  readonly text: string;
+  readonly quote: string;
+}) {
+  const [current, setCurrent] = useState(0);
+  if (!text || !quote) return null;
+  const starts: number[] = [];
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1))
+    starts.push(at);
+  if (!starts.length)
+    return <small>冻结稿中没有找到完全相同的引文，请核对。</small>;
+  const index = Math.min(current, starts.length - 1);
+  const start = starts[index];
+  const before = text.slice(0, start);
+  const after = text.slice(start + quote.length);
+  return (
+    <details>
+      <summary>对照送审原稿（{starts.length} 处匹配）</summary>
+      <p>
+        送审稿第 {before.split("\n").length} 行 · 第 {index + 1} 处
+      </p>
+      <blockquote style={{ whiteSpace: "pre-wrap" }}>
+        {Array.from(before).slice(-100).join("")}
+        <mark>{quote}</mark>
+        {Array.from(after).slice(0, 100).join("")}
+      </blockquote>
+      {starts.length > 1 && (
+        <>
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => setCurrent(index - 1)}
+          >
+            上一处
+          </button>
+          <button
+            type="button"
+            disabled={index + 1 === starts.length}
+            onClick={() => setCurrent(index + 1)}
+          >
+            下一处
+          </button>
+        </>
+      )}
+    </details>
+  );
+}
+
 function where(locations: readonly ReviewLocation[]): string {
   if (!locations.length) return "未定位";
   return locations
@@ -117,6 +168,10 @@ export function ChiefRulingPanel({
                         {opinion.id} · {opinion.role_label}：“{opinion.quote}” ·{" "}
                         {opinion.aspect} · {opinion.nature_label} ·{" "}
                         {opinion.judgement_label} · {opinion.strength_label}
+                        <SourcePassage
+                          text={record.target_text ?? ""}
+                          quote={opinion.quote}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -132,6 +187,10 @@ export function ChiefRulingPanel({
               <ul>
                 {record.additions.map((item, index) => (
                   <li key={`${index}-${item.quote}`}>
+                    <SourcePassage
+                      text={record.target_text ?? ""}
+                      quote={item.quote}
+                    />
                     “{item.quote}” · {where(item.locations)} ·{" "}
                     {item.category_label} · {item.decision_label}：
                     {item.evidence_request}。{item.concern}

@@ -597,6 +597,12 @@ def test_state_interval_update_accepts_if_match_and_keeps_expected_version(story
     by_header = put({"If-Match": '"1"'}, value="箭伤化脓")
     assert by_header.status_code == 200 and by_header.headers["etag"] == '"2"'
     assert by_header.json()["version"] == 2
+    history = w.client.get(url + "/history/" + s.a)
+    assert history.status_code == 200, history.text
+    assert [row["value"] for row in history.json() if row["id"] == created.json()["id"]] == [
+        "箭伤化脓",
+        "中箭",
+    ]
     # A stale If-Match is a failed precondition, not a silent overwrite.
     stale = put({"If-Match": '"1"'}, value="不该写入")
     assert stale.status_code == 412

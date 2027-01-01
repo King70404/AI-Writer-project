@@ -325,6 +325,14 @@ def test_effect_audit_disable_rollback_export_and_delete(workflow):
     uses = api(w, "get", "/personal-experience-uses")
     assert uses["total"] == 1 and uses["items"][0]["version_number"] == 1
     assert uses["items"][0]["chapter_id"] == w.chapter
+    vote = "/personal-experience-uses/" + uses["items"][0]["id"] + "/feedback"
+    saved = api(
+        w, "put", vote, expected_version=uses["profile_version"], outcome="harmful", reason="voice"
+    )
+    assert saved["items"][0]["feedback"] == {"outcome": "harmful", "reason": "voice"}
+    api(w, "put", vote, 409, expected_version=uses["profile_version"], outcome="clear")
+    cleared = api(w, "put", vote, expected_version=saved["profile_version"], outcome="clear")
+    assert cleared["items"][0]["feedback"] is None
 
     # Disable: new requests no longer carry the old habit; history keeps its use.
     off = api(w, "post", f"/personal-experiences/{item['id']}/disable", expected_version=1)

@@ -37,6 +37,7 @@ class PrepareTransfer(StrictRequest):
     mode: Literal["presence", "versions"]
     with_version_id: str = Field(min_length=1, max_length=36)
     without_version_id: str | None = Field(default=None, min_length=1, max_length=36)
+    layer: Literal["drafting", "planning", "review"] = "drafting"
     purpose: Literal["transfer", "counterexample"]
     goal: str = Field(min_length=2, max_length=200)
     genre: str = Field(min_length=1, max_length=20)

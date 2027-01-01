@@ -569,7 +569,15 @@ describe("book plan panel", () => {
     );
     await screen.findByText(/请重新确定反应（可拒绝、谈判或离开）/u);
     expect(screen.getByText(/（暂定，不作为场外事实）/u)).toBeTruthy();
+    fireEvent.click(screen.getByText("追踪行动后果"));
+    await waitFor(() =>
+      expect(client.impact).toHaveBeenCalledWith(
+        projectId,
+        expect.stringMatching(/^agenda:/),
+      ),
+    );
     fireEvent.click(screen.getByRole("button", { name: "记录反应" }));
+    expect(screen.getByText("行动结果影响哪些节点")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("反应"), {
       target: { value: "leave" },
     });

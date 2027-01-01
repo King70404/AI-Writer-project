@@ -9,6 +9,7 @@ import {
   type ExperienceScope,
   type ExperienceSource,
   type ExperienceStance,
+  type Effect,
   type ExperienceUses,
   type HomogeneityReport,
   type PersonalExperience,
@@ -165,6 +166,7 @@ function draftOf(item: PersonalExperience): Draft {
 }
 
 function ExperienceRow({
+  ratings,
   item,
   busy,
   onSave,
@@ -172,6 +174,7 @@ function ExperienceRow({
   onToggle,
   onDelete,
 }: {
+  readonly ratings: ExperienceUses | null;
   readonly item: PersonalExperience;
   readonly busy: boolean;
   readonly onSave: (draft: Draft) => void;
@@ -188,8 +191,14 @@ function ExperienceRow({
     <li aria-label={`个人经验 ${current?.label ?? item.id}`}>
       <p>
         <strong>{current?.label ?? "(已删除)"}</strong> · {item.status_label} ·{" "}
-        {item.origin} · 第{item.current_number}版 · 使用 {item.uses ?? 0} 次
+        {item.origin} · 第{item.current_number}版 · 准备 {item.uses ?? 0} 次
       </p>
+      {ratings &&
+        !deleted &&
+        effectSummary({
+          ...ratings,
+          items: ratings.items.filter((use) => use.experience_id === item.id),
+        })}
       {current ? (
         <p>
           {current.stance_label} · {current.scope_label} · {current.description}
@@ -573,6 +582,7 @@ export function PersonalExperiencePanel({
                 <ul>
                   {list.items.map((item) => (
                     <ExperienceRow
+                      ratings={uses}
                       key={`${item.id}-${item.version}`}
                       item={item}
                       busy={busy}
@@ -622,11 +632,67 @@ export function PersonalExperiencePanel({
                     <p>
                       共 {uses.total} 条(准备请求时记录，准备后未发送也会计入)
                     </p>
+                    <p>
+                      请按实际使用情况反馈。反馈按偏好版本汇总，修改或停用仍须你决定。
+                    </p>
+                    <p>按版本整理的反馈显示在上方对应的个人经验下。</p>
                     <ul>
                       {uses.items.map((use) => (
                         <li key={use.id}>
                           {use.label} · 第{use.version_number}版 · 章节{" "}
                           {use.chapter_id} · {use.created_at}
+                          <form
+                            key={uses.profile_version}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const form = new FormData(e.currentTarget);
+                              const effect = {
+                                outcome: form.get(
+                                  "effect",
+                                ) as Effect["outcome"],
+                                reason: form.get("reason") as Effect["reason"],
+                              };
+                              act(async () => {
+                                setUses(
+                                  await client.feedback(
+                                    projectId,
+                                    use.id,
+                                    uses.profile_version ?? 0,
+                                    effect,
+                                  ),
+                                );
+                                await reload();
+                              });
+                            }}
+                          >
+                            <label>
+                              应用结果
+                              <select
+                                name="effect"
+                                defaultValue={use.feedback?.outcome ?? "clear"}
+                              >
+                                <option value="clear">未评价 / 撤回</option>
+                                <option value="unused">未实际使用</option>
+                                <option value="helpful">有帮助</option>
+                                <option value="neutral">无明显变化</option>
+                                <option value="harmful">适得其反</option>
+                              </select>
+                            </label>
+                            <label>
+                              影响方面
+                              <select
+                                name="reason"
+                                defaultValue={use.feedback?.reason ?? "other"}
+                              >
+                                {Object.entries(aspects).map(([k, v]) => (
+                                  <option key={k} value={k}>
+                                    {v}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <button disabled={busy}>保存反馈</button>
+                          </form>
                         </li>
                       ))}
                     </ul>
@@ -675,4 +741,53 @@ export function PersonalExperiencePanel({
       ) : null}
     </section>
   );
+}
+
+const aspects = {
+  voice: "文风",
+  pacing: "节奏",
+  character: "人物",
+  plot: "剧情",
+  repetition: "重复",
+  other: "其他",
+};
+function effectSummary(uses: ExperienceUses) {
+  const groups = new Map<
+    string,
+    {
+      title: string;
+      helpful: number;
+      neutral: number;
+      harmful: number;
+      unused: number;
+      issues: Set<string>;
+    }
+  >();
+  for (const use of uses.items) {
+    const vote = use.feedback;
+    if (!vote || vote.outcome === "clear") continue;
+    const id = use.experience_id + "@" + use.version_number;
+    const g = groups.get(id) ?? {
+      title: use.label + " · 第" + use.version_number + "版",
+      helpful: 0,
+      neutral: 0,
+      harmful: 0,
+      unused: 0,
+      issues: new Set<string>(),
+    };
+    g[vote.outcome]++;
+    if (vote.outcome === "harmful") g.issues.add(aspects[vote.reason]);
+    groups.set(id, g);
+  }
+  return Array.from(groups, ([id, g]) => (
+    <p key={id}>
+      {g.title} · 实际使用 {g.helpful + g.neutral + g.harmful} 次，有帮助{" "}
+      {g.helpful}，无明显变化 {g.neutral}，反效果 {g.harmful}，未使用 {g.unused}
+      。
+      {g.harmful > 0 &&
+        "建议复核" +
+          Array.from(g.issues).join("、") +
+          "，可在偏好中调整范围或停用。"}
+    </p>
+  ));
 }

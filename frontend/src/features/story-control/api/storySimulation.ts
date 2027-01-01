@@ -133,6 +133,7 @@ export interface PrepareInput {
   readonly profile_id: string;
   readonly mode: SimulationMode;
   readonly character_ids: readonly string[];
+  readonly agenda_versions?: Readonly<Record<string, number>>;
   readonly situation: string;
   readonly outcome: string;
   readonly author_request: string;

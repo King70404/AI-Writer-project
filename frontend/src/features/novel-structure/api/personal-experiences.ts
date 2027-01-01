@@ -87,7 +87,12 @@ export interface ApplicablePreview {
   readonly conflicts: readonly ExperienceConflict[];
   readonly characters: readonly string[];
 }
+export interface Effect {
+  outcome: "unused" | "helpful" | "neutral" | "harmful" | "clear";
+  reason: "voice" | "pacing" | "character" | "plot" | "repetition" | "other";
+}
 export interface ExperienceUse {
+  readonly feedback?: Effect | null;
   readonly id: string;
   readonly chapter_id: string;
   readonly experience_id: string;
@@ -97,6 +102,7 @@ export interface ExperienceUse {
   readonly experience_status: string;
 }
 export interface ExperienceUses {
+  readonly profile_version?: number;
   readonly items: readonly ExperienceUse[];
   readonly total: number;
 }
@@ -287,6 +293,13 @@ export const personalExperienceClient = {
     read(
       `${root(project)}/personal-experiences/applicable?chapter_id=${encodeURIComponent(identifier(chapter))}`,
       parsePreview,
+    ),
+  feedback: (project: string, id: string, version: number, effect: Effect) =>
+    write(
+      "put",
+      `${root(project)}/personal-experience-uses/${identifier(id)}/feedback`,
+      { expected_version: version, ...effect },
+      parseUses,
     ),
   uses: (project: string) =>
     read(`${root(project)}/personal-experience-uses`, parseUses),

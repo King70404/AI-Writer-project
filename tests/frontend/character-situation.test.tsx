@@ -265,6 +265,10 @@ function fakeControl(
   return {
     arcPlan: vi.fn().mockResolvedValue(plan),
     timeline: vi.fn().mockResolvedValue(timeline),
+    stateHistory: vi.fn().mockResolvedValue([
+      { ...wound, version: 2, value: "伤口结痂" },
+      { ...wound, version: 1 },
+    ]),
     saveState: vi.fn().mockResolvedValue(wound),
     ...overrides,
   } as unknown as StoryControlClient;
@@ -503,6 +507,29 @@ describe("character situation panel", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/提防/u)).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByText("读取或刷新处境历史"));
+    expect(await screen.findByLabelText("处境版本对照")).toBeInTheDocument();
+    expect(
+      screen.getByText("伤口结痂", { selector: "mark" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "修改「左臂：中箭」" }));
+    const update = screen.getByRole("form", { name: "修改时点状态" });
+    expect(within(update).getByLabelText("内容")).toHaveValue("中箭");
+    fireEvent.change(within(update).getByLabelText("内容"), {
+      target: { value: "箭伤未愈" },
+    });
+    fireEvent.click(
+      within(update).getByRole("button", { name: "保存时点状态" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("form", { name: "修改时点状态" })).toBeNull(),
+    );
+    expect(control.saveState).toHaveBeenCalledWith(
+      projectId,
+      "state-wound",
+      expect.objectContaining({ value: "箭伤未愈", evidence: wound.evidence }),
+      1,
+    );
     fireEvent.click(screen.getByRole("button", { name: "新建时点状态" }));
     const form = screen.getByRole("form", { name: "新建时点状态" });
     fireEvent.change(within(form).getByLabelText("种类"), {

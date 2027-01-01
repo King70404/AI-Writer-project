@@ -64,6 +64,7 @@ export interface ChiefAddition {
   readonly locations: readonly ReviewLocation[];
 }
 export interface ChiefRulingRecord {
+  readonly target_text?: string;
   readonly id: string;
   readonly label: string;
   readonly status: TeamReviewStatus;
@@ -195,6 +196,7 @@ export function parseChiefRuling(
   });
   return {
     id: ref,
+    target_text: item.target_text === undefined ? "" : str(item.target_text),
     label: str(item.label),
     status: oneOf(item.status, STATUSES),
     model: {

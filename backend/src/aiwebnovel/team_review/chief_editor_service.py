@@ -454,6 +454,7 @@ class ChiefEditorService(TeamReviewerService):
                 "各自是独立请求，仍不等同于独立专家共识。"
             )
         return ChiefRulingView(
+            target_text=payload["target_text"],
             id=row.id,
             chapter_id=row.chapter_id,
             kind="chief_editor",

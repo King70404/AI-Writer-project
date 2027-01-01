@@ -292,34 +292,54 @@ class PersonalExperienceService:
             "resolutions": profile["resolutions"],
         }
 
+    def feedback(
+        self, project_id: str, use_id: str, outcome: str, reason: str, expected_version: int
+    ) -> Payload:
+        profile = self._store.profile(project_id)
+        if not any(row["id"] == use_id for row in self._store.uses(project_id)):
+            raise WritingNotFound
+        votes = dict(profile.get("feedback", {}))
+        if outcome == "clear":
+            votes.pop(use_id, None)
+        else:
+            votes[use_id] = {"outcome": outcome, "reason": reason}
+        self._store.save_profile(
+            project_id,
+            expected_version,
+            {"genres": profile["genres"], "resolutions": profile["resolutions"], "feedback": votes},
+        )
+        return self.uses(project_id)
+
     def uses(self, project_id: str, chapter_id: str | None = None) -> Payload:
         rows = self._store.uses(project_id, chapter_id)
+        profile = self._store.profile(project_id)
+        votes = profile.get("feedback", {})
         labels: dict[str, Payload] = {}
         items = []
         for use in rows:
             if use["experience_id"] not in labels:
                 try:
                     row = self._store.get(use["experience_id"])
-                    current = _current(row)
                     labels[use["experience_id"]] = {
                         "status": row["status"],
-                        "label": None
-                        if row["status"] == "deleted"
-                        or current is None
-                        or current["content"] is None
-                        else current["content"]["label"],
+                        "versions": {
+                            v["id"]: v["content"]["label"]
+                            for v in row["versions"]
+                            if v["content"] is not None and row["status"] != "deleted"
+                        },
                     }
                 except WritingNotFound:
-                    labels[use["experience_id"]] = {"status": "unknown", "label": None}
+                    labels[use["experience_id"]] = {"status": "unknown", "versions": {}}
             info = labels[use["experience_id"]]
             items.append(
                 {
                     **use,
-                    "label": info["label"] or "(已删除，仅保留版本信息)",
+                    "feedback": votes.get(use["id"]),
+                    "label": info["versions"].get(use["version_id"]) or "(已删除，仅保留版本信息)",
                     "experience_status": info["status"],
                 }
             )
-        return {"items": items, "total": len(items)}
+        return {"items": items, "total": len(items), "profile_version": profile["version"]}
 
     def export(self, project_id: str) -> Payload:
         data = self.list(project_id)

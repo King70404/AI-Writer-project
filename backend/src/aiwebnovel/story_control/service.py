@@ -100,6 +100,8 @@ OPEN_THREAD_STATUSES: frozenset[ThreadStatus] = frozenset({"planned", "planted",
 
 
 class StoryControlRepository(Protocol):
+    def state_history(self, project_id: str, character_id: str) -> list[State]: ...
+
     def list(
         self, project_id: str, kinds: Collection[str] | None = None
     ) -> tuple[ControlItem, ...]: ...
@@ -927,6 +929,9 @@ class StoryControlService:
 
     def list_events(self, project_id: str) -> list[Event]:
         return self._of(self._items(project_id, ("event",)), Event)
+
+    def state_history(self, project_id: str, character_id: str) -> list[State]:
+        return self._repository.state_history(project_id, character_id)
 
     def list_states(self, project_id: str) -> list[State]:
         return self._of(self._items(project_id, ("state",)), State)

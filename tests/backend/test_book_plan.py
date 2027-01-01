@@ -919,3 +919,18 @@ def test_migration_adds_agendas_blueprints_and_ledger_operation_and_downgrades(t
     )
     ledger = objects("SELECT sql FROM sqlite_master WHERE name='model_usage_attempts'")[0][0]
     assert "'book_blueprint'" not in ledger
+
+
+def test_consequence_chain(plan):
+    p, w = plan, plan.w
+    first = f"stage:{p.main['id']}/choice"
+    second = f"goal:{p.main['id']}"
+    actor = agenda(w, character_id=p.elder, title="封桥", consequences=[first])
+    peer = agenda(w, character_id=p.clerk, title="绕路", depends_on=[first], consequences=[second])
+    result = impact(w, "agenda:" + actor["id"])
+    reached = {row["key"]: row for row in result["affected"]}
+    assert reached["agenda:" + peer["id"]]["via"] == first
+    assert reached[second]["depth"] == 3
+    assert len(result["affected"]) == len(reached)
+    assert not result["unaffected_agendas"]
+    agenda(w, 422, character_id=p.elder, title="无效", consequences=["goal:missing"])

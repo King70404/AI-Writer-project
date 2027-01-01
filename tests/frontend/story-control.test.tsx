@@ -385,6 +385,7 @@ function fakeClient(
     timeline: vi.fn().mockResolvedValue(timeline),
     saveThread: vi.fn().mockResolvedValue(thread),
     saveEvent: vi.fn().mockResolvedValue(fireEvent1),
+    stateHistory: vi.fn(),
     saveState: vi.fn().mockResolvedValue(timeline.states[0].state),
     guide: vi.fn().mockResolvedValue(guide),
     searchFacts: vi.fn().mockResolvedValue(facts),

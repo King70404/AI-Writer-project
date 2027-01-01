@@ -420,8 +420,11 @@ def compose_ai_workflow(
             # P1-04 selection (same recall policy, plus the request focus).
             return planning.context_sources(chapter_id) + control.guide_sources(chapter_id)
 
+        workflows = SqlAlchemyWorkflowRepository(session_factory)
+        if studio.author_edit_recorder is not None:
+            workflows.adoption_listeners.append(studio.author_edit_recorder)
         service = AIWorkflowService(
-            SqlAlchemyWorkflowRepository(session_factory),
+            workflows,
             ChapterWritingContextBuilder(
                 structure,
                 projects,

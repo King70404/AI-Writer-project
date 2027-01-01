@@ -81,6 +81,9 @@ export function MethodTransferTrials({
   const [trials, setTrials] = useState<readonly TransferTrial[]>([]);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [mode, setMode] = useState<TrialMode>("presence");
+  const [layer, setLayer] = useState<"drafting" | "planning" | "review">(
+    "drafting",
+  );
   const [purpose, setPurpose] = useState<TrialPurpose>("transfer");
   const [withVersion, setWithVersion] = useState("");
   const [withoutVersion, setWithoutVersion] = useState("");
@@ -160,6 +163,7 @@ export function MethodTransferTrials({
         mode,
         with_version_id: withVersion,
         without_version_id: mode === "versions" ? withoutVersion : null,
+        ...(layer === "drafting" ? {} : { layer }),
         purpose,
         goal: goal.trim(),
         genre: genre.trim(),
@@ -264,9 +268,14 @@ export function MethodTransferTrials({
         <div role="group" aria-label="验证报告">
           <h4>验证报告</h4>
           {report.versions.map((version) => (
-            <div key={version.version_id}>
+            <div key={version.version_id + version.layer}>
               <p>
-                第{version.number}版：<strong>{version.label}</strong>
+                {version.layer === "planning"
+                  ? "情节规划"
+                  : version.layer === "review"
+                    ? "正文审稿"
+                    : "主笔起草"}{" "}
+                · 第{version.number}版：<strong>{version.label}</strong>
                 （共 {version.trials} 次试验）
               </p>
               {version.gaps.length ? (
@@ -334,6 +343,25 @@ export function MethodTransferTrials({
               </select>
             </label>
           ) : null}
+          <label>
+            试验岗位
+            <select
+              value={layer}
+              onChange={(e) => setLayer(e.target.value as typeof layer)}
+            >
+              <option value="drafting">主笔起草</option>
+              <option value="planning">情节规划</option>
+              <option value="review">正文审稿</option>
+            </select>
+          </label>
+          <p>
+            {layer === "planning"
+              ? "比较行动选择、代价和后续影响"
+              : layer === "review"
+                ? "比较原文证据、问题判断和返修建议，须已有正文"
+                : "比较同场景下的正文表现"}
+            。请选择适用于该岗位的方法版本。
+          </p>
           <label>
             试验目的
             <select
@@ -420,6 +448,12 @@ export function MethodTransferTrials({
             return (
               <article key={trial.id} aria-label={`试验 ${trial.id}`}>
                 <p>
+                  {info.layer === "planning"
+                    ? "情节规划"
+                    : info.layer === "review"
+                      ? "正文审稿"
+                      : "主笔起草"}{" "}
+                  ·{" "}
                   {info.purpose === "counterexample"
                     ? "不适用反例"
                     : "换场景验证"}
